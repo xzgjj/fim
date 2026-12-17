@@ -15,39 +15,23 @@ import (
 
 // AuthStore is an in-memory model.AuthStore with optional per-operation errors.
 type AuthStore struct {
+	errBox
 	mu       sync.Mutex
 	Accounts map[uint64]*model.Account
 	Sessions map[uint64]*model.Session
 	Events   []outbox.Event
-	Errors   map[string]error
 	// ForceRotateFail makes RotateSession report a lost race without error.
 	ForceRotateFail bool
 }
 
 // NewAuthStore creates an empty in-memory auth store.
 func NewAuthStore() *AuthStore {
-	return &AuthStore{
+	store := &AuthStore{
 		Accounts: make(map[uint64]*model.Account),
 		Sessions: make(map[uint64]*model.Session),
-		Errors:   make(map[string]error),
 	}
-}
-
-func (s *AuthStore) fail(op string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.Errors[op]
-}
-
-// SetError injects an error for one operation name (empty clears).
-func (s *AuthStore) SetError(op string, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err == nil {
-		delete(s.Errors, op)
-		return
-	}
-	s.Errors[op] = err
+	store.Errors = make(map[string]error)
+	return store
 }
 
 // CreateAccount inserts an account, rejecting duplicate ids or account names.
