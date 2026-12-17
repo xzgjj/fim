@@ -164,6 +164,9 @@ func (p *Presence) Stop() {
 	p.timers = map[int64]*time.Timer{}
 	p.mu.Unlock()
 	p.flushMu.Lock()
+	p.mu.Lock()
+	p.cached = map[int64]bool{}
+	p.mu.Unlock()
 	p.flushMu.Unlock()
 }
 
