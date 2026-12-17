@@ -70,6 +70,45 @@ func (s *contractUserServer) UpdateUser(context.Context, *userpb.UpdateUserReq) 
 func (s *contractUserServer) ListFriendIDs(context.Context, *userpb.ListFriendIDsReq) (*userpb.ListFriendIDsResp, error) {
 	return &userpb.ListFriendIDsResp{UserIDs: []int64{}}, s.err
 }
+func (s *contractUserServer) GetUsers(context.Context, *userpb.GetUsersReq) (*userpb.GetUsersResp, error) {
+	return &userpb.GetUsersResp{}, s.err
+}
+func (s *contractUserServer) SearchUsers(context.Context, *userpb.SearchUsersReq) (*userpb.SearchUsersResp, error) {
+	return &userpb.SearchUsersResp{}, s.err
+}
+func (s *contractUserServer) ApplyFriend(context.Context, *userpb.ApplyFriendReq) (*userpb.ApplyFriendResp, error) {
+	return &userpb.ApplyFriendResp{}, s.err
+}
+func (s *contractUserServer) HandleFriendRequest(context.Context, *userpb.HandleFriendRequestReq) (*userpb.HandleFriendRequestResp, error) {
+	return &userpb.HandleFriendRequestResp{}, s.err
+}
+func (s *contractUserServer) ListFriendRequests(context.Context, *userpb.ListFriendRequestsReq) (*userpb.ListFriendRequestsResp, error) {
+	return &userpb.ListFriendRequestsResp{}, s.err
+}
+func (s *contractUserServer) CancelFriendRequest(context.Context, *userpb.CancelFriendRequestReq) (*userpb.CancelFriendRequestResp, error) {
+	return &userpb.CancelFriendRequestResp{}, s.err
+}
+func (s *contractUserServer) DeleteFriend(context.Context, *userpb.DeleteFriendReq) (*userpb.DeleteFriendResp, error) {
+	return &userpb.DeleteFriendResp{}, s.err
+}
+func (s *contractUserServer) ListFriends(context.Context, *userpb.ListFriendsReq) (*userpb.ListFriendsResp, error) {
+	return &userpb.ListFriendsResp{}, s.err
+}
+func (s *contractUserServer) BlockUser(context.Context, *userpb.BlockUserReq) (*userpb.BlockUserResp, error) {
+	return &userpb.BlockUserResp{}, s.err
+}
+func (s *contractUserServer) UnblockUser(context.Context, *userpb.UnblockUserReq) (*userpb.UnblockUserResp, error) {
+	return &userpb.UnblockUserResp{}, s.err
+}
+func (s *contractUserServer) IsBlocked(context.Context, *userpb.IsBlockedReq) (*userpb.IsBlockedResp, error) {
+	return &userpb.IsBlockedResp{}, s.err
+}
+func (s *contractUserServer) AdminSetUserStatus(context.Context, *userpb.AdminSetUserStatusReq) (*userpb.AdminSetUserStatusResp, error) {
+	return &userpb.AdminSetUserStatusResp{}, s.err
+}
+func (s *contractUserServer) AdminListUsers(context.Context, *userpb.AdminListUsersReq) (*userpb.AdminListUsersResp, error) {
+	return &userpb.AdminListUsersResp{}, s.err
+}
 
 func TestRPCDescriptorRegistrationAndEnvelopes(t *testing.T) {
 	areg := &contractRegistrar{}
@@ -79,7 +118,7 @@ func TestRPCDescriptorRegistrationAndEnvelopes(t *testing.T) {
 	}
 	ureg := &contractRegistrar{}
 	userpb.RegisterUserServer(ureg, &contractUserServer{})
-	if ureg.desc == nil || ureg.desc.ServiceName != "fim.user.User" || len(ureg.desc.Methods) != 4 {
+	if ureg.desc == nil || ureg.desc.ServiceName != "fim.user.User" || len(ureg.desc.Methods) != 17 {
 		t.Fatalf("unexpected user desc: %+v", ureg.desc)
 	}
 	envs := []rpcx.Envelope{

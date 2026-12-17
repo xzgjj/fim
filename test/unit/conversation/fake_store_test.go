@@ -102,6 +102,70 @@ func (s *memStore) CreateSingleConversation(_ context.Context, conv *model.Conve
 	return conv, nil
 }
 
+func (s *memStore) CreateGroupConversation(_ context.Context, conv *model.Conversation, members []*model.ConversationMember) (*model.Conversation, error) {
+	var result *model.Conversation
+	for _, c := range s.convs {
+		if c.UniqueKey == conv.UniqueKey && conv.UniqueKey != "" {
+			result = c
+			break
+		}
+	}
+	if result == nil {
+		cp := *conv
+		s.convs[conv.ID] = &cp
+		result = &cp
+	}
+	for _, m := range members {
+		m.ConversationID = result.ID
+		key := memberKey2(result.ID, m.UserID)
+		if _, ok := s.members[key]; !ok {
+			s.members[key] = m
+		}
+	}
+	return result, nil
+}
+
+func (s *memStore) DisbandGroupConversation(_ context.Context, groupID uint64, now time.Time) error {
+	key := "g:" + strconv.FormatUint(groupID, 10)
+	for _, c := range s.convs {
+		if c.UniqueKey == key {
+			c.Status = model.ConversationDissolved
+			c.UpdatedAt = now
+		}
+	}
+	return nil
+}
+
+func (s *memStore) UpsertMemberActive(_ context.Context, convID, userID uint64, now time.Time) error {
+	key := memberKey2(convID, userID)
+	if m, ok := s.members[key]; ok {
+		if m.Status != model.MemberActive {
+			m.Status = model.MemberActive
+			m.UpdatedAt = now
+		}
+		return nil
+	}
+	s.members[key] = &model.ConversationMember{
+		ID: uint64(now.UnixNano()) + userID, ConversationID: convID, UserID: userID,
+		Status: model.MemberActive, JoinedAt: now, UpdatedAt: now,
+	}
+	return nil
+}
+
+func (s *memStore) ListMemberIDsPage(_ context.Context, convID, cursor uint64, limit int) ([]uint64, error) {
+	var ids []uint64
+	for _, m := range s.members {
+		if m.ConversationID == convID && m.Status == model.MemberActive && m.UserID > cursor {
+			ids = append(ids, m.UserID)
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	if limit > 0 && len(ids) > limit {
+		ids = ids[:limit]
+	}
+	return ids, nil
+}
+
 func (s *memStore) GetMember(_ context.Context, convID, userID uint64) (*model.ConversationMember, error) {
 	m, ok := s.members[memberKey2(convID, userID)]
 	if !ok {

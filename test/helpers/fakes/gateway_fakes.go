@@ -156,6 +156,7 @@ type GatewayUsers struct {
 	LastGetID    int64
 	LastUpdate   userpb.UpdateUserReq
 	LastMetadata metadata.MD
+	Social       GatewayUsersSocial
 }
 
 func (f *GatewayUsers) fail() error {
@@ -178,7 +179,7 @@ func (f *GatewayUsers) GetUser(ctx context.Context, req *userpb.GetUserReq) (*us
 	if f.GetResp != nil {
 		return f.GetResp, nil
 	}
-	return &userpb.GetUserResp{}, nil
+	return &userpb.GetUserResp{User: &userpb.UserDTO{UserID: req.UserID, Account: "account", Nickname: "user"}}, nil
 }
 
 // UpdateUser records the request and returns UpdateResp or Err.

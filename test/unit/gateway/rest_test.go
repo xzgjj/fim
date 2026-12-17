@@ -55,6 +55,7 @@ type gwHarness struct {
 	app   *server.App
 	auth  *fakes.GatewayAuth
 	users *fakes.GatewayUsers
+	group *fakeGroupClient
 	mr    *miniredis.Miniredis
 	rdb   *redis.Client
 	key   *rsa.PrivateKey
@@ -81,15 +82,16 @@ func newGW(t *testing.T, mutate func(*config.Config)) *gwHarness {
 	key := testKey(t)
 	auth := &fakes.GatewayAuth{}
 	users := &fakes.GatewayUsers{}
+	group := &fakeGroupClient{}
 	app, err := server.New(server.Options{
-		Config: cfg, Redis: rdb, Auth: auth, Users: users,
+		Config: cfg, Redis: rdb, Auth: auth, Users: users, Group: group,
 		PublicKey: &key.PublicKey,
 		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
-	return &gwHarness{t: t, app: app, auth: auth, users: users, mr: mr, rdb: rdb, key: key}
+	return &gwHarness{t: t, app: app, auth: auth, users: users, group: group, mr: mr, rdb: rdb, key: key}
 }
 
 func ratelimitRule(limit int) ratelimit.Rule {

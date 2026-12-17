@@ -49,11 +49,20 @@ func (dummyConvServer) DeleteConversation(context.Context, *convpb.DeleteConvers
 func (dummyConvServer) GetMessage(context.Context, *convpb.GetMessageReq) (*convpb.GetMessageResp, error) {
 	return &convpb.GetMessageResp{}, nil
 }
+func (dummyConvServer) CreateGroupConversation(context.Context, *convpb.CreateGroupConversationReq) (*convpb.CreateGroupConversationResp, error) {
+	return &convpb.CreateGroupConversationResp{}, nil
+}
+func (dummyConvServer) DisbandGroupConversation(context.Context, *convpb.DisbandGroupConversationReq) (*convpb.DisbandGroupConversationResp, error) {
+	return &convpb.DisbandGroupConversationResp{}, nil
+}
+func (dummyConvServer) ListMemberIDs(context.Context, *convpb.ListMemberIDsReq) (*convpb.ListMemberIDsResp, error) {
+	return &convpb.ListMemberIDsResp{}, nil
+}
 
 func TestConversationServiceDescriptorAndRespBase(t *testing.T) {
 	reg := &convRegistrar{}
 	convpb.RegisterConversationServer(reg, dummyConvServer{})
-	if reg.desc == nil || reg.desc.ServiceName != "fim.conversation.Conversation" || len(reg.desc.Methods) != 10 {
+	if reg.desc == nil || reg.desc.ServiceName != "fim.conversation.Conversation" || len(reg.desc.Methods) != 13 {
 		t.Fatalf("unexpected conversation descriptor: %+v", reg.desc)
 	}
 	envs := []rpcx.Envelope{
