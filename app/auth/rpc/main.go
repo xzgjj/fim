@@ -9,14 +9,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/zeromicro/go-zero/core/discov"
 	"github.com/zeromicro/go-zero/core/logx"
-	"github.com/zeromicro/go-zero/core/service"
-	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
-	gormmysql "gorm.io/driver/mysql"
-	"gorm.io/gorm"
-	glog "gorm.io/gorm/logger"
 
 	authcfg "fim/app/auth/rpc/config"
 	"fim/app/auth/rpc/logic"
@@ -26,7 +20,7 @@ import (
 	"fim/pkg/idgen"
 	"fim/pkg/jwtx"
 	"fim/pkg/logging"
-	"fim/pkg/rpccodec"
+	"fim/pkg/rpcboot"
 	"fim/pkg/validate"
 )
 
@@ -58,17 +52,9 @@ func main() {
 	defer cancel()
 	go cleanupLoop(ctx, svc, cfg.Auth.CleanupInterval, logger)
 
-	srv, err := zrpc.NewServer(zrpc.RpcServerConf{
-		ServiceConf: service.ServiceConf{
-			Name: cfg.Name,
-			Log:  logx.LogConf{Mode: "console", Level: "error"},
-		},
-		ListenOn: cfg.ListenOn,
-		Timeout:  cfg.Timeout,
-		Etcd:     discov.EtcdConf{Hosts: cfg.Etcd.Hosts, Key: cfg.Etcd.Key},
-		Middlewares: zrpc.ServerMiddlewaresConf{
-			Trace: false, Recover: true, Stat: false, Prometheus: false, Breaker: false,
-		},
+	srv, err := rpcboot.NewServer(rpcboot.ServerConfig{
+		Name: cfg.Name, ListenOn: cfg.ListenOn, Timeout: cfg.Timeout,
+		EtcdHosts: cfg.Etcd.Hosts, EtcdKey: cfg.Etcd.Key,
 	}, func(gs *grpc.Server) {
 		authpb.RegisterAuthServer(gs, svc)
 	})
@@ -76,7 +62,6 @@ func main() {
 		logger.Error("auth server init failed", slog.Any("error", err))
 		os.Exit(1)
 	}
-	srv.AddOptions(rpccodec.ServerOptions()...)
 	logger.Info("auth listening", slog.String("listenOn", cfg.ListenOn), slog.String("name", cfg.Name))
 	srv.Start()
 }
@@ -89,25 +74,22 @@ func buildService(cfg authcfg.Config, logger *slog.Logger) (*logic.Service, func
 	if err != nil {
 		return nil, nil, err
 	}
-	db, err := gorm.Open(gormmysql.Open(cfg.MySQL.DataSource), &gorm.Config{Logger: glog.Default.LogMode(glog.Silent)})
-	if err != nil {
-		return nil, nil, err
-	}
-	sqlDB, err := db.DB()
+	db, sqlDB, err := rpcboot.OpenMySQL(cfg.MySQL.DataSource)
 	if err != nil {
 		return nil, nil, err
 	}
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB})
 	users, err := userclient.New(cfg.UserRPC.Endpoints, cfg.UserRPC.Timeout)
 	if err != nil {
-		_ = sqlDB.Close()
 		_ = rdb.Close()
+		_ = sqlDB.Close()
 		return nil, nil, err
 	}
 	validator, err := validate.New(cfg.Rules())
 	if err != nil {
-		_ = sqlDB.Close()
+		_ = users.Close()
 		_ = rdb.Close()
+		_ = sqlDB.Close()
 		return nil, nil, err
 	}
 	svc, err := logic.New(logic.Options{
@@ -128,8 +110,9 @@ func buildService(cfg authcfg.Config, logger *slog.Logger) (*logic.Service, func
 		Logger:          logger,
 	})
 	if err != nil {
-		_ = sqlDB.Close()
+		_ = users.Close()
 		_ = rdb.Close()
+		_ = sqlDB.Close()
 		return nil, nil, err
 	}
 	cleanup := func() {
