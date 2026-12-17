@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"fim/pkg/cli"
+	"fim/internal/cli"
 )
 
 func repoPath(t *testing.T, rel string) string {
