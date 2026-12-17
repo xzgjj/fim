@@ -489,3 +489,34 @@ func TestHubNewValidation(t *testing.T) {
 		t.Fatal("missing limiter and handshake rule must fail")
 	}
 }
+
+func TestHubUserCountAndDisallowedOrigin(t *testing.T) {
+	h := newHubHarness(t, testWSConfig(), 100)
+	if h.hub.UserCount() != 0 || h.hub.ConnCount() != 0 {
+		t.Fatalf("fresh hub counts users=%d conns=%d", h.hub.UserCount(), h.hub.ConnCount())
+	}
+	h.markSession(5)
+	h.issueTicket("origin-t", 5, "d5", 5)
+	hdr := http.Header{"Origin": {"http://evil.test"}}
+	conn, resp, err := websocket.DefaultDialer.Dial(h.wsURL("origin-t"), hdr)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("disallowed Origin handshake should fail")
+	}
+	if resp == nil || resp.StatusCode != http.StatusForbidden {
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+		}
+		t.Fatalf("disallowed Origin status=%d err=%v", status, err)
+	}
+	_ = h.connect(t, "ok-t", 5, "d5", 5)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if h.hub.UserCount() == 1 && h.hub.ConnCount() == 1 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("hub counts after connect users=%d conns=%d", h.hub.UserCount(), h.hub.ConnCount())
+}

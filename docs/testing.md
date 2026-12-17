@@ -9,11 +9,11 @@
 - 计数口径：`files` = `*_test.go` 文件数；`tests` = `func TestXxx(` 数量；`benchmarks` = `func BenchmarkXxx(` 数量。
 - 新增/调整策略行或测试后，运行 `python3 scripts/gen_testing.py` 重新生成；CI 通过 `python3 scripts/gen_testing.py --check` 校验是否已同步。
 - 测试覆盖策略：依据 `docs/研究/fim需求拆解与交付对标.md` 生成基础测试用例，明确本阶段的单元测试（unit）与集成测试（integration）覆盖目标——核心模块覆盖率不低于 95%，且每个错误码路径与每条 P0/P1 需求验收点均有对应单元/集成用例，阶段验收时以覆盖率报告与需求-用例映射表为准。
-- 核心模块覆盖率口径：`fim/app/...`、`fim/pkg/...`、`fim/internal/...` 全量语句覆盖率，按 **unit + 真实 MySQL integration** 合并统计（2026-12-17 复测 `-tags=unit` 单跑 78.8%，合并真实 MySQL 集成用例 88.8%，距 95% 目标尚需补充边界用例）。验证命令（WSL 内执行，MySQL 库可用 `deploy/wsl/setup.sh` 初始化）：
+- 核心模块覆盖率口径：`fim/app/...`、`fim/pkg/...`、`fim/internal/...` 全量语句覆盖率，按 **unit + 真实 MySQL integration** 合并统计（2026-12-17 复测：unit 单跑 85.75%，integration 53.88%，合并 **95.02% = 3108/3271 语句**，达到 ≥95% 门禁）。为保证 outbox 并发与 DLQ 恢复用例不受在线服务中继干扰，集成测试使用独立 MySQL 库（如 `fim_conversation_test`，避免与 systemd 服务共用 `fim_conversation`），并设置 `FIM_TEST_KAFKA_BROKERS` 打开真实 Kafka 用例。验证命令（WSL 内执行，MySQL 库可先 `CREATE DATABASE fim_conversation_test` 并授权给 `fim` 用户；DSN 变量从 `/etc/fim/conversation.env` 读取，勿在文档/日志中写明文密码）：
   - `GOMODCACHE=/mnt/d/go_project/gopath/pkg/mod GOPROXY=off go test -tags=unit -count=1 -covermode=atomic -coverpkg=fim/app/...,fim/pkg/...,fim/internal/... -coverprofile=build/cover_u_wsl.out ./test/unit/...`
-  - `FIM_TEST_MYSQL_DSN='fim:<pw>@tcp(127.0.0.1:3306)/fim_auth?charset=utf8mb4&parseTime=True&loc=Local' GOMODCACHE=/mnt/d/go_project/gopath/pkg/mod GOPROXY=off go test -tags=integration -p 1 -count=1 -covermode=atomic -coverpkg=fim/app/...,fim/pkg/...,fim/internal/... -coverprofile=build/cover_int.out ./test/integration/...`
-  - `python scripts/coverage_merge.py build/cover_u_wsl.out build/cover_int.out build/cover_merged.out && go tool cover -func=build/cover_merged.out | tail -1`
-  - 2026-12-17 实测结果：合并覆盖率 **88.8%**（`fim/app/...`、`fim/pkg/...`、`fim/internal/...`，unit 78.8% + integration 53.0%，unit 与 integration 均在同一 WSL Go 环境生成）；集成用例含真实 MySQL 8.4 的 auth/user/conversation 持久化、会话消息主链路及 outbox 中继 Kafka 故障/恢复（Fake Sender 模拟不可用与恢复）验证。
+  - `FIM_TEST_MYSQL_DSN='fim:<pw>@tcp(127.0.0.1:3306)/fim_conversation_test?charset=utf8mb4&parseTime=True&loc=Local' FIM_TEST_KAFKA_BROKERS='127.0.0.1:9092' GOMODCACHE=/mnt/d/go_project/gopath/pkg/mod GOPROXY=off go test -tags=integration -p 1 -count=1 -covermode=atomic -coverpkg=fim/app/...,fim/pkg/...,fim/internal/... -coverprofile=build/cover_int.out ./test/integration/...`
+  - `python3 scripts/coverage_merge.py build/cover_u_wsl.out build/cover_int.out build/cover_merged.out && go tool cover -func=build/cover_merged.out | tail -1`
+  - 2026-12-17 实测结果：合并覆盖率 **95.02%**（3108/3271 语句；unit 85.75% + integration 53.88%，unit 与 integration 均在同一 WSL Go 环境生成）；集成用例含真实 MySQL 8.4 的 auth/user/conversation 持久化、会话消息主链路、outbox 并发双 Relayer 去重、Kafka 全局不可用恢复后 DLQ 补投、真实 Kafka 代理 outbox 投递/消费回读，以及 Gateway 多实例共享 Redis 在线状态与推送链路验证。
 
 ## 策略表
 
@@ -21,17 +21,17 @@
 | Scope 作用域 | Level 级别 | Runner 运行器 | Args 参数 | Metadata 元数据 |
 | --- | --- | --- | --- | --- |
 | auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=11; tests=47; benchmarks=1 |
-| conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=2; tests=10; benchmarks=0 |
+| conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=5; tests=21; benchmarks=0 |
 | file | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/file/...` | dir=test/unit/file; files=0; tests=0; benchmarks=0 |
-| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=16; tests=112; benchmarks=1 |
+| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=19; tests=124; benchmarks=1 |
 | group | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/group/...` | dir=test/unit/group; files=0; tests=0; benchmarks=0 |
 | log | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/log/...` | dir=test/unit/log; files=0; tests=0; benchmarks=0 |
-| system | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/system/...` | dir=test/unit/system; files=0; tests=0; benchmarks=0 |
+| system | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/system/...` | dir=test/unit/system; files=1; tests=4; benchmarks=0 |
 | user | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/user/...` | dir=test/unit/user; files=2; tests=10; benchmarks=0 |
 | auth | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/auth/...` | dir=test/integration/auth; files=3; tests=10; benchmarks=0 |
 | conversation | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/conversation/...` | dir=test/integration/conversation; files=5; tests=13; benchmarks=0 |
 | file | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/file/...` | dir=test/integration/file; files=0; tests=0; benchmarks=0 |
-| gateway | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/gateway/...` | dir=test/integration/gateway; files=3; tests=7; benchmarks=0 |
+| gateway | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/gateway/...` | dir=test/integration/gateway; files=3; tests=8; benchmarks=0 |
 | group | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/group/...` | dir=test/integration/group; files=0; tests=0; benchmarks=0 |
 | log | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/log/...` | dir=test/integration/log; files=0; tests=0; benchmarks=0 |
 | system | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/system/...` | dir=test/integration/system; files=0; tests=0; benchmarks=0 |
