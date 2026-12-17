@@ -13,7 +13,9 @@ import (
 	"time"
 
 	authcfg "fim/app/auth/rpc/config"
+	convcfg "fim/app/conversation/rpc/config"
 	gwcfg "fim/app/gateway/config"
+	groupcfg "fim/app/group/rpc/config"
 	usercfg "fim/app/user/rpc/config"
 )
 
@@ -34,7 +36,7 @@ const (
 const usageText = `usage: fim <command> [flags]
 commands:
   version                              print version metadata
-  config check -f <file> --service <gateway|auth|user>
+  config check -f <file> --service <gateway|auth|user|conversation|group>
   health --url <base-url> [--timeout 3s]
 `
 
@@ -76,7 +78,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("config check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	path := fs.String("f", os.Getenv("FIM_CONFIG"), "config yaml path")
-	service := fs.String("service", "", "service name: gateway|auth|user")
+	service := fs.String("service", "", "service name: gateway|auth|user|conversation|group")
 	if err := fs.Parse(args[1:]); err != nil {
 		return ExitUsage
 	}
@@ -92,8 +94,12 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 		err = checkAuth(*path)
 	case "user":
 		err = checkUser(*path)
+	case "conversation":
+		err = checkConversation(*path)
+	case "group":
+		err = checkGroup(*path)
 	default:
-		_, _ = fmt.Fprintln(stderr, "config check: --service must be gateway, auth or user")
+		_, _ = fmt.Fprintln(stderr, "config check: --service must be gateway, auth, user, conversation or group")
 		return ExitUsage
 	}
 	if err != nil {
@@ -134,6 +140,32 @@ func checkAuth(path string) error {
 // checkUser validates the user service configuration.
 func checkUser(path string) error {
 	cfg, err := usercfg.Load(path)
+	if err != nil {
+		return err
+	}
+	cfg.ApplyEnv(os.Getenv)
+	if err := cfg.Check(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkConversation validates the conversation service configuration.
+func checkConversation(path string) error {
+	cfg, err := convcfg.Load(path)
+	if err != nil {
+		return err
+	}
+	cfg.ApplyEnv(os.Getenv)
+	if err := cfg.Check(); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkGroup validates the group service configuration.
+func checkGroup(path string) error {
+	cfg, err := groupcfg.Load(path)
 	if err != nil {
 		return err
 	}

@@ -58,6 +58,8 @@ func TestCLIConfigCheck(t *testing.T) {
 		{"gateway", "gateway", "configs/gateway.yaml"},
 		{"auth", "auth", "configs/auth.yaml"},
 		{"user", "user", "configs/user.yaml"},
+		{"conversation", "conversation", "configs/conversation.yaml"},
+		{"group", "group", "configs/group.yaml"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,7 +113,7 @@ func TestCLIHealth(t *testing.T) {
 }
 
 func TestCLIConfigCheckAuthUserLoadErrors(t *testing.T) {
-	for _, svc := range []string{"auth", "user"} {
+	for _, svc := range []string{"auth", "user", "conversation", "group"} {
 		if code, _, _ := runCLI("config", "check", "-f", "nope.yaml", "--service", svc); code != cli.ExitError {
 			t.Fatalf("%s missing file code=%d want error", svc, code)
 		}
@@ -139,6 +141,8 @@ func TestCLIConfigCheckInvalidConfigs(t *testing.T) {
 		{"gateway", "configs/gateway.yaml"},
 		{"auth", "configs/auth.yaml"},
 		{"user", "configs/user.yaml"},
+		{"conversation", "configs/conversation.yaml"},
+		{"group", "configs/group.yaml"},
 	} {
 		if code, _, _ := runCLI("config", "check", "-f", repoPath(t, tc.file), "--service", tc.svc); code != cli.ExitError {
 			t.Fatalf("%s invalid config code=%d want error", tc.svc, code)
