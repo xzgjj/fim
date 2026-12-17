@@ -1,0 +1,169 @@
+package server
+
+import (
+	"context"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"google.golang.org/grpc/metadata"
+
+	authpb "fim/app/auth/rpc/pb"
+	"fim/app/gateway/response"
+	"fim/pkg/errno"
+	"fim/pkg/jwtx"
+	"fim/pkg/middleware"
+	"fim/pkg/redisx"
+)
+
+const headerDeviceID = "X-Device-Id"
+
+// cors enforces the configured Origin allowlist (20003 on rejection) and
+// answers preflight requests for allowed origins.
+func (a *App) cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if !a.originAllowed(origin) {
+			response.Write(w, r, nil, errno.New(errno.Forbidden, "来源不在白名单"))
+			return
+		}
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Add("Vary", "Origin")
+		if r.Method == http.MethodOptions {
+			w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization,Content-Type,X-Device-Id,X-Request-Id")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *App) originAllowed(origin string) bool {
+	for _, allowed := range a.cfg.HTTP.AllowOrigins {
+		if allowed == "*" || strings.EqualFold(strings.TrimRight(allowed, "/"), origin) {
+			return true
+		}
+	}
+	return false
+}
+
+// bodyLimit rejects bodies over http.max_body_bytes (10002) and caps reads.
+func (a *App) bodyLimit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limit := a.cfg.HTTP.MaxBodyBytes
+		if limit > 0 {
+			if r.ContentLength > limit {
+				response.Write(w, r, nil, errno.New(errno.PayloadTooLarge, ""))
+				return
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// protect wraps a route with JWT verification, rate limiting and session
+// liveness checks, then injects caller identity into ctx and gRPC metadata.
+func (a *App) protect(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		claims, err := a.authenticate(r)
+		if err != nil {
+			response.Write(w, r, nil, err)
+			return
+		}
+		ctx, err := a.withAliveSession(r, claims)
+		if err != nil {
+			response.Write(w, r, nil, err)
+			return
+		}
+		next(w, r.WithContext(ctx))
+	}
+}
+
+func (a *App) authenticate(r *http.Request) (*jwtx.AccessClaims, error) {
+	token := bearerToken(r.Header.Get("Authorization"))
+	claims, err := jwtx.ParseAccessWithKey(token, a.pubKey)
+	if err != nil {
+		return nil, errno.New(errno.Unauthorized, "")
+	}
+	if hdr := r.Header.Get(headerDeviceID); hdr != "" && hdr != claims.DeviceID {
+		return nil, errno.New(errno.Unauthorized, "设备标识不匹配")
+	}
+	return claims, nil
+}
+
+func bearerToken(header string) string {
+	const prefix = "Bearer "
+	if !strings.HasPrefix(header, prefix) {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(header, prefix))
+}
+
+func (a *App) withAliveSession(r *http.Request, claims *jwtx.AccessClaims) (context.Context, error) {
+	if !a.limiter.Allow(r.Context(), "api:user", strconv.FormatInt(claims.UserID, 10)) {
+		return nil, errno.New(errno.RateLimited, "")
+	}
+	if err := a.sessionAlive(r.Context(), claims); err != nil {
+		return nil, err
+	}
+	ctx := middleware.WithCaller(r.Context(), middleware.Caller{
+		UserID: claims.UserID, DeviceID: claims.DeviceID, SessionID: claims.SessionID,
+	})
+	ctx = metadata.AppendToOutgoingContext(ctx,
+		"x-user-id", strconv.FormatInt(claims.UserID, 10),
+		"x-device-id", claims.DeviceID,
+		"x-trace-id", middleware.TraceID(r.Context()),
+	)
+	return ctx, nil
+}
+
+// sessionAlive checks Redis first and falls back to auth.CheckToken on Redis
+// failure (FB-03); when both paths fail the request is rejected (20002).
+func (a *App) sessionAlive(ctx context.Context, claims *jwtx.AccessClaims) error {
+	if a.rdb != nil {
+		exists, err := redisx.Exists(ctx, a.rdb, redisx.SessionKey(claims.SessionID))
+		if err == nil {
+			if exists {
+				return nil
+			}
+			return errno.New(errno.SessionRevoked, "")
+		}
+		a.logger.Warn("session cache unavailable, falling back to auth.CheckToken",
+			slog.Any("error", err), slog.Int64("sessionId", claims.SessionID))
+	}
+	resp, err := a.auth.CheckToken(ctx, &authpb.CheckTokenReq{SessionID: claims.SessionID})
+	if err != nil {
+		a.logger.Warn("session fallback failed", slog.Any("error", err))
+		return errno.New(errno.SessionRevoked, "")
+	}
+	if !resp.Valid || resp.UserID != claims.UserID || resp.DeviceID != claims.DeviceID {
+		return errno.New(errno.SessionRevoked, "")
+	}
+	return nil
+}
+
+// clientIP extracts the remote host from RemoteAddr.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// allowLogin applies both login:ip and login:account rate limits.
+func (a *App) allowLogin(ctx context.Context, r *http.Request, account string) bool {
+	ip := clientIP(r)
+	if !a.limiter.Allow(ctx, "login:ip", ip) {
+		return false
+	}
+	return a.limiter.Allow(ctx, "login:account", strings.ToLower(account))
+}

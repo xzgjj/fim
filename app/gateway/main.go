@@ -2,25 +2,22 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"log/slog"
-	"net/http"
 	"os"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/rest"
 
+	authclient "fim/app/auth/rpc/client"
 	gatewaycfg "fim/app/gateway/config"
+	"fim/app/gateway/server"
+	userclient "fim/app/user/rpc/client"
+	"fim/pkg/jwtx"
 	"fim/pkg/logging"
-	"fim/pkg/middleware"
 )
-
-type healthData struct {
-	Status  string `json:"status"`
-	Service string `json:"service"`
-}
 
 func main() {
 	configPath := flag.String("f", os.Getenv("FIM_CONFIG"), "gateway config yaml path")
@@ -33,9 +30,19 @@ func main() {
 		panic(err)
 	}
 	cfg.ApplyEnv(os.Getenv)
-	// M0 minimal boot: JWT key is validated when the full M1 wiring is enabled.
+	if err := cfg.Check(); err != nil {
+		panic(err)
+	}
 	logger := logging.New(cfg.Log.Level, cfg.Log.Format)
 	logx.Disable()
+
+	app, cleanup, err := buildApp(cfg, logger)
+	if err != nil {
+		logger.Error("gateway init failed", slog.Any("error", err))
+		os.Exit(1)
+	}
+	defer cleanup()
+
 	goZeroConf := rest.RestConf{
 		ServiceConf: service.ServiceConf{
 			Name: cfg.Name,
@@ -50,24 +57,44 @@ func main() {
 			Metrics: false, MaxBytes: false, Gunzip: false,
 		},
 	}
-	server := rest.MustNewServer(goZeroConf)
-	defer server.Stop()
-
-	health := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"code":    0,
-			"message": "ok",
-			"data":    healthData{Status: "ok", Service: cfg.Name},
-			"traceId": middleware.TraceID(r.Context()),
-		})
-	})
-	chain := middleware.Chain(health, middleware.RequestID, func(next http.Handler) http.Handler {
-		return middleware.AccessLog(logger, next)
-	}, func(next http.Handler) http.Handler {
-		return middleware.Recovery(logger, next)
-	})
-	server.AddRoutes([]rest.Route{{Method: http.MethodGet, Path: "/healthz", Handler: chain.ServeHTTP}})
+	httpSrv := rest.MustNewServer(goZeroConf)
+	defer httpSrv.Stop()
+	httpSrv.AddRoutes(app.GoZeroRoutes())
 	logger.Info("gateway listening", slog.String("addr", cfg.Host), slog.Int("port", cfg.Port))
-	server.Start()
+	httpSrv.Start()
+}
+
+func buildApp(cfg gatewaycfg.Config, logger *slog.Logger) (*server.App, func(), error) {
+	pub, err := jwtx.LoadPublicKeyPEM(cfg.JWT.PublicKeyPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB})
+	authCli, err := authclient.New(cfg.AuthRPC.Endpoints, cfg.AuthRPC.Timeout)
+	if err != nil {
+		_ = rdb.Close()
+		return nil, nil, err
+	}
+	userCli, err := userclient.New(cfg.UserRPC.Endpoints, cfg.UserRPC.Timeout)
+	if err != nil {
+		_ = authCli.Close()
+		_ = rdb.Close()
+		return nil, nil, err
+	}
+	app, err := server.New(server.Options{
+		Config: cfg, Redis: rdb, Auth: authCli, Users: userCli,
+		PublicKey: pub, Logger: logger,
+	})
+	if err != nil {
+		_ = userCli.Close()
+		_ = authCli.Close()
+		_ = rdb.Close()
+		return nil, nil, err
+	}
+	cleanup := func() {
+		_ = userCli.Close()
+		_ = authCli.Close()
+		_ = rdb.Close()
+	}
+	return app, cleanup, nil
 }
