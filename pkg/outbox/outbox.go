@@ -115,6 +115,7 @@ type Relayer struct {
 	Sender    Sender
 	BatchSize int
 	MaxRetry  int
+	DLQTopic  string // optional: failed rows are also forwarded here
 	Logger    *slog.Logger
 	Now       func() time.Time
 }
@@ -149,6 +150,7 @@ func (r *Relayer) RelayOnce(ctx context.Context) (int, error) {
 			status := StatusPending
 			if r.MaxRetry > 0 && newRetry >= r.MaxRetry {
 				status = StatusFailed
+				r.forwardDLQ(ctx, row)
 			}
 			_ = r.DB.WithContext(ctx).Model(&Row{}).Where("id = ?", row.ID).
 				Updates(map[string]any{"retry_count": newRetry, "status": status}).Error
@@ -164,4 +166,14 @@ func (r *Relayer) RelayOnce(ctx context.Context) (int, error) {
 		}
 	}
 	return published, nil
+}
+
+// forwardDLQ forwards a permanently failed row to the configured DLQ topic.
+func (r *Relayer) forwardDLQ(ctx context.Context, row *Row) {
+	if r.DLQTopic == "" {
+		return
+	}
+	if err := r.Sender.Send(ctx, r.DLQTopic, row.MsgKey, row.Payload); err != nil && r.Logger != nil {
+		r.Logger.Error("outbox DLQ forward failed", slog.Uint64("id", row.ID), slog.Any("error", err))
+	}
 }

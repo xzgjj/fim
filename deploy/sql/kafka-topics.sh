@@ -7,20 +7,13 @@ PARTITIONS="${KAFKA_PARTITIONS:-3}"
 REPLICATION="${KAFKA_REPLICATION:-1}"
 KAFKA_TOPICS_BIN="${KAFKA_TOPICS_BIN:-kafka-topics.sh}"
 
+# M2 实际生产/消费 topic + DLQ（im.consumer.dlq 在 spec2-2 中统一为 im.event.dlq）
 topics=(
+  im.message
+  im.event.conversation
   im.event.auth
-  im.event.file
-  im.event.push
-  im.event.deliver
-  im.message.send
-  im.message.recall
-  im.message.read
-  im.message.sync
-  im.group.event
-  im.conversation.event
-  im.call.event
-  im.push.chat
-  im.push.offline
+  im.event.presence
+  im.event.dlq
 )
 
 for topic in "${topics[@]}"; do

@@ -1,0 +1,275 @@
+package model
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	mysqldriver "github.com/go-sql-driver/mysql"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"fim/pkg/outbox"
+)
+
+// GormStore implements Store on MySQL via GORM.
+type GormStore struct {
+	db *gorm.DB
+}
+
+// NewGormStore wraps a gorm DB handle.
+func NewGormStore(db *gorm.DB) *GormStore { return &GormStore{db: db} }
+
+func translate(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNotFound
+	}
+	var mysqlErr *mysqldriver.MySQLError
+	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
+		return ErrDuplicate
+	}
+	return err
+}
+
+// ErrDuplicate is returned for unique-key conflicts.
+var ErrDuplicate = errors.New("conversation: duplicate key")
+
+// Transaction runs fn against a transaction-bound store.
+func (s *GormStore) Transaction(ctx context.Context, fn func(tx Store) error) error {
+	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(&GormStore{db: tx})
+	}))
+}
+
+// LockConversation selects the conversation row FOR UPDATE (seq allocation).
+func (s *GormStore) LockConversation(ctx context.Context, id uint64) (*Conversation, error) {
+	var c Conversation
+	err := s.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ?", id).First(&c).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	return &c, nil
+}
+
+// GetConversation loads one conversation by id.
+func (s *GormStore) GetConversation(ctx context.Context, id uint64) (*Conversation, error) {
+	var c Conversation
+	if err := s.db.WithContext(ctx).Where("id = ?", id).First(&c).Error; err != nil {
+		return nil, translate(err)
+	}
+	return &c, nil
+}
+
+// CreateSingleConversation inserts a single-chat conversation and its two
+// member rows idempotently on unique_key.
+func (s *GormStore) CreateSingleConversation(ctx context.Context, conv *Conversation, members []*ConversationMember) (*Conversation, error) {
+	var result Conversation
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(conv).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("unique_key = ?", conv.UniqueKey).First(&result).Error; err != nil {
+			return err
+		}
+		for _, member := range members {
+			member.ConversationID = result.ID
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(member).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, translate(err)
+	}
+	return &result, nil
+}
+
+// GetMember loads one member row.
+func (s *GormStore) GetMember(ctx context.Context, convID, userID uint64) (*ConversationMember, error) {
+	var m ConversationMember
+	err := s.db.WithContext(ctx).Where("conversation_id = ? AND user_id = ?", convID, userID).First(&m).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	return &m, nil
+}
+
+// LockMember selects the member row FOR UPDATE.
+func (s *GormStore) LockMember(ctx context.Context, convID, userID uint64) (*ConversationMember, error) {
+	var m ConversationMember
+	err := s.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("conversation_id = ? AND user_id = ?", convID, userID).First(&m).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	return &m, nil
+}
+
+// ActiveMemberIDs lists active member user ids in ascending order.
+func (s *GormStore) ActiveMemberIDs(ctx context.Context, convID uint64) ([]uint64, error) {
+	var ids []uint64
+	err := s.db.WithContext(ctx).Model(&ConversationMember{}).
+		Where("conversation_id = ? AND status = ?", convID, MemberActive).
+		Order("user_id ASC").Pluck("user_id", &ids).Error
+	return ids, translate(err)
+}
+
+// UpdateReadSeq advances read_seq monotonically; it returns the effective seq
+// and whether a row changed.
+func (s *GormStore) UpdateReadSeq(ctx context.Context, convID, userID uint64, readSeq int64, now time.Time) (int64, bool, error) {
+	m, err := s.LockMember(ctx, convID, userID)
+	if err != nil {
+		return 0, false, err
+	}
+	if m.Status != MemberActive {
+		return 0, false, ErrNotFound
+	}
+	if readSeq <= m.ReadSeq {
+		return m.ReadSeq, false, nil
+	}
+	res := s.db.WithContext(ctx).Model(&ConversationMember{}).
+		Where("id = ? AND read_seq < ?", m.ID, readSeq).
+		Updates(map[string]any{"read_seq": readSeq, "updated_at": now})
+	if res.Error != nil {
+		return 0, false, translate(res.Error)
+	}
+	return readSeq, res.RowsAffected == 1, nil
+}
+
+// UpdatePin sets pinned/pinned_at on an active member row.
+func (s *GormStore) UpdatePin(ctx context.Context, convID, userID uint64, pinned bool, now time.Time) (*ConversationMember, error) {
+	m, err := s.LockMember(ctx, convID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if m.Status != MemberActive {
+		return nil, ErrNotFound
+	}
+	flag := int8(0)
+	var pinnedAt *time.Time
+	if pinned {
+		flag = 1
+		pinnedAt = &now
+	}
+	if err := s.db.WithContext(ctx).Model(&ConversationMember{}).Where("id = ?", m.ID).
+		Updates(map[string]any{"pinned": flag, "pinned_at": pinnedAt, "updated_at": now}).Error; err != nil {
+		return nil, translate(err)
+	}
+	m.Pinned, m.PinnedAt, m.UpdatedAt = flag, pinnedAt, now
+	return m, nil
+}
+
+// SetMemberStatus updates conversation_member.status.
+func (s *GormStore) SetMemberStatus(ctx context.Context, convID, userID uint64, status int8, now time.Time) (*ConversationMember, error) {
+	m, err := s.LockMember(ctx, convID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.db.WithContext(ctx).Model(&ConversationMember{}).Where("id = ?", m.ID).
+		Updates(map[string]any{"status": status, "updated_at": now}).Error; err != nil {
+		return nil, translate(err)
+	}
+	m.Status, m.UpdatedAt = status, now
+	return m, nil
+}
+
+// ReactivateSingleMembers restores locally hidden single-chat members when a
+// new message arrives (spec2-1 1.1 C-11).
+func (s *GormStore) ReactivateSingleMembers(ctx context.Context, convID uint64, now time.Time) error {
+	return translate(s.db.WithContext(ctx).Model(&ConversationMember{}).
+		Where("conversation_id = ? AND status = ?", convID, MemberLeft).
+		Updates(map[string]any{"status": MemberActive, "updated_at": now}).Error)
+}
+
+// UpdateConversationTail advances last_seq / last_message_id / last_message_at.
+func (s *GormStore) UpdateConversationTail(ctx context.Context, id uint64, seq int64, msgID uint64, at time.Time) error {
+	return translate(s.db.WithContext(ctx).Model(&Conversation{}).Where("id = ?", id).
+		Updates(map[string]any{
+			"last_seq": seq, "last_message_id": msgID, "last_message_at": at, "updated_at": at,
+		}).Error)
+}
+
+// InsertMessage inserts a message row.
+func (s *GormStore) InsertMessage(ctx context.Context, m *Message) error {
+	return translate(s.db.WithContext(ctx).Create(m).Error)
+}
+
+// GetMessage loads one message.
+func (s *GormStore) GetMessage(ctx context.Context, id uint64) (*Message, error) {
+	var m Message
+	if err := s.db.WithContext(ctx).Where("id = ?", id).First(&m).Error; err != nil {
+		return nil, translate(err)
+	}
+	return &m, nil
+}
+
+// LockMessage selects a message row FOR UPDATE.
+func (s *GormStore) LockMessage(ctx context.Context, id uint64) (*Message, error) {
+	var m Message
+	err := s.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id = ?", id).First(&m).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	return &m, nil
+}
+
+// FindByClientMsgID looks up the idempotency key (sender_id, client_msg_id).
+func (s *GormStore) FindByClientMsgID(ctx context.Context, senderID uint64, clientMsgID string) (*Message, error) {
+	var m Message
+	err := s.db.WithContext(ctx).Where("sender_id = ? AND client_msg_id = ?", senderID, clientMsgID).First(&m).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	return &m, nil
+}
+
+// MarkMessageRecalled flips status=1 and records recalled_at.
+func (s *GormStore) MarkMessageRecalled(ctx context.Context, id uint64, at time.Time) error {
+	return translate(s.db.WithContext(ctx).Model(&Message{}).Where("id = ?", id).
+		Updates(map[string]any{"status": MessageRecalled, "recalled_at": at, "updated_at": at}).Error)
+}
+
+// ListMessagesBefore returns up to limit messages with seq < beforeSeq
+// (newest first). beforeSeq <= 0 means no upper bound.
+func (s *GormStore) ListMessagesBefore(ctx context.Context, convID uint64, beforeSeq int64, limit int) ([]Message, error) {
+	query := s.db.WithContext(ctx).Where("conversation_id = ?", convID)
+	if beforeSeq > 0 {
+		query = query.Where("seq < ?", beforeSeq)
+	}
+	var out []Message
+	err := query.Order("seq DESC").Limit(limit).Find(&out).Error
+	return out, translate(err)
+}
+
+// ListMessagesAfter returns up to limit messages with seq > afterSeq (oldest first).
+func (s *GormStore) ListMessagesAfter(ctx context.Context, convID uint64, afterSeq int64, limit int) ([]Message, error) {
+	var out []Message
+	err := s.db.WithContext(ctx).Where("conversation_id = ? AND seq > ?", convID, afterSeq).
+		Order("seq ASC").Limit(limit).Find(&out).Error
+	return out, translate(err)
+}
+
+// ListConversationRows joins member + conversation ordered by pin then tail time.
+func (s *GormStore) ListConversationRows(ctx context.Context, userID uint64, offset, limit int) ([]ConversationRow, error) {
+	var rows []ConversationRow
+	err := s.db.WithContext(ctx).Table("conversation_member AS m").
+		Select("c.id, c.type, c.unique_key, c.group_id, c.last_seq, c.last_message_id, "+
+			"c.last_message_at, c.status, c.created_at, c.updated_at, "+
+			"m.read_seq, m.pinned, m.pinned_at").
+		Joins("JOIN conversation AS c ON c.id = m.conversation_id").
+		Where("m.user_id = ? AND m.status = ? AND c.status = ?", userID, MemberActive, ConversationNormal).
+		Order("m.pinned DESC, m.pinned_at DESC, c.last_message_at DESC, c.id DESC").
+		Limit(limit).Offset(offset).Scan(&rows).Error
+	return rows, translate(err)
+}
+
+// EnqueueOutbox appends an outbox row on the current transaction handle.
+func (s *GormStore) EnqueueOutbox(ctx context.Context, ev outbox.Event) error {
+	return outbox.Enqueue(s.db.WithContext(ctx), ev)
+}
