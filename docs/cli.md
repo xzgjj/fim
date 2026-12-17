@@ -1,45 +1,50 @@
 # FIM CLI 文档
 
-`fim` 是 FIM 的统一命令行入口（`cmd/fim`，逻辑在 `internal/cli`）。输出到 stdout/stderr，退出码：成功 0，执行失败 1，用法错误 2。
+入口：`fim`（Go）、`web/` pnpm 脚本、`scripts/ci.py`。退出码：0 成功，1 失败，2 用法错误。
 
 ## 入口模式与命令列表
 
-| 命令 | 用途 | 主要参数 | 退出码 |
+| 入口 | 命令 | 用途 | 主要参数 |
 | --- | --- | --- | --- |
-| `fim version` | 打印版本、提交与构建时间 | 无 | 0 |
-| `fim config check` | 校验服务配置（加载+环境变量覆盖+Check） | `-f <yaml>` 或 `FIM_CONFIG`；`--service gateway\|auth\|user` | 0/1/2 |
-| `fim health` | 探测网关 `/healthz` | `--url <base-url>`（默认 `http://127.0.0.1:8888`）；`--timeout 3s` | 0/1/2 |
-| `fim help` / `-h` | 打印用法 | 无 | 0 |
+| fim | `fim version` | 版本/提交/构建时间 | 无 |
+| fim | `fim config check` | 校验服务配置 | `-f <yaml>` 或 `FIM_CONFIG`；`--service gateway\|auth\|user\|conversation` |
+| fim | `fim health` | 探测 `/healthz` | `--url <base>`（默认 `http://127.0.0.1:8888`）；`--timeout 3s` |
+| web | `pnpm dev`/`build`/`preview` | 开发（5173）、构建到 `build/web`、预览 | `FIM_DEV_BACKEND` 覆盖代理 |
+| web | `pnpm typecheck`/`test:unit`/`test:e2e`/`check:budget` | 类型检查（不产 JS）、Vitest 单测、Playwright E2E、gzip 预算（写 `build/web-budget.json`） | spec 路径可选；预算取 `runtime.ui.bundleBudgetKb` |
+| ci | `python scripts/ci.py <cmd>` | `all` 默认或 `web\|quality\|tests\|budget\|docs\|sync\|governance\|memory\|precommit\|install-hooks` | `--base <ref>` |
 
 ## 子命令语法与参数
 
-- `fim version`：输出 `fim <version> (commit <commit>, built <time>)`，构建时可用 `-ldflags -X fim/internal/cli.Version=...` 注入。
-- `fim config check -f configs/gateway.yaml --service gateway`：执行对应服务的 `Load → ApplyEnv → Check`；缺密钥/DSN 等必填项时返回 1 并打印具体错误。
-- `fim health --url http://127.0.0.1:8888 --timeout 3s`：GET `/healthz`，要求 HTTP 200 且响应信封 `code=0` 或 `status="ok"`；解码失败、非 200、超时返回 1。
-- 未知命令、缺少参数或非法 flag 返回 2，用法打印到 stderr。子命令不写文件，不打印密钥或令牌。
+- `fim config check -f configs/gateway.yaml --service gateway`：`Load → ApplyEnv → Check`，缺必填项返回 1。
+- `fim health --url http://127.0.0.1:8888 --timeout 3s`：HTTP 200 且信封 `code=0` 或 `status="ok"`；否则返回 1。
+- `fim` 未知命令/缺参/非法 flag 返回 2，用法到 stderr；不写文件、不打印密钥；`fim help` 输出用法。
+- `python scripts/ci.py web`：`pnpm typecheck`（检查 `web/src` 无残留 `.js`）→`test:unit`→`build`→`check:budget`→`test:e2e`；`all` 另含 Go 质量/测试、文档预算/同步、diff 预算与治理。
 
 ## Profile / 配置加载机制
 
-CLI 无独立 Profile 文件；各服务 Profile 即 YAML 配置：`configs/gateway.yaml`、`configs/auth.yaml`、`configs/user.yaml`。`-f` 优先于 `FIM_CONFIG`。加载后按环境变量覆盖：`FIM_DB_DSN`、`FIM_REDIS_ADDR`、`FIM_REDIS_PASSWORD`、`FIM_AUTH_JWT_PRIVATE_KEY`、`FIM_USER_RPC_ENDPOINTS`、`FIM_GATEWAY_JWT_PUBLIC_KEY`、`FIM_GATEWAY_WS_INSTANCE_ID`、`FIM_LOG_LEVEL`、`FIM_LOG_DIR`。敏感信息只经环境变量注入，不入库 YAML。
+- `fim` 配置即服务 Profile：`configs/{gateway,auth,user,conversation}.yaml`，优先级 `-f` > `FIM_CONFIG` > 默认值。环境变量覆盖：`FIM_DB_DSN`、`FIM_REDIS_ADDR`、`FIM_REDIS_PASSWORD`、`FIM_AUTH_JWT_PRIVATE_KEY`、`FIM_USER_RPC_ENDPOINTS`、`FIM_GATEWAY_JWT_PUBLIC_KEY`、`FIM_GATEWAY_WS_INSTANCE_ID`、`FIM_LOG_LEVEL`、`FIM_LOG_DIR`；敏感值只走环境变量。
+- 前端：`web/src/config/runtime.ts` 是数值唯一出口，优先级 `默认值 < VITE_API_BASE_URL/VITE_WS_BASE_URL < /config.json < window.__FIM_CONFIG__`；`apiBaseUrl` 默认 `/api/v1`，代理目标取 `FIM_DEV_BACKEND`（默认 `http://127.0.0.1:8888`）。未实测参数带 `[需实测/查询硬件手册后填写]` 标注。
 
 ## 插件管理方式
 
-当前 M1 阶段未实现 CLI 插件管理命令，也不安装/卸载软件。服务模块以独立可执行文件与 systemd 单元（`deploy/systemd/fim-*.service`）启停；后续新增插件命令须同步更新本文件并附单测。
+无 CLI 插件管理命令；服务以独立二进制 + systemd 单元（`deploy/systemd/fim-*.service`）启停，前端为独立 SPA。新增插件命令须同步本文件并附单测。
 
 ## 环境变量与权限控制
 
-CLI 只使用调用者自身权限，不申请提权、不写系统配置；仅发起本地或指定 URL 的 HTTP 请求。环境变量只用于上述配置覆盖；`config check` 只校验，不连接数据库/Redis，不启动服务。禁止把真实密码、JWT 私钥、令牌写入命令行历史或文档示例。
+- `fim` 仅用调用者权限，不提权；`config check` 不连数据库/Redis；`health` 仅访问指定 URL。
+- 前端令牌仅存 `localStorage`（`fim.session`），禁止打印到控制台；`X-Device-Id` 来自 `fim.deviceId`。
+- 前端需 Node 22 + pnpm 10；E2E 用本机 Playwright Chromium，CI 由 workflow 安装依赖与浏览器；本地未经同意不安装/升级外部软件。CI 规则文件变更需 PR 审批。
 
-## 典型使用示例（可直接复制）
+## 典型使用示例（可复制）
 
-安装/构建：
+安装/初始化：
 
 ```powershell
 go build -o bin\fim.exe .\cmd\fim
-Copy-Item configs\defaults.example.yaml configs\gateway.yaml -ErrorAction SilentlyContinue
+cd web; pnpm install --frozen-lockfile; pnpm exec playwright install chromium; cd ..
 ```
 
-初始化/配置校验（先导出密钥与 DSN）：
+配置校验：
 
 ```powershell
 $env:FIM_GATEWAY_JWT_PUBLIC_KEY = ".\certs\public.pem"
@@ -51,19 +56,17 @@ $env:FIM_GATEWAY_JWT_PUBLIC_KEY = ".\certs\public.pem"
 ```powershell
 .\bin\fim.exe version
 .\bin\fim.exe health --url http://127.0.0.1:8888 --timeout 3s
+cd web; pnpm dev
 ```
 
-脚本化调用（失败即停）：
+测试/脚本化调用（失败即停）：
 
 ```powershell
-.\bin\fim.exe health --url http://127.0.0.1:8888; if ($LASTEXITCODE -ne 0) { throw "gateway unhealthy" }
+cd web; pnpm test:unit; pnpm test:e2e; pnpm check:budget
+cd ..; python scripts/ci.py web; if ($LASTEXITCODE -ne 0) { throw "CI failed" }
 ```
 
-```bash
-BIN=./bin/fim; "$BIN" config check -f configs/auth.yaml --service auth && "$BIN" health
-```
-
-错误场景示例（预期退出码 1/2）：
+错误场景（退出码 1/2）：
 
 ```powershell
 .\bin\fim.exe config check -f missing.yaml --service gateway   # 1
