@@ -21,7 +21,7 @@ func TestGatewayConfigLoadsFromYAML(t *testing.T) {
 		t.Fatalf("validate loaded config: %v", err)
 	}
 	rules := cfg.Rules()
-	for _, scope := range []string{"login:ip", "login:account", "api:user", "ws-handshake"} {
+	for _, scope := range []string{"login:ip", "login:account", "register:ip", "refresh:ip", "api:user", "ws-handshake"} {
 		if rules[scope].Limit <= 0 {
 			t.Fatalf("missing rule for %s", scope)
 		}

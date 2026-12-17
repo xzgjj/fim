@@ -63,10 +63,12 @@ type HTTPConfig struct {
 	AllowOrigins []string
 }
 
-// RateLimitConfig holds the four gateway rate-limit rules.
+// RateLimitConfig holds the gateway rate-limit rules.
 type RateLimitConfig struct {
 	LoginIP      ratelimit.Rule
 	LoginAccount ratelimit.Rule
+	RegisterIP   ratelimit.Rule
+	RefreshIP    ratelimit.Rule
 	APIUser      ratelimit.Rule
 	WSHandshake  ratelimit.Rule
 }
@@ -124,6 +126,8 @@ func (c *Config) Rules() map[string]ratelimit.Rule {
 	return map[string]ratelimit.Rule{
 		"login:ip":      c.RateLimit.LoginIP,
 		"login:account": c.RateLimit.LoginAccount,
+		"register:ip":   c.RateLimit.RegisterIP,
+		"refresh:ip":    c.RateLimit.RefreshIP,
 		"api:user":      c.RateLimit.APIUser,
 		"ws-handshake":  c.RateLimit.WSHandshake,
 	}

@@ -125,6 +125,7 @@ func (a *App) wrapGlobal(h http.Handler) http.Handler {
 		func(next http.Handler) http.Handler { return middleware.Recovery(a.logger, next) },
 		a.cors,
 		a.bodyLimit,
+		a.preAuthLimit,
 	)
 }
 
