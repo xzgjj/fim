@@ -147,7 +147,6 @@ func run(base, wsBase string, messages, pings, wsSends int) (*report, error) {
 	if err != nil {
 		return nil, err
 	}
-	rep.Users = 2
 	convID, err := createSingle(client, base, alice, bob.ID)
 	if err != nil {
 		return nil, err
@@ -155,12 +154,12 @@ func run(base, wsBase string, messages, pings, wsSends int) (*report, error) {
 	rep.ConversationID = convID
 
 	tracker := newPushTracker()
-	bobConn, tracker, err := dialWithTracker(client, base, wsBase, bob, tracker, rep)
+	bobConn, err := dialGateway(client, base, wsBase, bob, rep)
 	if err != nil {
 		return nil, err
 	}
 	defer bobConn.Close()
-	aliceConn, _, err := dialWithTracker(client, base, wsBase, alice, tracker, rep)
+	aliceConn, err := dialGateway(client, base, wsBase, alice, rep)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +202,7 @@ func registerAndLogin(client *http.Client, base, account, password string) (user
 	var reg struct {
 		UserID int64 `json:"userId"`
 	}
-	if err := callAPI(client, http.MethodPost, base+"/auth/register", nil, regBody, &reg); err != nil {
+	if err := callAPIWithHeaders(client, http.MethodPost, base+"/auth/register", nil, regBody, &reg); err != nil {
 		return userSession{}, err
 	}
 	device := "m2-" + account
@@ -229,23 +228,23 @@ func createSingle(client *http.Client, base string, alice userSession, peerID in
 	return data.ConversationID, nil
 }
 
-func dialWithTracker(client *http.Client, base, wsBase string, u userSession, tracker *pushTracker, rep *report) (*websocket.Conn, *pushTracker, error) {
+func dialGateway(client *http.Client, base, wsBase string, u userSession, rep *report) (*websocket.Conn, error) {
 	start := time.Now()
 	var ticket struct {
 		Ticket string `json:"ticket"`
 	}
 	if err := callAPIWithHeaders(client, http.MethodPost, base+"/auth/ws-ticket", authHeaders(u), nil, &ticket); err != nil {
-		return nil, tracker, err
+		return nil, err
 	}
 	header := http.Header{}
 	header.Set("Origin", "http://127.0.0.1:5173")
 	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
 	conn, _, err := dialer.Dial(wsBase+"/ws?ticket="+ticket.Ticket, header)
 	if err != nil {
-		return nil, tracker, err
+		return nil, err
 	}
 	rep.HandshakesMs = append(rep.HandshakesMs, float64(time.Since(start).Microseconds())/1000.0)
-	return conn, tracker, nil
+	return conn, nil
 }
 
 func bobReader(conn *websocket.Conn, tracker *pushTracker) {
@@ -345,10 +344,6 @@ func waitFrame(conn *websocket.Conn, cmd, reqID string, timeout time.Duration) e
 
 func authHeaders(u userSession) map[string]string {
 	return map[string]string{"Authorization": "Bearer " + u.Token, "X-Device-Id": u.DeviceID}
-}
-
-func callAPI(client *http.Client, method, url string, headers map[string]string, body any, out any) error {
-	return callAPIWithHeaders(client, method, url, headers, body, out)
 }
 
 func callAPIWithHeaders(client *http.Client, method, url string, headers map[string]string, body any, out any) error {
