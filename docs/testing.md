@@ -45,3 +45,10 @@
 - 50003 `GroupDisbanded`：`test/unit/conversation/message_test.go` 的 `TestSendMessageBlockedAndGroupPermissions` 断言群聊发送权限校验透传 50003 数值码；`test/unit/gateway/errno_test.go` 的 `TestErrorCodes50003And20003` 校验错误码元数据。
 - 20003 `Forbidden`：`test/unit/gateway/errno_test.go` 断言数值码与包装错误保留；`test/unit/gateway/rest_test.go` 断言信封映射 HTTP 403，`test/unit/gateway/coverage_extra_test.go` 覆盖 CORS 拒绝返回 20003。
 - 错误码全表：`test/unit/gateway/errno_test.go` 的 `TestAllCodesRegisteredAndRoundTrip` 校验全部注册码不重复且可往返。
+
+## M2 压力测试与真实后端验证
+
+- 压测记录与参数回填：`deploy/bench/m2-stress.md`（REST 8 并发 145.19 msg/s、32 并发 55.84 msg/s；WS 握手 p95 2.555ms、ping/pong p95 0.473ms、`msg.send` ACK p50 7.884ms、推送延迟 p95 503.498ms；outbox、跨节点 PushRPC、presence 防抖/多实例、Redis 故障均有实测或集成/单测证据）。
+- 压测工具：`scripts/m2_stress.py`（REST 并发发送与 outbox 状态）和 `deploy/bench/m2load/main.go`（公开 REST + WS 握手/帧/推送延迟，`go run ./deploy/bench/m2load --help` 查看参数）。
+- 真实后端双浏览器 E2E：位于 `02-前端实时聊天` 分支 `web/e2e/realBackend.spec.ts`，设置 `FIM_DEV_BACKEND=http://<WSL_IP>:8888` 与 `FIM_E2E_REAL=1` 后通过 Vite 代理连真实 systemd 栈，覆盖发送→实时送达→已读→撤回→置顶（按成员隔离）→断线重连补拉；2026-12-18 实测 1 passed（约 5.5s）。
+- 依赖安全扫描：`deploy/bench/security-scan.md`。`go mod verify` 通过；OSV 模块级扫描发现 `otel v1.46.0` 可达告警（修复版 v1.47.0，待用户批准升级，未擅自升级），`amqp091-go`/`goldmark` 不在主模块依赖链；`pnpm audit --registry https://registry.npmjs.org` 为 5 条 moderate 且全部位于开发/测试依赖链 `@vue/test-utils > js-beautify`，无 high/critical。环境缺少 `govulncheck`/`golangci-lint`，按不擅自安装约束仅记录，需在具备工具与审批能力的环境复跑。

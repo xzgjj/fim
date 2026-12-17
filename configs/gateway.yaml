@@ -86,12 +86,12 @@ RateLimit:
     Limit: 120 # M2 放开压测 145 msg/s@8 并发；保留 120/min 防滥发护栏，E3 复测
     Window: 1m
   WSHandshake:
-    Limit: 20
+    Limit: 20 # M2 实测握手 p95 2.55ms；保留 20/min 防票据滥用
     Window: 1m
 
 WS:
   InstanceID: gateway-1
-  HeartbeatInterval: 30s # M2 REST 压测未覆盖 WS 心跳，保留 E3 实测
+  HeartbeatInterval: 30s # M2 实测 ping/pong p95 0.473ms；长时心跳容量保留 E3 实测
   PongTimeout: 60s
   ConnTTL: 90s
   WriteTimeout: 5s
