@@ -42,6 +42,12 @@ RateLimit:
   LoginAccount:
     Limit: 5
     Window: 5m
+  RegisterIP:
+    Limit: 20 # [dev 占位，E3 实测回填]
+    Window: 1m
+  RefreshIP:
+    Limit: 30 # [dev 占位，E3 实测回填]
+    Window: 1m
   APIUser:
     Limit: 120
     Window: 1m

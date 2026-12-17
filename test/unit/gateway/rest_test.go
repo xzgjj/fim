@@ -557,3 +557,34 @@ func TestGoZeroRoutesAndNewChecks(t *testing.T) {
 		t.Fatal("missing dependencies must fail")
 	}
 }
+
+func TestPreAuthScopesRegisterRefreshAndJWTOrder(t *testing.T) {
+	h := newGW(t, func(c *config.Config) {
+		c.RateLimit.RegisterIP = ratelimitRule(1)
+		c.RateLimit.RefreshIP = ratelimitRule(1)
+	})
+	h.auth.RegisterResp = &authpb.RegisterResp{UserID: 9}
+	body := map[string]string{"account": "bob", "password": "pass1234", "nickname": "鲍勃"}
+	if env := parseEnv(t, h.do(http.MethodPost, "/api/v1/auth/register", body, nil)); env.Code != 0 {
+		t.Fatalf("first register should pass: %+v", env)
+	}
+	if env := parseEnv(t, h.do(http.MethodPost, "/api/v1/auth/register", body, nil)); env.Code != int(errno.RateLimited) {
+		t.Fatalf("second register should be limited: %+v", env)
+	}
+	h.auth.RefreshResp = &authpb.RefreshResp{AccessToken: "at2", RefreshToken: "rt2", ExpiresIn: 900}
+	rbody := map[string]string{"refreshToken": "rt1", "deviceId": testDevice}
+	if env := parseEnv(t, h.do(http.MethodPost, "/api/v1/auth/refresh", rbody, withDevice(testDevice))); env.Code != 0 {
+		t.Fatalf("first refresh should pass: %+v", env)
+	}
+	if env := parseEnv(t, h.do(http.MethodPost, "/api/v1/auth/refresh", rbody, withDevice(testDevice))); env.Code != int(errno.RateLimited) {
+		t.Fatalf("second refresh should be limited: %+v", env)
+	}
+
+	beforeJWT := newGW(t, func(c *config.Config) { c.RateLimit.APIUser = ratelimitRule(1) })
+	if env := parseEnv(t, beforeJWT.do(http.MethodGet, "/api/v1/users/me", nil, bearer("invalid-token"))); env.Code != int(errno.Unauthorized) {
+		t.Fatalf("first invalid token should reach JWT: %+v", env)
+	}
+	if env := parseEnv(t, beforeJWT.do(http.MethodGet, "/api/v1/users/me", nil, bearer("invalid-token"))); env.Code != int(errno.RateLimited) {
+		t.Fatalf("second invalid token should be limited before JWT: %+v", env)
+	}
+}

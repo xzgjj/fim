@@ -84,7 +84,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		response.Write(w, r, nil, err)
 		return
 	}
-	if !a.allowLogin(r.Context(), r, req.Account) {
+	if !a.allowLoginAccount(r.Context(), req.Account) {
 		response.Write(w, r, nil, errno.New(errno.RateLimited, ""))
 		return
 	}

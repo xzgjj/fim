@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
 	"net"
 	"net/http"
@@ -69,8 +71,42 @@ func (a *App) bodyLimit(next http.Handler) http.Handler {
 	})
 }
 
-// protect wraps a route with JWT verification, rate limiting and session
-// liveness checks, then injects caller identity into ctx and gRPC metadata.
+// preAuthLimit applies rate limits before JWT verification per spec1-2:
+// login:ip, register:ip, refresh:ip for whitelisted auth endpoints, and
+// api:user keyed by the bearer token hash for protected endpoints. Hashing the
+// token avoids trusting unverified claims while keeping the limit ahead of JWT.
+func (a *App) preAuthLimit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		scope, subject := a.preAuthScope(r)
+		if scope != "" && !a.limiter.Allow(r.Context(), scope, subject) {
+			response.Write(w, r, nil, errno.New(errno.RateLimited, ""))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (a *App) preAuthScope(r *http.Request) (string, string) {
+	path := r.URL.Path
+	if r.Method == http.MethodPost {
+		switch path {
+		case "/api/v1/auth/register":
+			return "register:ip", clientIP(r)
+		case "/api/v1/auth/login":
+			return "login:ip", clientIP(r)
+		case "/api/v1/auth/refresh":
+			return "refresh:ip", clientIP(r)
+		}
+	}
+	if strings.HasPrefix(path, "/api/v1/") {
+		sum := sha256.Sum256([]byte(bearerToken(r.Header.Get("Authorization"))))
+		return "api:user", hex.EncodeToString(sum[:16])
+	}
+	return "", ""
+}
+
+// protect wraps a route with JWT verification and session liveness checks,
+// then injects caller identity into ctx and gRPC metadata.
 func (a *App) protect(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims, err := a.authenticate(r)
@@ -108,9 +144,6 @@ func bearerToken(header string) string {
 }
 
 func (a *App) withAliveSession(r *http.Request, claims *jwtx.AccessClaims) (context.Context, error) {
-	if !a.limiter.Allow(r.Context(), "api:user", strconv.FormatInt(claims.UserID, 10)) {
-		return nil, errno.New(errno.RateLimited, "")
-	}
 	if err := a.sessionAlive(r.Context(), claims); err != nil {
 		return nil, err
 	}
@@ -159,11 +192,8 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-// allowLogin applies both login:ip and login:account rate limits.
-func (a *App) allowLogin(ctx context.Context, r *http.Request, account string) bool {
-	ip := clientIP(r)
-	if !a.limiter.Allow(ctx, "login:ip", ip) {
-		return false
-	}
+// allowLoginAccount applies the login:account rate limit; login:ip runs in the
+// pre-auth middleware before body decoding.
+func (a *App) allowLoginAccount(ctx context.Context, account string) bool {
 	return a.limiter.Allow(ctx, "login:account", strings.ToLower(account))
 }
