@@ -58,6 +58,20 @@ func TestGeneratorRejectsInvalidNodeID(t *testing.T) {
 	}
 }
 
+func TestGeneratorIDsRemainJavaScriptSafe(t *testing.T) {
+	gen, err := idgen.NewGenerator(1023)
+	if err != nil {
+		t.Fatalf("new generator: %v", err)
+	}
+	const maxSafeInteger int64 = 1<<53 - 1
+	for i := 0; i < 20; i++ {
+		id := gen.NextID()
+		if id <= 0 || id > maxSafeInteger {
+			t.Fatalf("id %d outside JavaScript safe integer range [1,%d]", id, maxSafeInteger)
+		}
+	}
+}
+
 func TestDefaultGenerator(t *testing.T) {
 	if err := idgen.InitDefault(3); err != nil {
 		t.Fatalf("init default: %v", err)
