@@ -22,7 +22,7 @@ func TestPresenceValidationStopAndErrorPaths(t *testing.T) {
 	ctx := context.Background()
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	prod := &fakePushProducer{ch: make(chan push.Message, 4)}
 	bad := []push.PresenceOptions{
 		{Redis: nil, Producer: prod, SelfID: "a", Debounce: time.Millisecond, TTL: time.Second},
@@ -86,7 +86,7 @@ func TestPresenceQueryFriendsAndOfflinePlaceholders(t *testing.T) {
 	// Scan error path: point client at a closed miniredis while keeping a fake
 	// GetPresence result is hard with miniredis, so close after setting.
 	rdb2 := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
-	defer rdb2.Close()
+	defer func() { _ = rdb2.Close() }()
 	pBad, err := push.NewPresence(push.PresenceOptions{
 		Redis: rdb2, Producer: &fakePushProducer{}, SelfID: "a", Debounce: time.Millisecond, TTL: time.Second,
 		Timeout: 20 * time.Millisecond,
@@ -107,7 +107,7 @@ func TestRouterNilDependenciesAndLookupErrors(t *testing.T) {
 
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	// GetConn error branch: closed miniredis.
 	mr.Close()
 	rErr := &push.Router{SelfID: "gw-a", Redis: rdb, Hub: &fakeLocalHub{}, ScanCount: 5}
@@ -118,7 +118,7 @@ func TestRouterNilDependenciesAndLookupErrors(t *testing.T) {
 	// Remote delivery with zero Timeout and nil logger + nil peers.
 	mr2 := miniredis.RunT(t)
 	rdb2 := redis.NewClient(&redis.Options{Addr: mr2.Addr()})
-	defer rdb2.Close()
+	defer func() { _ = rdb2.Close() }()
 	mustNoErr(t, rdb2.HSet(ctx, redisx.ConnKey(2, "d1"), "gatewayId", "gw-b", "connId", "c1").Err(), "hset remote conn")
 	hub2 := &fakeLocalHub{}
 	rRemote := &push.Router{SelfID: "gw-a", Redis: rdb2, Hub: hub2}
@@ -167,7 +167,7 @@ func TestPeerSetAndRPCClientErrors(t *testing.T) {
 	}
 	cl, err := rpcclient.New("127.0.0.1:1", time.Millisecond)
 	if err == nil {
-		defer cl.Close()
+		defer func() { _ = cl.Close() }()
 		shortCtx, cancel2 := context.WithTimeout(ctx, 20*time.Millisecond)
 		defer cancel2()
 		if _, err := cl.Push(shortCtx, &rpcapi.PushReq{}); err == nil {
@@ -241,7 +241,7 @@ func TestConsumerLoopValidationAndRunFailurePaths(t *testing.T) {
 	// Redis claim error inside attempt.
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	mr.Close()
 	redisProd := &fakePushProducer{}
 	redisErrLoop, err := push.NewConsumerLoop(push.ConsumerOptions{
@@ -266,7 +266,7 @@ func TestConsumerLoopValidationAndRunFailurePaths(t *testing.T) {
 	// Run loop: fetch error -> warn+sleep, handle failure -> error+sleep, commit failure -> warn.
 	mr2 := miniredis.RunT(t)
 	rdb2 := redis.NewClient(&redis.Options{Addr: mr2.Addr()})
-	defer rdb2.Close()
+	defer func() { _ = rdb2.Close() }()
 	ctx, cancel := context.WithCancel(context.Background())
 	broker := &errBroker{
 		runErr: errors.New("fetch failed"), commitErr: errors.New("commit failed"),

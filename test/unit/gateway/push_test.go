@@ -319,7 +319,7 @@ func (p *fakePeerClient) Kick(_ context.Context, gatewayID string, req *rpcapi.K
 func TestRouterLocalRemoteAndErrorIsolation(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	ctx := context.Background()
 	if err := rdb.HSet(ctx, redisx.ConnKey(1, "d1"), "gatewayId", "gw-a", "connId", "c1").Err(); err != nil {
 		t.Fatal(err)
@@ -445,7 +445,7 @@ func waitPublish(t *testing.T, ch <-chan push.Message) {
 func TestPresenceDebounceAbsorbsJitter(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	ctx := context.Background()
 	prod := &fakePushProducer{ch: make(chan push.Message, 4)}
 	p, err := push.NewPresence(push.PresenceOptions{
