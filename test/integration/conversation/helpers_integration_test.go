@@ -230,6 +230,7 @@ type flakySender struct {
 	down       bool
 	failTopics map[string]bool
 	attempts   int
+	sleep      time.Duration
 	sent       []sentRecord
 }
 
@@ -249,16 +250,29 @@ func (s *flakySender) failTopic(topic string) {
 	s.failTopics[topic] = true
 }
 
-func (s *flakySender) Send(_ context.Context, topic, key string, value []byte) error {
+func (s *flakySender) setSleep(d time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.sleep = d
+}
+
+func (s *flakySender) Send(_ context.Context, topic, key string, value []byte) error {
+	s.mu.Lock()
 	s.attempts++
-	if s.down || s.failTopics[topic] {
+	fail := s.down || s.failTopics[topic]
+	delay := s.sleep
+	s.mu.Unlock()
+	if delay > 0 {
+		time.Sleep(delay)
+	}
+	if fail {
 		return errors.New("kafka unavailable")
 	}
+	s.mu.Lock()
 	s.sent = append(s.sent, sentRecord{
 		Topic: topic, Key: key, Value: append([]byte(nil), value...),
 	})
+	s.mu.Unlock()
 	return nil
 }
 
