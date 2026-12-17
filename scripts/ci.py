@@ -155,6 +155,68 @@ def read_event() -> dict:
         return {}
 
 
+def github_list(path: str, token: str) -> list[dict]:
+    """Fetch all pages from a list endpoint; failures degrade to an empty list."""
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "fim-ci",
+    }
+    items: list[dict] = []
+    separator = "&" if "?" in path else "?"
+    for page in range(1, 11):
+        url = f"{path}{separator}per_page=100&page={page}"
+        request = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                batch = json.loads(response.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+            return []
+        if not isinstance(batch, list):
+            return []
+        items.extend(item for item in batch if isinstance(item, dict))
+        if len(batch) < 100:
+            break
+    return items
+
+
+def is_self_approval_comment(body: str, head_sha: str) -> bool:
+    """Return true when a PR comment contains the exact commit-bound approval line."""
+    pattern = re.compile(
+        rf"^\s*/ci\s+approve\s+{re.escape(head_sha)}\s*$", re.MULTILINE
+    )
+    return bool(pattern.search(body or ""))
+
+
+def has_self_approval(ctx: dict, policy: dict) -> bool:
+    """Allow the designated approver to approve their own PR in a solo repository."""
+    ci_policy = policy.get("ci") or {}
+    approver = policy["designated_approver"]
+    if not ci_policy.get("allow_self_approval"):
+        return False
+    if not ctx["is_pr"] or ctx["author"] != approver or not ctx["head_sha"]:
+        return False
+    return any(
+        comment.get("author") == approver
+        and is_self_approval_comment(comment.get("body", ""), ctx["head_sha"])
+        for comment in ctx.get("comments", [])
+    )
+
+
+def approval_hint(policy: dict) -> str:
+    approver = policy["designated_approver"]
+    hint = (
+        f"an APPROVED review on the current HEAD from @{approver} "
+        "who is not the PR author"
+    )
+    if (policy.get("ci") or {}).get("allow_self_approval"):
+        hint += (
+            ", or for the solo maintainer a PR comment line "
+            "`/ci approve <full current HEAD sha>`"
+        )
+    return hint
+
+
 def pr_context() -> dict:
     event_name = os.environ.get("GITHUB_EVENT_NAME", "")
     event = read_event()
@@ -166,6 +228,7 @@ def pr_context() -> dict:
         "head_sha": os.environ.get("GITHUB_SHA"),
         "labels": set(),
         "approvals": set(),
+        "comments": [],
     }
     if pr:
         ctx["number"] = pr.get("number")
@@ -179,23 +242,10 @@ def pr_context() -> dict:
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     repo = os.environ.get("GITHUB_REPOSITORY")
     if ctx["is_pr"] and token and repo and ctx["number"] and ctx["head_sha"]:
-        url = (
-            f"https://api.github.com/repos/{repo}/pulls/{ctx['number']}/reviews"
-            "?per_page=100"
+        base_url = f"https://api.github.com/repos/{repo}"
+        reviews = github_list(
+            f"{base_url}/pulls/{ctx['number']}/reviews", token
         )
-        request = urllib.request.Request(
-            url,
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github+json",
-                "User-Agent": "fim-ci",
-            },
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=15) as response:
-                reviews = json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
-            reviews = []
         latest: dict[str, dict] = {}
         for review in reviews:
             login = (review.get("user") or {}).get("login")
@@ -207,16 +257,26 @@ def pr_context() -> dict:
                 and review.get("commit_id") == ctx["head_sha"]
             ):
                 ctx["approvals"].add(login)
+        comments = github_list(
+            f"{base_url}/issues/{ctx['number']}/comments", token
+        )
+        for comment in comments:
+            login = (comment.get("user") or {}).get("login")
+            body = comment.get("body")
+            if login and isinstance(body, str):
+                ctx["comments"].append({"author": login, "body": body})
     return ctx
 
 
 def has_human_approval(ctx: dict, policy: dict) -> bool:
     approver = policy["designated_approver"]
-    return (
+    if (
         ctx["is_pr"]
         and approver in ctx["approvals"]
         and ctx["author"] != approver
-    )
+    ):
+        return True
+    return has_self_approval(ctx, policy)
 
 
 def require_override(
@@ -232,19 +292,17 @@ def require_override(
         return
     if label in ctx["labels"] and has_human_approval(ctx, policy):
         report.info(
-            f"override accepted via label {label} and approved review by "
+            f"override accepted via label {label} and approval by "
             f"@{policy['designated_approver']}: {reason}"
         )
         return
     if not ctx["is_pr"]:
         report.fail(
-            f"{reason}; requires PR label {label} plus approved review from "
-            f"@{policy['designated_approver']} (not the author)"
+            f"{reason}; requires PR label {label} plus {approval_hint(policy)}"
         )
     else:
         report.fail(
-            f"{reason}; add label {label} and obtain an APPROVED review on the "
-            f"current HEAD from @{policy['designated_approver']} (not the author)"
+            f"{reason}; add label {label} and obtain {approval_hint(policy)}"
         )
 
 
@@ -350,6 +408,28 @@ def check_python_syntax(report: Report) -> None:
         except SyntaxError as exc:
             report.fail(f"python syntax error in {rel}: {exc}")
     report.info(f"python syntax checked: {len(py_files)} files")
+    test_proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            str(ROOT / "scripts"),
+            "-p",
+            "test_*.py",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if test_proc.returncode != 0:
+        report.fail(
+            "python unit tests failed: "
+            + (test_proc.stdout + test_proc.stderr).strip()[-500:]
+        )
+    else:
+        report.info("python CI script unit tests passed")
 
 
 def check_tests(
@@ -497,6 +577,10 @@ def policy_loosenings(old: dict, new: dict) -> list[str]:
         problems.append(
             "docs.unlimited_patterns expanded: " + ", ".join(added_unlimited)
         )
+    old_self_approval = (old.get("ci") or {}).get("allow_self_approval", False)
+    new_self_approval = (new.get("ci") or {}).get("allow_self_approval", False)
+    if new_self_approval and not old_self_approval:
+        problems.append("ci.allow_self_approval enabled: false -> true")
     return problems
 
 
@@ -537,8 +621,8 @@ def check_governance(
         report.fail(
             "CI rule files changed ("
             + ", ".join(changed_rules)
-            + "); requires APPROVED review on current HEAD from "
-            f"@{policy['designated_approver']} who is not the PR author"
+            + "); requires "
+            + approval_hint(policy)
         )
     else:
         report.info(
