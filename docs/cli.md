@@ -1,6 +1,6 @@
 # FIM CLI 文档
 
-`fim` 是 FIM 的统一命令行入口（`cmd/fim`，逻辑在 `pkg/cli`）。输出到 stdout/stderr，退出码：成功 0，执行失败 1，用法错误 2。
+`fim` 是 FIM 的统一命令行入口（`cmd/fim`，逻辑在 `internal/cli`）。输出到 stdout/stderr，退出码：成功 0，执行失败 1，用法错误 2。
 
 ## 入口模式与命令列表
 
@@ -13,7 +13,7 @@
 
 ## 子命令语法与参数
 
-- `fim version`：输出 `fim <version> (commit <commit>, built <time>)`，构建时可用 `-ldflags -X fim/pkg/cli.Version=...` 注入。
+- `fim version`：输出 `fim <version> (commit <commit>, built <time>)`，构建时可用 `-ldflags -X fim/internal/cli.Version=...` 注入。
 - `fim config check -f configs/gateway.yaml --service gateway`：执行对应服务的 `Load → ApplyEnv → Check`；缺密钥/DSN 等必填项时返回 1 并打印具体错误。
 - `fim health --url http://127.0.0.1:8888 --timeout 3s`：GET `/healthz`，要求 HTTP 200 且响应信封 `code=0` 或 `status="ok"`；解码失败、非 200、超时返回 1。
 - 未知命令、缺少参数或非法 flag 返回 2，用法打印到 stderr。子命令不写文件，不打印密钥或令牌。
