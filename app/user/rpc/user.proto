@@ -1,0 +1,28 @@
+// FIM User 服务最小契约（spec1-2）。
+syntax = "proto3";
+
+package fim.user;
+option go_package = "fim/app/user/rpc/pb";
+
+service User {
+  rpc CreateUser(CreateUserReq) returns (CreateUserResp);
+  rpc GetUser(GetUserReq) returns (GetUserResp);
+  rpc UpdateUser(UpdateUserReq) returns (UpdateUserResp);
+}
+
+message CreateUserReq { int64 userId = 1; string account = 2; string nickname = 3; }
+message CreateUserResp { int32 code = 1; string message = 2; }
+
+message UserDTO {
+  int64 userId = 1; string account = 2; string nickname = 3;
+  int64 avatarFileId = 4; string signature = 5; int32 gender = 6;
+  int32 status = 7; int64 createdAt = 8;
+}
+message GetUserReq { int64 userId = 1; }
+message GetUserResp { int32 code = 1; string message = 2; UserDTO user = 3; }
+
+message UpdateUserReq {
+  int64 userId = 1; optional string nickname = 2; optional string signature = 3;
+  optional int64 avatarFileId = 4; optional int32 gender = 5;
+}
+message UpdateUserResp { int32 code = 1; string message = 2; UserDTO user = 3; }
