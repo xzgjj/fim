@@ -1,0 +1,639 @@
+import type { BrowserContext, Route, WebSocketRoute } from "@playwright/test";
+
+import { runtime } from "../src/config/runtime";
+import type { ConversationDTO, MessageDTO, UserDTO } from "../src/types";
+
+interface StoredUser extends UserDTO {
+  password: string;
+}
+
+interface StoredMessage extends MessageDTO {
+  content: unknown;
+}
+
+interface StoredConversation {
+  id: number;
+  type: number;
+  members: number[];
+  lastSeq: number;
+  pinned: boolean;
+  pinnedAt: number;
+  messages: StoredMessage[];
+  memberReadSeq: Record<number, number>;
+}
+
+interface TokenRecord {
+  userId: number;
+  deviceId: string;
+}
+
+interface Conn {
+  userId: number;
+  route: WebSocketRoute;
+  alive: boolean;
+}
+
+export interface ReceivedFrame {
+  userId: number;
+  cmd: string;
+  reqId?: string;
+  data?: Record<string, unknown>;
+}
+
+type Json = Record<string, unknown>;
+
+const DEFAULT_PAGE_SIZE = runtime.conv.historyPageSize;
+
+function nowMs(): number {
+  return Date.now();
+}
+
+function isRecord(value: unknown): value is Json {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function envelopeOk(data: unknown): { status: number; body: string } {
+  return { status: 200, body: JSON.stringify({ code: 0, message: "ok", data, traceId: "e2e" }) };
+}
+
+function envelopeErr(code: number, message: string): { status: number; body: string } {
+  return { status: 200, body: JSON.stringify({ code, message, data: null, traceId: "e2e" }) };
+}
+
+/** In-process fake backend shared by every browser context of an E2E test. */
+export class MockBackend {
+  readonly users: StoredUser[] = [
+    { userId: 1, account: "alice", password: "pw123456", nickname: "Alice", avatarFileId: 0, signature: "", gender: 0 },
+    { userId: 2, account: "bob", password: "pw123456", nickname: "Bob", avatarFileId: 0, signature: "", gender: 0 }
+  ];
+  readonly conversations: StoredConversation[] = [
+    { id: 100, type: 1, members: [1, 2], lastSeq: 0, pinned: false, pinnedAt: 0, messages: [], memberReadSeq: {} }
+  ];
+  readonly receivedFrames: ReceivedFrame[] = [];
+  readonly ticketRequests: Record<number, number> = {};
+  readonly wsConnectCount: Record<number, number> = {};
+  readonly sendAttempts: Record<string, number> = {};
+  readonly blockedTicketUsers = new Set<number>();
+  refreshCalls = 0;
+  rejectRefresh = false;
+  dropNextSendAck = false;
+
+  private accessTokens = new Map<string, TokenRecord>();
+  private refreshTokens = new Map<string, TokenRecord>();
+  private tickets = new Map<string, number>();
+  private conns = new Set<Conn>();
+  private tokenSeq = 0;
+  private ticketSeq = 0;
+  private messageId = 1000;
+  private createdAt = 1_700_000_000_000;
+
+  userByAccount(account: string): StoredUser | undefined {
+    return this.users.find((u) => u.account === account);
+  }
+
+  publicUser(userId: number): UserDTO | undefined {
+    const user = this.users.find((u) => u.userId === userId);
+    if (!user) return undefined;
+    const { password: _password, ...dto } = user;
+    return dto;
+  }
+
+  isOnline(userId: number): boolean {
+    for (const conn of this.conns) {
+      if (conn.userId === userId && conn.alive) return true;
+    }
+    return false;
+  }
+
+  allMessages(conversationId = 100): StoredMessage[] {
+    return this.conversations.find((c) => c.id === conversationId)?.messages ?? [];
+  }
+
+  async install(context: BrowserContext): Promise<void> {
+    await context.route("**/api/v1/**", (route) => this.handleRest(route));
+    await context.routeWebSocket(/\/ws/, (route) => this.attachSocket(route));
+  }
+
+  duplicateLastPush(conversationId = 100): void {
+    const conv = this.findConversation(conversationId);
+    const last = conv?.messages[conv.messages.length - 1];
+    if (!conv || !last) return;
+    this.broadcastToMembers(conv.id, { cmd: "msg.push", ts: nowMs(), data: { message: last } });
+  }
+
+  kickUser(userId: number, message = "账号已被封禁"): void {
+    for (const conn of [...this.conns]) {
+      if (conn.userId !== userId) continue;
+      this.sendToConn(conn, { cmd: "kick", ts: nowMs(), data: { reason: "banned", message } });
+      this.closeConn(conn);
+    }
+  }
+
+  expireAuth(userId: number): void {
+    this.sendToUser(userId, { cmd: "auth.expired", ts: nowMs(), data: { reason: "expired" } });
+  }
+
+  sendServerReconnect(userId: number, afterMs: number): void {
+    this.sendToUser(userId, { cmd: "server.reconnect", ts: nowMs(), data: { afterMs } });
+  }
+
+  dropUserConnections(userId: number): void {
+    for (const conn of [...this.conns]) {
+      if (conn.userId === userId) this.closeConn(conn);
+    }
+  }
+
+  appendMessageSilently(conversationId: number, senderId: number, text: string): void {
+    const conv = this.findConversation(conversationId);
+    if (!conv) return;
+    this.findOrCreateMessage(conv, senderId, {
+      clientMsgId: `silent-${++this.messageId}`,
+      msgType: 1,
+      content: { text },
+      replyToId: 0
+    });
+  }
+
+  private closeConn(conn: Conn): void {
+    conn.alive = false;
+    this.conns.delete(conn);
+    void conn.route.close().catch(() => undefined);
+  }
+
+  private findConversation(id: number): StoredConversation | undefined {
+    return this.conversations.find((c) => c.id === id);
+  }
+
+  private isMember(conv: StoredConversation, userId: number): boolean {
+    return conv.members.includes(userId);
+  }
+
+  private nextTokens(userId: number, deviceId: string): { accessToken: string; refreshToken: string; expiresIn: number } {
+    const n = ++this.tokenSeq;
+    const accessToken = `access-${userId}-${n}`;
+    const refreshToken = `refresh-${userId}-${n}`;
+    this.accessTokens.set(accessToken, { userId, deviceId });
+    this.refreshTokens.set(refreshToken, { userId, deviceId });
+    return { accessToken, refreshToken, expiresIn: 3600 };
+  }
+
+  private messageDto(message: StoredMessage): MessageDTO {
+    return { ...message };
+  }
+
+  private conversationDto(conv: StoredConversation, userId: number): ConversationDTO {
+    const peerId = conv.members.find((id) => id !== userId) ?? userId;
+    const last = conv.messages[conv.messages.length - 1];
+    const result: ConversationDTO = {
+      id: conv.id,
+      type: conv.type,
+      lastSeq: conv.lastSeq,
+      pinned: conv.pinned,
+      pinnedAt: conv.pinnedAt,
+      unreadCount: 0,
+      peer: this.publicUser(peerId)
+    };
+    if (last) {
+      result.lastMessageId = last.id;
+      result.lastMessageAt = last.createdAt;
+      result.lastMessage = this.messageDto(last);
+    }
+    return result;
+  }
+
+  private broadcastConvUpdate(conv: StoredConversation): void {
+    for (const memberId of conv.members) {
+      this.sendToUser(memberId, {
+        cmd: "conv.update",
+        ts: nowMs(),
+        data: { conversation: this.conversationDto(conv, memberId) }
+      });
+    }
+  }
+
+  private broadcastToMembers(conversationId: number, frame: Json): void {
+    const conv = this.findConversation(conversationId);
+    if (!conv) return;
+    for (const memberId of conv.members) this.sendToUser(memberId, frame);
+  }
+
+  private sendToUser(userId: number, frame: Json): void {
+    for (const conn of this.conns) {
+      if (conn.userId === userId && conn.alive) this.sendToConn(conn, frame);
+    }
+  }
+
+  private sendToConn(conn: Conn, frame: Json): void {
+    try {
+      conn.route.send(JSON.stringify(frame));
+    } catch {
+      // Connection may be closing; nothing to do in the mock.
+    }
+  }
+
+  private findOrCreateMessage(conv: StoredConversation, senderId: number, payload: Json): StoredMessage {
+    const clientMsgId = typeof payload.clientMsgId === "string" ? payload.clientMsgId : "";
+    if (clientMsgId) {
+      const existing = conv.messages.find((m) => m.senderId === senderId && m.clientMsgId === clientMsgId);
+      if (existing) return existing;
+    }
+    const message: StoredMessage = {
+      id: ++this.messageId,
+      conversationId: conv.id,
+      seq: ++conv.lastSeq,
+      senderId,
+      msgType: typeof payload.msgType === "number" ? payload.msgType : 1,
+      content: payload.content,
+      clientMsgId,
+      replyToId: typeof payload.replyToId === "number" ? payload.replyToId : 0,
+      status: 0,
+      createdAt: ++this.createdAt
+    };
+    conv.messages.push(message);
+    return message;
+  }
+
+  private publishMessage(conv: StoredConversation, message: StoredMessage): void {
+    this.broadcastToMembers(conv.id, {
+      cmd: "msg.push",
+      ts: nowMs(),
+      data: { message: this.messageDto(message) }
+    });
+    this.broadcastConvUpdate(conv);
+  }
+
+  private attachSocket(route: WebSocketRoute): void {
+    const url = new URL(route.url(), "http://localhost");
+    const ticket = url.searchParams.get("ticket") ?? "";
+    const userId = this.tickets.get(ticket);
+    this.tickets.delete(ticket);
+    if (!userId) {
+      route.onMessage(() => undefined);
+      void route.close({ code: 20004, reason: "invalid ticket" }).catch(() => undefined);
+      return;
+    }
+    const conn: Conn = { userId, route, alive: true };
+    this.conns.add(conn);
+    this.wsConnectCount[userId] = (this.wsConnectCount[userId] ?? 0) + 1;
+    route.onMessage((raw) => this.handleClientFrame(conn, typeof raw === "string" ? raw : raw.toString()));
+    route.onClose(() => {
+      if (!conn.alive) return;
+      conn.alive = false;
+      this.conns.delete(conn);
+      this.broadcastPresence(userId, false);
+    });
+    this.broadcastPresence(userId, true);
+  }
+
+  private broadcastPresence(userId: number, online: boolean): void {
+    for (const user of this.users) {
+      if (user.userId === userId) continue;
+      this.sendToUser(user.userId, {
+        cmd: "presence.update",
+        ts: nowMs(),
+        data: { userId, online, lastActiveAt: nowMs() }
+      });
+      this.sendToUser(userId, {
+        cmd: "presence.update",
+        ts: nowMs(),
+        data: { userId: user.userId, online: this.isOnline(user.userId), lastActiveAt: nowMs() }
+      });
+    }
+  }
+
+  private handleClientFrame(conn: Conn, raw: string): void {
+    let frame: Json;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!isRecord(parsed) || typeof parsed.cmd !== "string") return;
+      frame = parsed;
+    } catch {
+      return;
+    }
+    const cmd = frame.cmd as string;
+    const data = isRecord(frame.data) ? frame.data : {};
+    const reqId = typeof frame.reqId === "string" ? frame.reqId : undefined;
+    this.receivedFrames.push({ userId: conn.userId, cmd, reqId, data });
+    if (cmd === "ping") {
+      this.sendToConn(conn, { cmd: "pong", reqId, ts: nowMs(), data: {} });
+      return;
+    }
+    if (cmd === "msg.send") this.handleWsSend(conn, reqId, data);
+    else if (cmd === "msg.recall") this.handleWsRecall(conn, reqId, data);
+    else if (cmd === "msg.read") this.handleWsRead(conn, reqId, data);
+    else if (cmd === "conv.pin") this.handleWsPin(conn, reqId, data);
+    else if (cmd === "msg.sync") this.handleWsSync(conn, reqId, data);
+    else {
+      this.sendToConn(conn, {
+        cmd: "error",
+        reqId,
+        ts: nowMs(),
+        data: { code: 10001, message: "未知命令" }
+      });
+    }
+  }
+
+  private handleWsSend(conn: Conn, reqId: string | undefined, data: Json): void {
+    const conv = this.findConversation(Number(data.conversationId ?? 100));
+    if (!conv || !this.isMember(conv, conn.userId)) return;
+    const clientMsgId = typeof data.clientMsgId === "string" ? data.clientMsgId : "";
+    const attemptKey = `${conn.userId}:${clientMsgId}`;
+    this.sendAttempts[attemptKey] = (this.sendAttempts[attemptKey] ?? 0) + 1;
+    const message = this.findOrCreateMessage(conv, conn.userId, data);
+    this.publishMessage(conv, message);
+    if (this.dropNextSendAck) {
+      this.dropNextSendAck = false;
+      return;
+    }
+    this.sendToConn(conn, {
+      cmd: "msg.ack",
+      reqId,
+      ts: nowMs(),
+      data: {
+        messageId: message.id,
+        clientMsgId,
+        conversationId: conv.id,
+        seq: message.seq,
+        createdAt: message.createdAt
+      }
+    });
+  }
+
+  private handleWsRecall(conn: Conn, reqId: string | undefined, data: Json): void {
+    const messageId = Number(data.messageId);
+    const found = this.findMessage(messageId);
+    if (!found) {
+      this.sendToConn(conn, { cmd: "error", reqId, ts: nowMs(), data: { code: 40003, message: "消息不存在" } });
+      return;
+    }
+    const { conv, message } = found;
+    if (!this.isMember(conv, conn.userId)) return;
+    message.status = 1;
+    const payload = { conversationId: conv.id, messageId, operatorId: conn.userId, recalledAt: nowMs() };
+    this.sendToConn(conn, { cmd: "msg.recall", reqId, ts: nowMs(), data: payload });
+    for (const memberId of conv.members) {
+      if (memberId === conn.userId) continue;
+      this.sendToUser(memberId, { cmd: "msg.recall", ts: nowMs(), data: payload });
+    }
+    this.broadcastConvUpdate(conv);
+  }
+
+  private handleWsRead(conn: Conn, reqId: string | undefined, data: Json): void {
+    const conv = this.findConversation(Number(data.conversationId ?? 100));
+    const readSeq = Number(data.readSeq ?? 0);
+    if (!conv || !this.isMember(conv, conn.userId)) return;
+    conv.memberReadSeq[conn.userId] = readSeq;
+    const payload = { conversationId: conv.id, userId: conn.userId, readSeq };
+    this.sendToConn(conn, { cmd: "msg.read", reqId, ts: nowMs(), data: payload });
+    for (const memberId of conv.members) {
+      if (memberId !== conn.userId) this.sendToUser(memberId, { cmd: "msg.read", ts: nowMs(), data: payload });
+    }
+  }
+
+  private handleWsPin(conn: Conn, reqId: string | undefined, data: Json): void {
+    const conv = this.findConversation(Number(data.conversationId ?? 100));
+    if (!conv || !this.isMember(conv, conn.userId)) return;
+    conv.pinned = Boolean(data.pinned);
+    conv.pinnedAt = conv.pinned ? nowMs() : 0;
+    const payload = { conversationId: conv.id, pinned: conv.pinned, pinnedAt: conv.pinnedAt };
+    this.sendToConn(conn, { cmd: "conv.update", reqId, ts: nowMs(), data: { conversation: { id: conv.id, ...payload } } });
+    this.broadcastConvUpdate(conv);
+  }
+
+  private handleWsSync(conn: Conn, reqId: string | undefined, data: Json): void {
+    const conv = this.findConversation(Number(data.conversationId ?? 100));
+    if (!conv || !this.isMember(conv, conn.userId)) return;
+    const afterSeq = Number(data.afterSeq ?? 0);
+    const limit = Number(data.limit ?? runtime.conv.syncMaxPerConv);
+    const chunk = conv.messages
+      .filter((m) => m.seq > afterSeq)
+      .sort((a, b) => a.seq - b.seq)
+      .slice(0, limit);
+    for (const message of chunk) {
+      this.sendToConn(conn, {
+        cmd: "msg.push",
+        reqId,
+        ts: nowMs(),
+        data: { message: this.messageDto(message) }
+      });
+    }
+  }
+
+  private findMessage(messageId: number): { conv: StoredConversation; message: StoredMessage } | undefined {
+    for (const conv of this.conversations) {
+      const message = conv.messages.find((m) => m.id === messageId);
+      if (message) return { conv, message };
+    }
+    return undefined;
+  }
+
+  private authUser(route: Route): number | undefined {
+    const header = route.request().headers()["authorization"] ?? "";
+    const token = header.replace(/^Bearer\s+/i, "");
+    return this.accessTokens.get(token)?.userId;
+  }
+
+  private async handleRest(route: Route): Promise<void> {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname.replace(/^\/api\/v1/, "");
+    const method = request.method();
+    let body: Json = {};
+    try {
+      const raw = request.postData();
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (isRecord(parsed)) body = parsed;
+      }
+    } catch {
+      body = {};
+    }
+    const result = this.dispatchRest({ method, path, query: url.searchParams, body, route });
+    await route.fulfill({ status: result.status, contentType: "application/json", body: result.body });
+  }
+
+  private dispatchRest(req: {
+    method: string;
+    path: string;
+    query: URLSearchParams;
+    body: Json;
+    route: Route;
+  }): { status: number; body: string } {
+    const { method, path, body, route } = req;
+    if (method === "POST" && path === "/auth/login") return this.restLogin(body, route);
+    if (method === "POST" && path === "/auth/refresh") return this.restRefresh(body);
+    if (method === "POST" && path === "/auth/logout") return this.restLogout(body, route);
+    const userId = this.authUser(route);
+    if (userId === undefined) return envelopeErr(20001, "未登录");
+    if (method === "POST" && path === "/auth/ws-ticket") return this.restWsTicket(userId);
+    if (method === "GET" && path === "/conversations") return this.restListConversations(userId);
+    if (method === "POST" && path === "/conversations/sync") return this.restSync(body, userId);
+    const convMatch = /^\/conversations\/(\d+)(?:\/(messages|read|pin))?$/.exec(path);
+    if (convMatch) {
+      const conversationId = Number(convMatch[1]!);
+      return this.restConversationRoute(req, conversationId, convMatch[2], userId);
+    }
+    const msgMatch = /^\/messages\/(\d+)(\/recall)?$/.exec(path);
+    if (msgMatch) return this.restMessageRoute(method, Number(msgMatch[1]!), Boolean(msgMatch[2]), userId);
+    if (method === "GET" && path === "/users/me") return envelopeOk(this.publicUser(userId));
+    const presenceMatch = /^\/users\/(\d+)\/presence$/.exec(path);
+    if (method === "GET" && presenceMatch) {
+      const target = Number(presenceMatch[1]!);
+      return envelopeOk({ userId: target, online: this.isOnline(target), lastActiveAt: nowMs() });
+    }
+    return envelopeErr(10001, "未知接口");
+  }
+
+  private restLogin(body: Json, route: Route): { status: number; body: string } {
+    const deviceId = typeof body.deviceId === "string" ? body.deviceId : "";
+    const headerDevice = route.request().headers()["x-device-id"] ?? "";
+    if (!deviceId || deviceId !== headerDevice) return envelopeErr(10001, "设备标识不一致");
+    const user = this.userByAccount(String(body.account ?? ""));
+    if (!user || user.password !== String(body.password ?? "")) return envelopeErr(30002, "账号或密码错误");
+    const tokens = this.nextTokens(user.userId, deviceId);
+    return envelopeOk({ ...tokens, user: this.publicUser(user.userId) });
+  }
+
+  private restRefresh(body: Json): { status: number; body: string } {
+    this.refreshCalls += 1;
+    if (this.rejectRefresh) return envelopeErr(20002, "会话已失效");
+    const refreshToken = String(body.refreshToken ?? "");
+    const deviceId = String(body.deviceId ?? "");
+    const record = this.refreshTokens.get(refreshToken);
+    if (!record || record.deviceId !== deviceId) return envelopeErr(20002, "会话已失效");
+    for (const [token, rec] of this.accessTokens) {
+      if (rec.userId === record.userId) this.accessTokens.delete(token);
+    }
+    this.refreshTokens.delete(refreshToken);
+    return envelopeOk(this.nextTokens(record.userId, deviceId));
+  }
+
+  private restLogout(body: Json, route: Route): { status: number; body: string } {
+    void body;
+    const userId = this.authUser(route);
+    if (userId !== undefined) {
+      for (const [token, rec] of this.accessTokens) {
+        if (rec.userId === userId) this.accessTokens.delete(token);
+      }
+    }
+    return envelopeOk({});
+  }
+
+  private restWsTicket(userId: number): { status: number; body: string } {
+    if (this.blockedTicketUsers.has(userId)) return envelopeErr(80001, "服务暂不可用");
+    this.ticketRequests[userId] = (this.ticketRequests[userId] ?? 0) + 1;
+    const ticket = `ticket-${++this.ticketSeq}`;
+    this.tickets.set(ticket, userId);
+    return envelopeOk({ ticket, expiresIn: 60 });
+  }
+
+  private restListConversations(userId: number): { status: number; body: string } {
+    const items = this.conversations.filter((c) => this.isMember(c, userId)).map((c) => this.conversationDto(c, userId));
+    return envelopeOk({ items, hasMore: false, nextCursor: "" });
+  }
+
+  private restSync(body: Json, userId: number): { status: number; body: string } {
+    const items = Array.isArray(body.items) ? body.items : [];
+    const results: unknown[] = [];
+    for (const rawItem of items) {
+      if (!isRecord(rawItem)) continue;
+      const conv = this.findConversation(Number(rawItem.conversationId ?? 0));
+      if (!conv || !this.isMember(conv, userId)) continue;
+      const afterSeq = Number(rawItem.afterSeq ?? 0);
+      const limit = Number(rawItem.limit ?? runtime.conv.syncMaxPerConv);
+      const filtered = conv.messages.filter((m) => m.seq > afterSeq).sort((a, b) => a.seq - b.seq);
+      const chunk = filtered.slice(0, limit);
+      results.push({
+        conversationId: conv.id,
+        lastSeq: chunk.length > 0 ? chunk[chunk.length - 1]!.seq : afterSeq,
+        messages: chunk.map((m) => this.messageDto(m)),
+        hasMore: filtered.length > chunk.length
+      });
+    }
+    return envelopeOk({ items: results });
+  }
+
+  private restConversationRoute(
+    req: { method: string; query: URLSearchParams; body: Json },
+    conversationId: number,
+    tail: string | undefined,
+    userId: number
+  ): { status: number; body: string } {
+    const conv = this.findConversation(conversationId);
+    if (!conv) return envelopeErr(40001, "会话不存在");
+    if (!this.isMember(conv, userId)) return envelopeErr(40002, "你不在该会话中");
+    if (req.method === "GET" && tail === "messages") return this.restListMessages(conv, req.query);
+    if (req.method === "POST" && tail === "messages") return this.restSendMessage(conv, req.body, userId);
+    if (req.method === "POST" && tail === "read") return this.restRead(conv, req.body, userId);
+    if (req.method === "PUT" && tail === "pin") return this.restPin(conv, req.body);
+    return envelopeErr(10001, "未知接口");
+  }
+
+  private restListMessages(conv: StoredConversation, query: URLSearchParams): { status: number; body: string } {
+    const beforeRaw = query.get("beforeSeq");
+    const beforeSeq = beforeRaw !== null && beforeRaw.length > 0 ? Number(beforeRaw) : undefined;
+    const limitRaw = query.get("limit");
+    const limit = limitRaw ? Number(limitRaw) : DEFAULT_PAGE_SIZE;
+    const filtered = conv.messages
+      .filter((m) => beforeSeq === undefined || m.seq < beforeSeq)
+      .sort((a, b) => a.seq - b.seq);
+    const slice = filtered.slice(-limit);
+    const items = slice.reverse().map((m) => this.messageDto(m));
+    const hasMore = filtered.length > slice.length;
+    const oldest = slice.length > 0 ? slice[slice.length - 1]!.seq : undefined;
+    return envelopeOk({ items, hasMore, ...(oldest === undefined ? {} : { nextCursor: oldest }) });
+  }
+
+  private restSendMessage(conv: StoredConversation, body: Json, userId: number): { status: number; body: string } {
+    const message = this.findOrCreateMessage(conv, userId, body);
+    this.publishMessage(conv, message);
+    return envelopeOk(this.messageDto(message));
+  }
+
+  private restRead(conv: StoredConversation, body: Json, userId: number): { status: number; body: string } {
+    const readSeq = Number(body.readSeq ?? 0);
+    conv.memberReadSeq[userId] = readSeq;
+    const payload = { conversationId: conv.id, userId, readSeq };
+    for (const memberId of conv.members) {
+      this.sendToUser(memberId, { cmd: "msg.read", ts: nowMs(), data: payload });
+    }
+    return envelopeOk({ readSeq });
+  }
+
+  private restPin(conv: StoredConversation, body: Json): { status: number; body: string } {
+    const pinned = Boolean(body.pinned);
+    conv.pinned = pinned;
+    conv.pinnedAt = pinned ? nowMs() : 0;
+    const payload = { conversationId: conv.id, pinned: conv.pinned, pinnedAt: conv.pinnedAt };
+    for (const memberId of conv.members) {
+      this.sendToUser(memberId, {
+        cmd: "conv.update",
+        ts: nowMs(),
+        data: { conversation: this.conversationDto(conv, memberId) }
+      });
+    }
+    return envelopeOk(payload);
+  }
+
+  private restMessageRoute(
+    method: string,
+    messageId: number,
+    recall: boolean,
+    userId: number
+  ): { status: number; body: string } {
+    const found = this.findMessage(messageId);
+    if (!found) return envelopeErr(40003, "消息不存在");
+    if (!this.isMember(found.conv, userId)) return envelopeErr(40002, "你不在该会话中");
+    if (method === "GET" && !recall) return envelopeOk(this.messageDto(found.message));
+    if (method === "POST" && recall) {
+      found.message.status = 1;
+      const payload = { conversationId: found.conv.id, messageId, operatorId: userId, recalledAt: nowMs() };
+      for (const memberId of found.conv.members) {
+        this.sendToUser(memberId, { cmd: "msg.recall", ts: nowMs(), data: payload });
+      }
+      this.broadcastConvUpdate(found.conv);
+      return envelopeOk({ messageId, recalledAt: payload.recalledAt });
+    }
+    return envelopeErr(10001, "未知接口");
+  }
+}
