@@ -1,4 +1,4 @@
-# FIM 会话与消息服务配置（本地开发/测试占位；数值待 E3 压测后标定）
+# FIM 会话与消息服务配置（M2 压测基线见 deploy/bench/m2-stress.md；E3 复测生产容量）
 Name: fim-conversation
 NodeID: 3 # Snowflake 节点号，多实例部署必须唯一
 ListenOn: 127.0.0.1:9095
@@ -32,7 +32,7 @@ UserRPC:
   Timeout: 2s
 
 Conv:
-  TextMaxLen: 2000 # 占位：M2 文本上限，待 E3 标定
+  TextMaxLen: 2000 # spec 产品上限；M2 压测验证通过，保持 2000
   HistoryPageSize: 30
   HistoryPageMax: 100
   SyncMaxConvs: 20
@@ -43,6 +43,6 @@ Conv:
   CacheTTL: 30s
 
 Outbox:
-  RelayInterval: 500ms
-  RelayBatch: 50
-  MaxRetry: 5
+  RelayInterval: 500ms # M2 实测：600 条事件 1.5s 内清空 pending
+  RelayBatch: 50 # M2 实测：145 msg/s 写入下单批 50 可稳定追平
+  MaxRetry: 5 # M2 故障窗口验证：耗尽后转 DLQ 并可恢复补投

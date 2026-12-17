@@ -1,4 +1,4 @@
-# FIM Gateway 配置（本地开发/测试占位，生产默认阈值需 E3 实测后回填）
+# FIM Gateway 配置（M2 压测基线见 deploy/bench/m2-stress.md；E3 复测生产容量）
 Name: fim-gateway
 Host: 127.0.0.1
 Port: 8888
@@ -62,7 +62,7 @@ JWT:
   AccessTokenTTL: 15m
 
 HTTP:
-  MaxBodyBytes: 1048576 # [dev 占位，E3 实测回填] 与 client.maxFrameBytes 对齐
+  MaxBodyBytes: 1048576 # 与 client.maxFrameBytes 对齐；M2 正文发送未触达，E3 复测大报文
   ReadTimeout: 10s
   WriteTimeout: 15s
   IdleTimeout: 60s
@@ -83,7 +83,7 @@ RateLimit:
     Limit: 30 # [dev 占位，E3 实测回填]
     Window: 1m
   APIUser:
-    Limit: 120
+    Limit: 120 # M2 放开压测 145 msg/s@8 并发；保留 120/min 防滥发护栏，E3 复测
     Window: 1m
   WSHandshake:
     Limit: 20
@@ -91,7 +91,7 @@ RateLimit:
 
 WS:
   InstanceID: gateway-1
-  HeartbeatInterval: 30s # [dev 占位，E3 实测回填]
+  HeartbeatInterval: 30s # M2 REST 压测未覆盖 WS 心跳，保留 E3 实测
   PongTimeout: 60s
   ConnTTL: 90s
   WriteTimeout: 5s
