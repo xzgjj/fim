@@ -158,12 +158,12 @@ func run(base, wsBase string, messages, pings, wsSends int) (*report, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer bobConn.Close()
+	defer func() { _ = bobConn.Close() }()
 	aliceConn, err := dialGateway(client, base, wsBase, alice, rep)
 	if err != nil {
 		return nil, err
 	}
-	defer aliceConn.Close()
+	defer func() { _ = aliceConn.Close() }()
 	go bobReader(bobConn, tracker)
 
 	if err := measurePing(aliceConn, pings, rep); err != nil {
@@ -369,7 +369,7 @@ func callAPIWithHeaders(client *http.Client, method, url string, headers map[str
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return err
