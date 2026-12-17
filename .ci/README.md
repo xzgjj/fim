@@ -11,7 +11,7 @@
 | 文档预算 | 其他文档（含 README、testing.md 与被忽略的本地文档） | ≤ 20000 字符 | 拆分文档 |
 | 文档质量 | 重复段落、失效的相对 Markdown 链接、`docs/testing.md` 计数一致性 | 重复段落（≥30 字符）零容忍；链接必须可解析；计数必须同步 | 删除重复或运行生成脚本 |
 | 重复与抽象 | Go 代码重复行块比例、未使用代码、`golangci-lint` | 重复率 ≤ 5%（≥8 行连续块）；lint 零错误 | 重构 |
-| 改动范围 | 小任务不得膨胀为大范围重构；Diff 预算（白名单含 `app/**`、`web/**`） | ≤ 25 个文件、≤ 800 行改动，且命中路径白名单 | PR 标签 `ci:override-diff-budget` 或 `ci:override-scope` + 指定批准人评审；本地非 PR 运行仅记录不拦截 |
+| 改动范围 | 小任务不得膨胀为大范围重构；Diff 预算（白名单含 `app/**`、`web/**`） | ≤ 25 个文件、≤ 800 行改动，且命中路径白名单 | PR 标签 `ci:override-diff-budget` 或 `ci:override-scope` + 指定批准人评审；非 PR 运行仅记录不拦截，PR CI 强制审批 |
 | 代码可读性 | `gofmt`、`go vet`、`go build`、类型检查、圈复杂度、Go 单测 | 圈复杂度 ≤ 15（剔除 `_test.go` 重复率）；`go test -tags=unit -count=1 ./test/unit/...` 零失败；CI 中有 Go 模块时启用 `golangci-lint` | 重构 |
 | 测试保护 | 受保护回归目录 `test/regression/**`、测试函数删除、已有测试新增 `t.Skip` | 改动/删除/跳过必须告警 | PR 标签 `ci:override-protected-test` 或 `ci:override-test-change` + 指定批准人评审 |
 | CI 规则变更 | `.github/**`、`.ci/**`、`.githooks/**`、CI 脚本、策略文档等 | 必须由指定批准人 `@xzgjj` 批准；非单人场景下批准人不能是提交人 | 指定批准人评审通过；单人仓库支持当前 HEAD 绑定的 `/ci approve <HEAD_SHA>` 自批评论；规则只严不松、阈值只紧不宽 |
@@ -26,4 +26,4 @@
 - 重试限制：CI 工作流设置 `concurrency` 与 `timeout-minutes: 20`，不包含自动重试循环；人工重跑最多 2 次，超过需排查根因。
 - 本地钩子：运行 `python scripts/ci.py install-hooks` 启用 `.githooks/`；`pre-commit` 检查文档/计数/语法，`pre-push` 运行全量门禁。
 - 统一入口：`python scripts/ci.py`（Windows）或 `python3 scripts/ci.py`（Linux/macOS），也可用 `make ci`。
-- 本地普通提交若改动规则文件会被拦截，这是有意设计；规则变更请走 PR 并取得 `@xzgjj` 在当前 HEAD 的批准。本地非 PR 且未设置 `CI` 环境变量运行时，规则审批与 Diff 预算仅记录告警不拦截（用于里程碑本地门禁）；测试保护、文档、质量与 Go 单测仍严格判定。
+- 本地普通提交若改动规则文件会被拦截，这是有意设计；规则变更请走 PR 并取得 `@xzgjj` 在当前 HEAD 的批准。本地非 PR 且未设置 `CI` 环境变量运行时，规则审批与 Diff 预算仅记录告警不拦截（用于里程碑本地门禁）；测试保护、文档、质量与 Go 单测仍严格判定。远端仅在 `push main` 与 `pull_request` 触发 CI：`push main` 是合并后验证，跳过仅能在 PR 上下文完成的审批/范围豁免门禁；`pull_request` 严格检查规则审批、Diff 预算与测试保护。

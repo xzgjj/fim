@@ -107,6 +107,25 @@ def merge_base_available(base: str) -> bool:
     return git("merge-base", base, "HEAD").returncode == 0
 
 
+def parse_name_status(text: str) -> list[tuple[str, str | None, str | None]]:
+    """Parse git --name-status output into (status, old_path, new_path) rows."""
+    entries: list[tuple[str, str | None, str | None]] = []
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        status = parts[0]
+        if status.startswith(("R", "C")) and len(parts) >= 3:
+            entries.append((status, parts[1], parts[2]))
+        elif status == "A":
+            entries.append((status, None, parts[1]))
+        elif status == "D":
+            entries.append((status, parts[1], None))
+        else:
+            entries.append((status, parts[1], parts[1]))
+    return entries
+
+
 def diff_entries(base: str | None) -> list[tuple[str, str, str | None]]:
     """Return list of (status, old_path, new_path) for base...HEAD."""
     if not base:
@@ -115,24 +134,14 @@ def diff_entries(base: str | None) -> list[tuple[str, str, str | None]]:
     proc = git("diff", "--name-status", "-M", rev)
     if proc.returncode != 0:
         return []
-    entries: list[tuple[str, str, str | None]] = []
-    for line in proc.stdout.splitlines():
-        parts = line.split("\t")
-        if len(parts) < 2:
-            continue
-        status = parts[0]
-        if status.startswith(("R", "C")) and len(parts) >= 3:
-            entries.append((status, parts[1], parts[2]))
-        elif len(parts) >= 2:
-            entries.append((status, parts[1], None))
-    return entries
+    return [
+        (status, old or new or "", new)
+        for status, old, new in parse_name_status(proc.stdout)
+    ]
 
 
-def changed_paths(entries: list[tuple[str, str, str | None]]) -> list[str]:
-    paths: list[str] = []
-    for _status, old, new in entries:
-        paths.append(new or old)
-    return paths
+def changed_paths(entries: list[tuple[str, str | None, str | None]]) -> list[str]:
+    return [new or old for _status, old, new in entries if (new or old)]
 
 
 def base_has_policy(base: str | None) -> bool:
@@ -279,17 +288,31 @@ def has_human_approval(ctx: dict, policy: dict) -> bool:
     return has_self_approval(ctx, policy)
 
 
+def is_remote_push() -> bool:
+    """Return true for the post-merge push workflow on GitHub Actions."""
+    return (
+        os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("GITHUB_EVENT_NAME") == "push"
+    )
+
+
 def require_override(
     report: Report, ctx: dict, policy: dict, label: str, reason: str
 ) -> None:
-    if label in {
-        "ci:override-diff-budget",
-        "ci:override-scope",
-    } and not ctx["is_pr"] and not os.environ.get("CI"):
-        report.skip(
-            f"{reason} (local non-PR run records only; PR CI enforces approval)"
-        )
-        return
+    if not ctx["is_pr"]:
+        if is_remote_push():
+            report.skip(
+                f"{reason} (post-merge push CI records only; PR CI enforces approval)"
+            )
+            return
+        if label in {
+            "ci:override-diff-budget",
+            "ci:override-scope",
+        } and not os.environ.get("CI"):
+            report.skip(
+                f"{reason} (local non-PR run records only; PR CI enforces approval)"
+            )
+            return
     if label in ctx["labels"] and has_human_approval(ctx, policy):
         report.info(
             f"override accepted via label {label} and approval by "
@@ -606,6 +629,13 @@ def check_governance(
     if is_bootstrap(base):
         report.info(
             "first CI introduction baseline: rule files accepted without prior approval"
+        )
+        return
+    if not ctx["is_pr"] and is_remote_push():
+        report.skip(
+            "rule files changed on post-merge push ("
+            + ", ".join(changed_rules)
+            + "); PR CI enforces approval and policy-tightening checks"
         )
         return
     if not ctx["is_pr"] and not os.environ.get("CI"):
