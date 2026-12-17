@@ -75,12 +75,12 @@ func (ConversationMember) TableName() string { return "conversation_member" }
 // Message maps the message table.
 type Message struct {
 	ID             uint64     `gorm:"primaryKey;column:id"`
-	ConversationID uint64     `gorm:"column:conversation_id"`
-	Seq            int64      `gorm:"column:seq"`
-	SenderID       uint64     `gorm:"column:sender_id"`
+	ConversationID uint64     `gorm:"column:conversation_id;uniqueIndex:uk_conv_seq;index:idx_conv_seq,priority:1"`
+	Seq            int64      `gorm:"column:seq;uniqueIndex:uk_conv_seq;index:idx_conv_seq,priority:2"`
+	SenderID       uint64     `gorm:"column:sender_id;uniqueIndex:uk_sender_client"`
 	MsgType        int8       `gorm:"column:msg_type"`
 	Content        []byte     `gorm:"column:content;type:json"`
-	ClientMsgID    string     `gorm:"column:client_msg_id;size:64"`
+	ClientMsgID    string     `gorm:"column:client_msg_id;size:64;uniqueIndex:uk_sender_client"`
 	ReplyToID      uint64     `gorm:"column:reply_to_id"`
 	Status         int8       `gorm:"column:status"`
 	CreatedAt      time.Time  `gorm:"column:created_at;type:datetime(3)"`
