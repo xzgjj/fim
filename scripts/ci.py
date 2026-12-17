@@ -757,15 +757,17 @@ def check_quality(report: Report, policy: dict) -> None:
                 report.info(f"{label} passed")
         go_tests = policy.get("go_tests", {})
         if go_tests.get("enabled", True):
-            test_args = go_tests.get("args", ["-tags=unit", "-count=1", "./test/unit/..."])
-            proc = subprocess.run(
-                [go_bin, "test", *test_args], cwd=ROOT, capture_output=True, text=True
-            )
-            if proc.returncode != 0:
-                output = (proc.stdout + proc.stderr).strip()
-                report.fail(f"go tests failed: {output[-800:]}")
-            else:
-                report.info("go tests passed (" + " ".join(test_args) + ")")
+            default_args = ["-tags=unit", "-count=1", "./test/unit/..."]
+            commands = go_tests.get("commands") or [go_tests.get("args", default_args)]
+            for test_args in commands:
+                proc = subprocess.run(
+                    [go_bin, "test", *test_args], cwd=ROOT, capture_output=True, text=True
+                )
+                if proc.returncode != 0:
+                    output = (proc.stdout + proc.stderr).strip()
+                    report.fail(f"go tests failed ({' '.join(test_args)}): {output[-800:]}")
+                else:
+                    report.info("go tests passed (" + " ".join(test_args) + ")")
     else:
         report.skip("Go toolchain not installed locally; build/vet skipped")
 
