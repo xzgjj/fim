@@ -113,7 +113,7 @@ func (h *gwHarness) token(t *testing.T, uid int64, did string, sid int64) string
 }
 
 func (h *gwHarness) markSession(sid int64) {
-	h.mr.Set(redisx.SessionKey(sid), "1")
+	_ = h.mr.Set(redisx.SessionKey(sid), "1")
 }
 
 func (h *gwHarness) do(method, path string, body any, setup func(*http.Request)) *httptest.ResponseRecorder {

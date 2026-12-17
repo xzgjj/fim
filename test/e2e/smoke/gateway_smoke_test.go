@@ -163,7 +163,7 @@ func (e *smokeEnv) do(method, path string, body any, headers map[string]string) 
 	if err != nil {
 		e.t.Fatalf("%s %s: %v", method, path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(resp.Body)
 	var env struct {
 		Code    int             `json:"code"`
@@ -251,7 +251,7 @@ func (e *smokeEnv) verifyWebSocket(ticket string) {
 	if err != nil {
 		e.t.Fatalf("ws dial: %v resp=%v", err, resp)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	if err := c.WriteMessage(websocket.TextMessage, []byte(`{"cmd":"ping","reqId":"e2e-1","ts":42}`)); err != nil {
 		e.t.Fatalf("ws write: %v", err)
 	}

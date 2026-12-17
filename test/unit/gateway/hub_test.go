@@ -96,11 +96,11 @@ func newHubHarness(t *testing.T, wsCfg config.WSConfig, handshakeLimit int) *hub
 }
 
 func (h *hubHarness) issueTicket(ticket string, uid int64, did string, sid int64) {
-	h.mr.Set(redisx.WSTicketKey(ticket), fmt.Sprintf("%d:%s:%d", uid, did, sid))
+	_ = h.mr.Set(redisx.WSTicketKey(ticket), fmt.Sprintf("%d:%s:%d", uid, did, sid))
 }
 
 func (h *hubHarness) markSession(sid int64) {
-	h.mr.Set(redisx.SessionKey(sid), "1")
+	_ = h.mr.Set(redisx.SessionKey(sid), "1")
 }
 
 func (h *hubHarness) wsURL(ticket string) string {
@@ -206,7 +206,7 @@ func TestHubHandshakeTicketValidation(t *testing.T) {
 	}
 	for _, bad := range []string{"garbage", "12:dev", "0:dev:1", "12:dev:0", "x:dev:1", "12::1"} {
 		h.issueTicket("bad-"+bad, 12, "dev-1", 5)
-		h.mr.Set(redisx.WSTicketKey("bad-"+bad), bad)
+		_ = h.mr.Set(redisx.WSTicketKey("bad-"+bad), bad)
 		status, env = getEnvelope(t, h, "/ws?ticket="+url.QueryEscape("bad-"+bad))
 		if status != 401 || env.Code != 20004 {
 			t.Fatalf("malformed ticket value %q: status=%d env=%+v", bad, status, env)

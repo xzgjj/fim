@@ -163,7 +163,7 @@ func runHealth(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "health: %v\n", err)
 		return ExitError
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var env struct {
 		Code   int    `json:"code"`
 		Status string `json:"status"`
