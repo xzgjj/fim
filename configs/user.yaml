@@ -1,0 +1,22 @@
+# FIM 用户服务配置（本地开发/测试占位）
+Name: fim-user
+ListenOn: 127.0.0.1:9091
+Timeout: 3000
+
+Etcd:
+  Hosts:
+    - 127.0.0.1:2379
+  Key: fim.rpc.user
+
+Log:
+  Level: info
+  Format: json
+
+MySQL:
+  DataSource: "" # 由环境变量 FIM_DB_DSN 注入
+
+User:
+  NicknameMin: 1
+  NicknameMax: 20
+  SignatureMax: 100
+  AvatarFileIDMax: 0

@@ -1,0 +1,14 @@
+[Unit]
+Description=FIM Middleware: Kafka (KRaft single node, full group)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+ExecStart=/opt/fim/kafka/bin/kafka-server-start.sh /opt/fim/kafka/config/server.properties
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

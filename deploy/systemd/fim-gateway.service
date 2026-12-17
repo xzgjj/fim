@@ -1,0 +1,19 @@
+[Unit]
+Description=FIM Gateway (go-zero rest + WebSocket hub)
+After=network-online.target fim-redis.service fim-etcd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@FIM_ROOT@
+Environment=FIM_CONFIG=@FIM_ETC@/gateway.yaml
+Environment=FIM_GATEWAY_JWT_PUBLIC_KEY=@FIM_ETC@/keys/jwt_public.pem
+EnvironmentFile=-@FIM_ETC@/gateway.env
+ExecStart=@FIM_ROOT@/build/bin/fim-gateway
+Restart=on-failure
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

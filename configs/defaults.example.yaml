@@ -1,0 +1,40 @@
+# FIM 通用配置默认值说明（configs/defaults.example.yaml）
+# 本文件只记录跨服务共享的默认项与覆盖方式；服务实际配置见 auth.yaml / user.yaml / gateway.yaml。
+# 规则：阈值必须可从配置覆盖；凭据（DSN、私钥路径、密码）只通过环境变量注入，禁止写入 yaml。
+#
+# 环境变量：
+#   FIM_CONFIG                    覆盖配置文件路径
+#   FIM_LOG_LEVEL                 覆盖日志级别（debug/info/warn/error）
+#   FIM_DB_DSN                    服务 MySQL DSN（auth -> fim_auth，user -> fim_user）
+#   FIM_REDIS_ADDR / FIM_REDIS_PASSWORD  覆盖 Redis 连接
+#   FIM_AUTH_JWT_PRIVATE_KEY      auth 服务 RS256 私钥文件路径
+#   FIM_GATEWAY_JWT_PUBLIC_KEY    gateway 校验 access token 的 RS256 公钥路径
+#   FIM_GATEWAY_WS_INSTANCE_ID    覆盖 gateway WS 实例标识（多实例部署唯一）
+#
+# 通用默认（待 E3 实测回填生产值，当前 yaml 中为 dev 占位）：
+common:
+  log:
+    level: info
+    format: json
+  mysql:
+    charset: utf8mb4
+    parseTime: true
+  redis:
+    dialTimeout: 1s
+  rpc:
+    timeout: 2s
+
+ws:
+  frame:
+    inbox_max_bytes: 65536 # ws.maxFrameBytes; 与 gateway.http.maxBodyBytes 对齐关系待 E3 实测
+  heartbeat:
+    interval: 30s # ws.heartbeatInterval
+    pongTimeout: 60s # ws.pongTimeout
+  conn:
+    ttl: 90s # ws.connTTL > heartbeatInterval
+    maxConnsPerUser: 3 # ws.maxConnsPerUser
+    sendBufferSize: 64 # ws.sendBufferSize
+  sessionCheck:
+    interval: 30s # ws.sessionCheckInterval
+  shutdown:
+    grace: 10s # ws.shutdownGrace
