@@ -16,6 +16,23 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: fim_auth
+          MYSQL_USER: fim
+          MYSQL_PASSWORD: fim_ci_pw
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      FIM_TEST_MYSQL_DSN: fim:fim_ci_pw@tcp(127.0.0.1:3306)/fim_auth?charset=utf8mb4&parseTime=True&loc=Local
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,6 +57,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 scripts/ci.py
 
-      - name: Go race tests
+      - name: Go race tests (unit/integration/e2e)
         if: hashFiles('go.mod') != ''
-        run: go test -race -count=1 ./...
+        run: |
+          go test -tags=unit -race -count=1 -timeout=5m ./test/unit/...
+          go test -tags=integration -race -count=1 -timeout=5m ./test/integration/...
+          go test -tags=e2e -race -count=1 -timeout=10m ./test/e2e/...
+          go test -tags=regression -count=1 -timeout=5m ./test/regression/...
