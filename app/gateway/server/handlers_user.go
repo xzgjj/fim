@@ -42,7 +42,7 @@ func (a *App) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		response.Write(w, r, nil, err)
 		return
 	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := strconv.ParseInt(pathParam(r, "id"), 10, 64)
 	if err != nil || id <= 0 {
 		response.Write(w, r, nil, errno.New(errno.InvalidParam, "用户 ID 不合法"))
 		return

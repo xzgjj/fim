@@ -188,7 +188,7 @@ func (a *App) handleKickSession(w http.ResponseWriter, r *http.Request) {
 		response.Write(w, r, nil, err)
 		return
 	}
-	deviceID := r.PathValue("deviceId")
+	deviceID := pathParam(r, "deviceId")
 	if deviceID == "" {
 		response.Write(w, r, nil, errno.New(errno.InvalidParam, ""))
 		return

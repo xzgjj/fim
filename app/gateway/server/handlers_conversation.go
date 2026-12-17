@@ -298,7 +298,7 @@ func (a *App) handleGetPresence(w http.ResponseWriter, r *http.Request) {
 }
 
 func pathID(r *http.Request, name string) (int64, error) {
-	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	id, err := strconv.ParseInt(pathParam(r, name), 10, 64)
 	if err != nil || id <= 0 {
 		return 0, errno.New(errno.InvalidParam, "ID 不合法")
 	}
