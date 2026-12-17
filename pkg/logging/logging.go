@@ -2,6 +2,7 @@
 package logging
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"os"
@@ -15,6 +16,10 @@ func New(level, format string) *slog.Logger {
 
 // NewWithWriter is New with an explicit writer (used by tests).
 func NewWithWriter(w io.Writer, level, format string) *slog.Logger {
+	return slog.New(buildHandler(w, level, format))
+}
+
+func buildHandler(w io.Writer, level, format string) slog.Handler {
 	var lv slog.Level
 	switch strings.ToLower(level) {
 	case "debug":
@@ -27,11 +32,53 @@ func NewWithWriter(w io.Writer, level, format string) *slog.Logger {
 		lv = slog.LevelInfo
 	}
 	opts := &slog.HandlerOptions{Level: lv}
-	var handler slog.Handler
 	if strings.ToLower(format) == "text" {
-		handler = slog.NewTextHandler(w, opts)
-	} else {
-		handler = slog.NewJSONHandler(w, opts)
+		return slog.NewTextHandler(w, opts)
 	}
-	return slog.New(handler)
+	return slog.NewJSONHandler(w, opts)
+}
+
+type serviceHandler struct {
+	inner   slog.Handler
+	service string
+}
+
+func (h *serviceHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return h.inner.Enabled(ctx, level)
+}
+
+func (h *serviceHandler) Handle(ctx context.Context, r slog.Record) error {
+	r.AddAttrs(slog.String("service", h.service))
+	return h.inner.Handle(ctx, r)
+}
+
+func (h *serviceHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &serviceHandler{inner: h.inner.WithAttrs(attrs), service: h.service}
+}
+
+func (h *serviceHandler) WithGroup(name string) slog.Handler {
+	return &serviceHandler{inner: h.inner.WithGroup(name), service: h.service}
+}
+
+type nopCloser struct{}
+
+func (nopCloser) Close() error { return nil }
+
+// NewService mirrors structured logs to stdout and logs/<service>.log (or
+// FIM_LOG_DIR/<service>.log). It returns a closer for the file sink. If the log
+// file cannot be opened it degrades to stdout only so startup is never blocked.
+func NewService(service, level, format string) (*slog.Logger, io.Closer) {
+	dir := os.Getenv("FIM_LOG_DIR")
+	if dir == "" {
+		dir = "logs"
+	}
+	fw, err := NewFileWriter(DefaultRotateOptions(dir, service))
+	if err != nil {
+		logger := NewWithWriter(os.Stdout, level, format)
+		logger.Warn("log file unavailable, stdout only", slog.String("service", service), slog.Any("error", err))
+		return logger, nopCloser{}
+	}
+	w := io.MultiWriter(os.Stdout, fw)
+	h := &serviceHandler{inner: buildHandler(w, level, format), service: service}
+	return slog.New(h), fw
 }
