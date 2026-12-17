@@ -11,9 +11,12 @@ import (
 
 const (
 	// epochMillis is the structural epoch (2024-01-01T00:00:00Z), not a tunable parameter.
+	// Layout is 41-bit millisecond delta + 10-bit node + 2-bit sequence (53 bits
+	// total) so every ID stays within JavaScript's Number.MAX_SAFE_INTEGER and
+	// survives JSON serialization in browsers without rounding.
 	epochMillis  int64 = 1704067200000
 	nodeBits     uint8 = 10
-	sequenceBits uint8 = 12
+	sequenceBits uint8 = 2
 	maxNodeID    int64 = (1 << nodeBits) - 1
 	maxSequence  int64 = (1 << sequenceBits) - 1
 )
