@@ -25,10 +25,19 @@ Kafka:
   Brokers:
     - 127.0.0.1:9092
   DLQTopic: im.event.dlq
+  Group: conversation-service
+  GroupTopic: im.event.group
+  DedupTTL: 72h
+  ConsumeWait: 500ms
 
 UserRPC:
   Endpoints:
     - 127.0.0.1:9091
+  Timeout: 2s
+
+GroupRPC:
+  Endpoints:
+    - 127.0.0.1:9093
   Timeout: 2s
 
 Conv:

@@ -60,7 +60,12 @@ type UserClient interface {
 
 // GroupClient checks group send permission (spec3-2 checkout against this port).
 type GroupClient interface {
-	CheckSendPermission(ctx context.Context, conversationID, userID int64) error
+	CheckSendPermission(ctx context.Context, groupID, userID int64) error
+}
+
+// GroupMemberIDs lists active conversation member ids for large-group fan-out.
+type GroupMemberIDs interface {
+	ListMemberIDs(ctx context.Context, conversationID int64, cursor int64, limit int32) ([]int64, int64, error)
 }
 
 // GroupLeaver delegates group conversation deletion to the group service.
@@ -89,6 +94,8 @@ type Limits struct {
 type Options struct {
 	Store    model.Store
 	Cache    Cache
+	Redis    redis.Cmdable
+	DedupTTL time.Duration
 	Users    UserClient
 	Groups   GroupClient
 	Leaver   GroupLeaver
@@ -121,6 +128,9 @@ func New(o Options) (*Service, error) {
 	}
 	if o.Producer == "" {
 		return nil, errors.New("conversation logic: producer is required")
+	}
+	if o.DedupTTL <= 0 {
+		o.DedupTTL = 72 * time.Hour
 	}
 	return &Service{o: o}, nil
 }

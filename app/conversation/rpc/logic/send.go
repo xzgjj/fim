@@ -101,7 +101,11 @@ func (s *Service) checkSendRelation(ctx context.Context, tx model.Store, conv *m
 		if s.o.Groups == nil {
 			return errno.New(errno.NotGroupMember, "群服务未接入")
 		}
-		return s.o.Groups.CheckSendPermission(ctx, int64(conv.ID), int64(senderID))
+		groupID := conv.GroupID
+		if groupID == 0 {
+			groupID = conv.ID
+		}
+		return s.o.Groups.CheckSendPermission(ctx, int64(groupID), int64(senderID))
 	}
 	if s.o.Blocks == nil {
 		return nil

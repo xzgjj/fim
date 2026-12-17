@@ -19,6 +19,7 @@ const (
 // Conversation status values (conversation.status).
 const (
 	ConversationNormal    int8 = 0
+	ConversationDissolved int8 = 1
 	ConversationDisbanded int8 = 1
 )
 
@@ -106,6 +107,10 @@ type Store interface {
 	LockConversation(ctx context.Context, id uint64) (*Conversation, error)
 	GetConversation(ctx context.Context, id uint64) (*Conversation, error)
 	CreateSingleConversation(ctx context.Context, conv *Conversation, members []*ConversationMember) (*Conversation, error)
+	CreateGroupConversation(ctx context.Context, conv *Conversation, members []*ConversationMember) (*Conversation, error)
+	DisbandGroupConversation(ctx context.Context, groupID uint64, now time.Time) error
+	UpsertMemberActive(ctx context.Context, convID, userID uint64, now time.Time) error
+	ListMemberIDsPage(ctx context.Context, convID uint64, cursor uint64, limit int) ([]uint64, error)
 	GetMember(ctx context.Context, convID, userID uint64) (*ConversationMember, error)
 	LockMember(ctx context.Context, convID, userID uint64) (*ConversationMember, error)
 	ActiveMemberIDs(ctx context.Context, convID uint64) ([]uint64, error)

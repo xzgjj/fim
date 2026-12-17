@@ -5,11 +5,12 @@ package config
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/zeromicro/go-zero/core/conf"
+
+	"fim/pkg/configx"
 )
 
 // Config is the conversation service configuration.
@@ -24,44 +25,29 @@ type Config struct {
 	Redis    RedisConfig
 	Kafka    KafkaConfig
 	UserRPC  RPCConfig
+	GroupRPC RPCConfig
 	Conv     ConvOptions
 	Outbox   OutboxOptions
 }
 
-// EtcdConfig registers the zRPC service key.
-type EtcdConfig struct {
-	Hosts []string
-	Key   string
-}
-
-// LogConfig controls structured logging.
-type LogConfig struct {
-	Level  string
-	Format string
-}
-
-// MySQLConfig carries the DSN injected from env.
-type MySQLConfig struct {
-	DataSource string
-}
-
-// RedisConfig holds Redis parameters.
-type RedisConfig struct {
-	Addr     string
-	Password string
-	DB       int
-}
+// Shared config fragments.
+type (
+	EtcdConfig    = configx.EtcdConfig
+	LogConfig     = configx.LogConfig
+	MySQLConfig   = configx.MySQLConfig
+	RedisConfig   = configx.RedisConfig
+	RPCConfig     = configx.RPCConfig
+	OutboxOptions = configx.OutboxOptions
+)
 
 // KafkaConfig holds broker list and DLQ topic.
 type KafkaConfig struct {
-	Brokers  []string
-	DLQTopic string
-}
-
-// RPCConfig points at a peer zRPC service.
-type RPCConfig struct {
-	Endpoints []string
-	Timeout   time.Duration
+	Brokers     []string
+	DLQTopic    string
+	Group       string
+	GroupTopic  string
+	DedupTTL    time.Duration
+	ConsumeWait time.Duration
 }
 
 // ConvOptions holds conversation limits and policy values (dev placeholders
@@ -78,13 +64,6 @@ type ConvOptions struct {
 	CacheTTL        time.Duration
 }
 
-// OutboxOptions controls the relay loop.
-type OutboxOptions struct {
-	RelayInterval time.Duration
-	RelayBatch    int
-	MaxRetry      int
-}
-
 // Load reads the YAML config from path.
 func Load(path string) (Config, error) {
 	var cfg Config
@@ -96,27 +75,14 @@ func Load(path string) (Config, error) {
 
 // ApplyEnv overrides secret and connection settings from environment variables.
 func (c *Config) ApplyEnv(lookup func(string) string) {
-	if lookup == nil {
-		lookup = os.Getenv
-	}
-	if v := lookup("FIM_DB_DSN"); v != "" {
-		c.MySQL.DataSource = v
-	}
-	if v := lookup("FIM_REDIS_ADDR"); v != "" {
-		c.Redis.Addr = v
-	}
-	if v := lookup("FIM_REDIS_PASSWORD"); v != "" {
-		c.Redis.Password = v
-	}
-	if v := lookup("FIM_USER_RPC_ENDPOINTS"); v != "" {
-		c.UserRPC.Endpoints = strings.Split(v, ",")
-	}
-	if v := lookup("FIM_KAFKA_BROKERS"); v != "" {
-		c.Kafka.Brokers = strings.Split(v, ",")
-	}
-	if v := lookup("FIM_LOG_LEVEL"); v != "" {
-		c.Log.Level = v
-	}
+	lookup = configx.Lookup(lookup)
+	configx.Env(lookup, "FIM_DB_DSN", &c.MySQL.DataSource)
+	configx.Env(lookup, "FIM_REDIS_ADDR", &c.Redis.Addr)
+	configx.Env(lookup, "FIM_REDIS_PASSWORD", &c.Redis.Password)
+	configx.EnvList(lookup, "FIM_USER_RPC_ENDPOINTS", &c.UserRPC.Endpoints)
+	configx.EnvList(lookup, "FIM_GROUP_RPC_ENDPOINTS", &c.GroupRPC.Endpoints)
+	configx.EnvList(lookup, "FIM_KAFKA_BROKERS", &c.Kafka.Brokers)
+	configx.Env(lookup, "FIM_LOG_LEVEL", &c.Log.Level)
 }
 
 // Check reviews required fields and consistency constraints after env overrides.

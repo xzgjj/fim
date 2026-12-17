@@ -117,3 +117,30 @@ func (c *Client) GetMessage(ctx context.Context, req *pb.GetMessageReq) (*pb.Get
 	}
 	return resp, nil
 }
+
+// CreateGroupConversation creates (or returns) the conversation for a group.
+func (c *Client) CreateGroupConversation(ctx context.Context, req *pb.CreateGroupConversationReq) (*pb.CreateGroupConversationResp, error) {
+	resp := &pb.CreateGroupConversationResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodCreateGroupConversation, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// DisbandGroupConversation marks a group conversation dissolved.
+func (c *Client) DisbandGroupConversation(ctx context.Context, req *pb.DisbandGroupConversationReq) (*pb.DisbandGroupConversationResp, error) {
+	resp := &pb.DisbandGroupConversationResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodDisbandGroupConversation, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// ListMemberIDs pages active member ids of a conversation.
+func (c *Client) ListMemberIDs(ctx context.Context, req *pb.ListMemberIDsReq) (*pb.ListMemberIDsResp, error) {
+	resp := &pb.ListMemberIDsResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodListMemberIDs, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}

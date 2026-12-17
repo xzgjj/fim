@@ -1,0 +1,47 @@
+# FIM 群组服务配置（开发默认值；数值待压测/评审回填）
+Name: fim-group
+NodeID: 4 # Snowflake 节点号，多实例部署必须唯一
+ListenOn: 127.0.0.1:9093
+Timeout: 3000
+
+Etcd:
+  Hosts:
+    - 127.0.0.1:2379
+  Key: fim.rpc.group
+
+Log:
+  Level: info
+  Format: json
+
+MySQL:
+  DataSource: "" # 由环境变量 FIM_GROUP_DB_DSN 注入
+
+Kafka:
+  Brokers:
+    - 127.0.0.1:9092
+  DLQTopic: im.event.dlq
+
+Group:
+  MaxMember: 500
+  MuteMaxMinutes: 43200
+  BroadcastThreshold: 200
+  NoticeMaxLen: 500
+  NameMaxLen: 30
+  ApplyMessageMax: 200
+  SearchMax: 20
+  PageMax: 50
+
+UserRPC:
+  Endpoints:
+    - 127.0.0.1:9091
+  Timeout: 2s
+
+ConvRPC:
+  Endpoints:
+    - 127.0.0.1:9095
+  Timeout: 2s
+
+Outbox:
+  RelayInterval: 500ms
+  RelayBatch: 50
+  MaxRetry: 5

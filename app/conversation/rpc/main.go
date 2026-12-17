@@ -16,7 +16,10 @@ import (
 	"fim/app/conversation/rpc/logic"
 	"fim/app/conversation/rpc/model"
 	convpb "fim/app/conversation/rpc/pb"
+	groupclient "fim/app/group/rpc/client"
+	grouppb "fim/app/group/rpc/pb"
 	userclient "fim/app/user/rpc/client"
+	userpb "fim/app/user/rpc/pb"
 	"fim/pkg/idgen"
 	"fim/pkg/kafka"
 	"fim/pkg/logging"
@@ -52,6 +55,7 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go logic.RunRelay(ctx, relayer, cfg.Outbox.RelayInterval, logger)
+	go consumeGroupLoop(ctx, cfg, svc, logger)
 
 	srv, err := rpcboot.NewServer(rpcboot.ServerConfig{
 		Name: cfg.Name, ListenOn: cfg.ListenOn, Timeout: cfg.Timeout,
@@ -83,12 +87,31 @@ func buildService(cfg convcfg.Config, logger *slog.Logger) (*logic.Service, *out
 		return nil, nil, nil, err
 	}
 	producer := kafka.NewProducer(cfg.Kafka.Brokers)
+	var groups logic.GroupClient
+	var blocks logic.BlockChecker
+	var leaver logic.GroupLeaver
+	if len(cfg.GroupRPC.Endpoints) > 0 {
+		groupCli, gErr := groupclient.New(cfg.GroupRPC.Endpoints, cfg.GroupRPC.Timeout)
+		if gErr != nil {
+			_ = producer.Close()
+			closeUsers(users)
+			_ = rdb.Close()
+			_ = sqlDB.Close()
+			return nil, nil, nil, gErr
+		}
+		ga := groupAdapter{c: groupCli}
+		groups, leaver = ga, ga
+		_ = gErr
+	}
+	if uc, ok := users.(*userclient.Client); ok {
+		blocks = blockAdapter{c: uc}
+	}
 	svc, err := logic.New(logic.Options{
 		Store: model.NewGormStore(db),
 		Cache: &logic.RedisCache{RDB: rdb, TTL: cfg.Conv.CacheTTL},
-		Users: users,
-		IDs:   idgen.NextID,
-		Now:   time.Now,
+		Redis: rdb, DedupTTL: cfg.Kafka.DedupTTL,
+		Users: users, Groups: groups, Leaver: leaver, Blocks: blocks,
+		IDs: idgen.NextID, Now: time.Now,
 		Limits: logic.Limits{
 			TextMaxLen:      cfg.Conv.TextMaxLen,
 			HistoryPageSize: cfg.Conv.HistoryPageSize,
@@ -137,4 +160,41 @@ func closeUsers(u logic.UserClient) {
 	if closer, ok := u.(interface{ Close() error }); ok {
 		_ = closer.Close()
 	}
+}
+
+type groupAdapter struct{ c *groupclient.Client }
+
+func (a groupAdapter) CheckSendPermission(ctx context.Context, groupID, userID int64) error {
+	_, err := a.c.CheckSendPermission(ctx, &grouppb.CheckSendPermissionReq{
+		GroupID: groupID, UserID: userID, NowMs: time.Now().UnixMilli(),
+	})
+	return err
+}
+
+func (a groupAdapter) LeaveGroup(ctx context.Context, groupID, userID int64) error {
+	_, err := a.c.LeaveGroup(ctx, &grouppb.LeaveGroupReq{GroupID: groupID, UserID: userID})
+	return err
+}
+
+type blockAdapter struct{ c *userclient.Client }
+
+func (a blockAdapter) IsBlocked(ctx context.Context, userID, otherID int64) (bool, error) {
+	resp, err := a.c.IsBlocked(ctx, &userpb.IsBlockedReq{UserID: userID, OtherID: otherID})
+	if err != nil {
+		return false, err
+	}
+	return resp.Blocked, nil
+}
+
+func consumeGroupLoop(ctx context.Context, cfg convcfg.Config, svc *logic.Service, logger *slog.Logger) {
+	if len(cfg.Kafka.Brokers) == 0 || cfg.Kafka.GroupTopic == "" {
+		return
+	}
+	group := cfg.Kafka.Group
+	if group == "" {
+		group = "conversation-service"
+	}
+	consumer := kafka.NewConsumer(cfg.Kafka.Brokers, group, []string{cfg.Kafka.GroupTopic})
+	defer func() { _ = consumer.Close() }()
+	kafka.ConsumeLoop(ctx, consumer, cfg.Kafka.ConsumeWait, logger, "conversation group event", svc.ConsumeGroupEvent)
 }

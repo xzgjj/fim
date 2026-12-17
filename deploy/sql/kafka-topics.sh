@@ -12,6 +12,8 @@ topics=(
   im.message
   im.event.conversation
   im.event.auth
+  im.event.user
+  im.event.group
   im.event.presence
   im.event.dlq
 )

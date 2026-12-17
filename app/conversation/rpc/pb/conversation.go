@@ -23,6 +23,9 @@ const (
 	MethodPinConversation          = "/fim.conversation.Conversation/PinConversation"
 	MethodDeleteConversation       = "/fim.conversation.Conversation/DeleteConversation"
 	MethodGetMessage               = "/fim.conversation.Conversation/GetMessage"
+	MethodCreateGroupConversation  = "/fim.conversation.Conversation/CreateGroupConversation"
+	MethodDisbandGroupConversation = "/fim.conversation.Conversation/DisbandGroupConversation"
+	MethodListMemberIDs            = "/fim.conversation.Conversation/ListMemberIDs"
 )
 
 // SendMessageReq is the message send input (sender comes from auth context).
@@ -213,6 +216,51 @@ type GetMessageResp struct {
 // RespBase implements rpcx.Envelope.
 func (r *GetMessageResp) RespBase() *rpcx.Base { return &r.Base }
 
+// CreateGroupConversationReq creates the conversation row for a group.
+type CreateGroupConversationReq struct {
+	GroupID   int64   `json:"groupId"`
+	MemberIDs []int64 `json:"memberIds"`
+}
+
+// CreateGroupConversationResp carries the conversation id (idempotent per group).
+type CreateGroupConversationResp struct {
+	rpcx.Base
+	ConversationID int64 `json:"conversationId"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *CreateGroupConversationResp) RespBase() *rpcx.Base { return &r.Base }
+
+// DisbandGroupConversationReq marks a group conversation dissolved.
+type DisbandGroupConversationReq struct {
+	GroupID int64 `json:"groupId"`
+}
+
+// DisbandGroupConversationResp is empty on success.
+type DisbandGroupConversationResp struct {
+	rpcx.Base
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *DisbandGroupConversationResp) RespBase() *rpcx.Base { return &r.Base }
+
+// ListMemberIDsReq pages active member ids of a conversation.
+type ListMemberIDsReq struct {
+	ConversationID int64 `json:"conversationId"`
+	Cursor         int64 `json:"cursor"`
+	Limit          int32 `json:"limit"`
+}
+
+// ListMemberIDsResp carries member ids and the next cursor (0 = done).
+type ListMemberIDsResp struct {
+	rpcx.Base
+	UserIDs    []int64 `json:"userIds"`
+	NextCursor int64   `json:"nextCursor"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *ListMemberIDsResp) RespBase() *rpcx.Base { return &r.Base }
+
 // ConversationServer is the implementation interface of fim.conversation.Conversation.
 type ConversationServer interface {
 	SendMessage(ctx context.Context, req *SendMessageReq) (*SendMessageResp, error)
@@ -222,6 +270,9 @@ type ConversationServer interface {
 	ListMessages(ctx context.Context, req *ListMessagesReq) (*ListMessagesResp, error)
 	ListConversations(ctx context.Context, req *ListConversationsReq) (*ListConversationsResp, error)
 	CreateSingleConversation(ctx context.Context, req *CreateSingleConversationReq) (*CreateSingleConversationResp, error)
+	CreateGroupConversation(ctx context.Context, req *CreateGroupConversationReq) (*CreateGroupConversationResp, error)
+	DisbandGroupConversation(ctx context.Context, req *DisbandGroupConversationReq) (*DisbandGroupConversationResp, error)
+	ListMemberIDs(ctx context.Context, req *ListMemberIDsReq) (*ListMemberIDsResp, error)
 	PinConversation(ctx context.Context, req *PinConversationReq) (*PinConversationResp, error)
 	DeleteConversation(ctx context.Context, req *DeleteConversationReq) (*DeleteConversationResp, error)
 	GetMessage(ctx context.Context, req *GetMessageReq) (*GetMessageResp, error)
@@ -244,6 +295,9 @@ var ConversationServiceDesc = grpc.ServiceDesc{
 		{MethodName: "ListMessages", Handler: rpcx.UnaryHandler(newListResp, ConversationServer.ListMessages)},
 		{MethodName: "ListConversations", Handler: rpcx.UnaryHandler(newListConvResp, ConversationServer.ListConversations)},
 		{MethodName: "CreateSingleConversation", Handler: rpcx.UnaryHandler(newCreateSingleResp, ConversationServer.CreateSingleConversation)},
+		{MethodName: "CreateGroupConversation", Handler: rpcx.UnaryHandler(newCreateGroupConvResp, ConversationServer.CreateGroupConversation)},
+		{MethodName: "DisbandGroupConversation", Handler: rpcx.UnaryHandler(newDisbandGroupConvResp, ConversationServer.DisbandGroupConversation)},
+		{MethodName: "ListMemberIDs", Handler: rpcx.UnaryHandler(newListMemberIDsResp, ConversationServer.ListMemberIDs)},
 		{MethodName: "PinConversation", Handler: rpcx.UnaryHandler(newPinResp, ConversationServer.PinConversation)},
 		{MethodName: "DeleteConversation", Handler: rpcx.UnaryHandler(newDeleteResp, ConversationServer.DeleteConversation)},
 		{MethodName: "GetMessage", Handler: rpcx.UnaryHandler(newGetMessageResp, ConversationServer.GetMessage)},
@@ -259,6 +313,13 @@ func newSyncResp() *SyncMessagesResp                     { return &SyncMessagesR
 func newListResp() *ListMessagesResp                     { return &ListMessagesResp{} }
 func newListConvResp() *ListConversationsResp            { return &ListConversationsResp{} }
 func newCreateSingleResp() *CreateSingleConversationResp { return &CreateSingleConversationResp{} }
-func newPinResp() *PinConversationResp                   { return &PinConversationResp{} }
-func newDeleteResp() *DeleteConversationResp             { return &DeleteConversationResp{} }
-func newGetMessageResp() *GetMessageResp                 { return &GetMessageResp{} }
+func newCreateGroupConvResp() *CreateGroupConversationResp {
+	return &CreateGroupConversationResp{}
+}
+func newDisbandGroupConvResp() *DisbandGroupConversationResp {
+	return &DisbandGroupConversationResp{}
+}
+func newListMemberIDsResp() *ListMemberIDsResp { return &ListMemberIDsResp{} }
+func newPinResp() *PinConversationResp         { return &PinConversationResp{} }
+func newDeleteResp() *DeleteConversationResp   { return &DeleteConversationResp{} }
+func newGetMessageResp() *GetMessageResp       { return &GetMessageResp{} }
