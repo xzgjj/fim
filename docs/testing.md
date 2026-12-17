@@ -23,7 +23,7 @@
 | auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=11; tests=47; benchmarks=1 |
 | conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=2; tests=10; benchmarks=0 |
 | file | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/file/...` | dir=test/unit/file; files=0; tests=0; benchmarks=0 |
-| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=13; tests=86; benchmarks=1 |
+| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=15; tests=110; benchmarks=1 |
 | group | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/group/...` | dir=test/unit/group; files=0; tests=0; benchmarks=0 |
 | log | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/log/...` | dir=test/unit/log; files=0; tests=0; benchmarks=0 |
 | system | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/system/...` | dir=test/unit/system; files=0; tests=0; benchmarks=0 |
@@ -31,7 +31,7 @@
 | auth | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/auth/...` | dir=test/integration/auth; files=3; tests=10; benchmarks=0 |
 | conversation | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/conversation/...` | dir=test/integration/conversation; files=0; tests=0; benchmarks=0 |
 | file | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/file/...` | dir=test/integration/file; files=0; tests=0; benchmarks=0 |
-| gateway | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/gateway/...` | dir=test/integration/gateway; files=2; tests=5; benchmarks=0 |
+| gateway | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/gateway/...` | dir=test/integration/gateway; files=3; tests=7; benchmarks=0 |
 | group | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/group/...` | dir=test/integration/group; files=0; tests=0; benchmarks=0 |
 | log | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/log/...` | dir=test/integration/log; files=0; tests=0; benchmarks=0 |
 | system | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/system/...` | dir=test/integration/system; files=0; tests=0; benchmarks=0 |

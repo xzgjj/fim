@@ -5,9 +5,10 @@ import "fim/pkg/rpcx"
 
 // User RPC method paths used by clients.
 const (
-	MethodCreateUser = "/fim.user.User/CreateUser"
-	MethodGetUser    = "/fim.user.User/GetUser"
-	MethodUpdateUser = "/fim.user.User/UpdateUser"
+	MethodCreateUser    = "/fim.user.User/CreateUser"
+	MethodGetUser       = "/fim.user.User/GetUser"
+	MethodUpdateUser    = "/fim.user.User/UpdateUser"
+	MethodListFriendIDs = "/fim.user.User/ListFriendIDs"
 )
 
 // CreateUserReq creates the user profile for a freshly registered account.
@@ -68,3 +69,18 @@ type UpdateUserResp struct {
 
 // RespBase implements rpcx.Envelope.
 func (r *UpdateUserResp) RespBase() *rpcx.Base { return &r.Base }
+
+// ListFriendIDsReq asks for accepted friend ids of a user (spec2-2 presence).
+type ListFriendIDsReq struct {
+	UserID int64 `json:"userId"`
+}
+
+// ListFriendIDsResp carries friend user ids; M2 returns an empty list until
+// friend tables arrive in spec3-1.
+type ListFriendIDsResp struct {
+	rpcx.Base
+	UserIDs []int64 `json:"userIds"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *ListFriendIDsResp) RespBase() *rpcx.Base { return &r.Base }

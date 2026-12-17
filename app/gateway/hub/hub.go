@@ -30,6 +30,11 @@ var (
 	ErrSlowConsumer = errors.New("hub: send queue full or write timeout")
 )
 
+// FrameHandler handles business WS frames (msg.*, conv.pin) for a connection.
+type FrameHandler interface {
+	HandleFrame(ctx context.Context, userID int64, deviceID string, f *wsproto.Frame) [][]byte
+}
+
 // Options carries Hub dependencies.
 type Options struct {
 	Config         config.WSConfig
@@ -39,20 +44,28 @@ type Options struct {
 	Logger         *slog.Logger
 	AllowedOrigins []string
 	Now            func() time.Time
+	Frames         FrameHandler
+	OnOpen         func(userID int64, deviceID string)
+	OnActivity     func(userID int64)
+	OnClose        func(userID int64, deviceID string)
 }
 
 // Hub owns all local WebSocket connections and their lifecycle.
 type Hub struct {
-	cfg      config.WSConfig
-	rdb      redis.Cmdable
-	limiter  *ratelimit.Limiter
-	logger   *slog.Logger
-	now      func() time.Time
-	reg      *registry
-	upgrader websocket.Upgrader
-	seq      atomic.Int64
-	draining atomic.Bool
-	wg       sync.WaitGroup
+	cfg        config.WSConfig
+	rdb        redis.Cmdable
+	limiter    *ratelimit.Limiter
+	logger     *slog.Logger
+	now        func() time.Time
+	reg        *registry
+	upgrader   websocket.Upgrader
+	seq        atomic.Int64
+	draining   atomic.Bool
+	wg         sync.WaitGroup
+	frames     FrameHandler
+	onOpen     func(userID int64, deviceID string)
+	onActivity func(userID int64)
+	onClose    func(userID int64, deviceID string)
 }
 
 // New validates opts and builds a Hub.
@@ -79,7 +92,8 @@ func New(opts Options) (*Hub, error) {
 	allowed := append([]string(nil), opts.AllowedOrigins...)
 	h := &Hub{
 		cfg: opts.Config, rdb: opts.Redis, limiter: limiter, logger: opts.Logger,
-		now: opts.Now, reg: newRegistry(),
+		now: opts.Now, reg: newRegistry(), frames: opts.Frames,
+		onOpen: opts.OnOpen, onActivity: opts.OnActivity, onClose: opts.OnClose,
 	}
 	h.upgrader = websocket.Upgrader{CheckOrigin: func(r *http.Request) bool {
 		return originAllowed(r.Header.Get("Origin"), allowed)
@@ -170,6 +184,9 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	}
 	h.registerConn(c)
 	h.startConn(c)
+	if h.onOpen != nil {
+		go h.onOpen(uid, did)
+	}
 }
 
 func (h *Hub) handleTakeError(w http.ResponseWriter, r *http.Request, err error) {
@@ -245,6 +262,9 @@ func (h *Hub) refreshConn(c *Conn) {
 	if err := redisx.RefreshConnTTL(ctx, h.rdb, c.userID, c.deviceID, h.cfg.ConnTTL); err != nil {
 		h.logger.Debug("ws conn registry refresh failed", slog.Any("error", err))
 	}
+	if h.onActivity != nil {
+		go h.onActivity(c.userID)
+	}
 }
 
 func (h *Hub) cleanupConn(c *Conn) {
@@ -253,6 +273,9 @@ func (h *Hub) cleanupConn(c *Conn) {
 	defer cancel()
 	if _, err := redisx.RemoveConnIfMatch(ctx, h.rdb, c.userID, c.deviceID, h.cfg.InstanceID, c.id); err != nil {
 		h.logger.Warn("ws conn registry cleanup failed", slog.Any("error", err))
+	}
+	if h.onClose != nil {
+		go h.onClose(c.userID, c.deviceID)
 	}
 }
 
@@ -267,6 +290,26 @@ func (h *Hub) LocalDeliver(userID int64, deviceID string, frame []byte) error {
 	}
 	return nil
 }
+
+// LocalDeliverChecked pushes a frame only when the local connection still
+// matches connID (empty connID skips that check).
+func (h *Hub) LocalDeliverChecked(userID int64, deviceID, connID string, frame []byte) error {
+	c := h.reg.get(userID, deviceID)
+	if c == nil || (connID != "" && c.id != connID) {
+		return ErrNotLocal
+	}
+	if !c.trySend(frame) {
+		return ErrSlowConsumer
+	}
+	return nil
+}
+
+// SetFrameHandler installs the business frame handler after Hub construction
+// (breaks the Hub <-> App wiring cycle).
+func (h *Hub) SetFrameHandler(f FrameHandler) { h.frames = f }
+
+// UserCount returns the number of users with at least one local connection.
+func (h *Hub) UserCount() int { return h.reg.userCount() }
 
 // Kick sends a kick frame and closes the matching local connections (all
 // devices of the user when deviceID is empty).

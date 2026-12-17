@@ -1,0 +1,285 @@
+package push
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"fim/pkg/imdto"
+	"fim/pkg/wsproto"
+)
+
+// Envelope mirrors outbox.Envelope for Kafka decoding.
+type Envelope struct {
+	EventID    string          `json:"eventId"`
+	EventType  string          `json:"eventType"`
+	TraceID    string          `json:"traceId"`
+	OccurredAt int64           `json:"occurredAt"`
+	Producer   string          `json:"producer"`
+	Payload    json.RawMessage `json:"payload"`
+}
+
+// MessageCreatedPayload is the im.message message.created payload.
+type MessageCreatedPayload struct {
+	ConversationID   int64                     `json:"conversationId"`
+	ConversationType int32                     `json:"conversationType"`
+	MemberIDs        []int64                   `json:"memberIds"`
+	Conversation     imdto.ConversationSummary `json:"conversation"`
+	Message          imdto.MessageDTO          `json:"message"`
+}
+
+// RecallPayload is the message.recalled payload.
+type RecallPayload struct {
+	ConversationID int64   `json:"conversationId"`
+	MemberIDs      []int64 `json:"memberIds"`
+	MessageID      int64   `json:"messageId"`
+	OperatorID     int64   `json:"operatorId"`
+	RecalledAt     int64   `json:"recalledAt"`
+	Seq            int64   `json:"seq"`
+}
+
+// ReadPayload is the conv.read payload.
+type ReadPayload struct {
+	ConversationID int64   `json:"conversationId"`
+	MemberIDs      []int64 `json:"memberIds"`
+	UserID         int64   `json:"userId"`
+	ReadSeq        int64   `json:"readSeq"`
+	LastSeq        int64   `json:"lastSeq"`
+}
+
+// PinPayload is the conv.pin payload.
+type PinPayload struct {
+	ConversationID int64   `json:"conversationId"`
+	MemberIDs      []int64 `json:"memberIds"`
+	UserID         int64   `json:"userId"`
+	Pinned         bool    `json:"pinned"`
+	PinnedAt       int64   `json:"pinnedAt"`
+}
+
+// DeletedPayload is the conv.deleted payload.
+type DeletedPayload struct {
+	ConversationID int64   `json:"conversationId"`
+	MemberIDs      []int64 `json:"memberIds"`
+	UserID         int64   `json:"userId"`
+}
+
+// AuthPayload is the im.event.auth payload subset consumed by gateway.
+type AuthPayload struct {
+	UserID   int64  `json:"userId"`
+	DeviceID string `json:"deviceId"`
+	Reason   string `json:"reason"`
+}
+
+// PresenceDevice is one online device entry in presence events.
+type PresenceDevice struct {
+	DeviceID  string `json:"deviceId"`
+	GatewayID string `json:"gatewayId"`
+}
+
+// PresenceEventPayload is the im.event.presence payload.
+type PresenceEventPayload struct {
+	UserID       int64            `json:"userId"`
+	Online       bool             `json:"online"`
+	Devices      []PresenceDevice `json:"devices,omitempty"`
+	TS           int64            `json:"ts,omitempty"`
+	LastActiveAt int64            `json:"lastActiveAt,omitempty"`
+}
+
+// Action is one routing decision for an event.
+type Action struct {
+	UserID     int64
+	DeviceID   string // empty means all devices of UserID
+	Frame      []byte // pre-encoded outbound WS frame
+	KickReason string // non-empty means send kick then close
+}
+
+// FriendResolver lists friend ids for presence fan-out / presence query.
+type FriendResolver interface {
+	ListFriendIDs(ctx context.Context, userID int64) ([]int64, error)
+}
+
+// Translator turns Kafka envelopes into delivery actions.
+type Translator struct {
+	Friends FriendResolver
+}
+
+// Translate decodes one event and returns its actions. Malformed payloads
+// return an error so the consumer can retry and eventually DLQ them.
+func (t *Translator) Translate(ctx context.Context, topic string, ev *Envelope) ([]Action, error) {
+	switch topic {
+	case TopicMessage:
+		return t.translateMessage(ev)
+	case TopicConversation:
+		return t.translateConversation(ev)
+	case TopicAuth:
+		return t.translateAuth(ev)
+	case TopicPresence:
+		return t.translatePresence(ctx, ev)
+	default:
+		return nil, nil
+	}
+}
+
+func (t *Translator) translateMessage(ev *Envelope) ([]Action, error) {
+	if ev.EventType != "message.created" {
+		return nil, nil
+	}
+	var p MessageCreatedPayload
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return nil, err
+	}
+	pushFrame, err := wsproto.Encode(wsproto.CmdMsgPush, "", map[string]any{"message": p.Message})
+	if err != nil {
+		return nil, errors.New("push: encode msg.push: " + err.Error())
+	}
+	conv := imdto.ConversationDTO{
+		ID: p.Conversation.ID, Type: p.ConversationType, LastSeq: p.Conversation.LastSeq,
+		LastMessageID: p.Conversation.LastMessageID, LastMessageAt: p.Conversation.LastMessageAt,
+		LastMessage: &p.Message,
+	}
+	convFrame, err := wsproto.Encode(wsproto.CmdConvUpdate, "", map[string]any{"conversation": conv})
+	if err != nil {
+		return nil, errors.New("push: encode conv.update: " + err.Error())
+	}
+	return fanout(p.MemberIDs, pushFrame, convFrame), nil
+}
+
+func (t *Translator) translateConversation(ev *Envelope) ([]Action, error) {
+	switch ev.EventType {
+	case "message.recalled":
+		return t.translateRecall(ev)
+	case "conv.read":
+		return t.translateRead(ev)
+	case "conv.pin":
+		return t.translatePin(ev)
+	case "conv.deleted":
+		return t.translateDeleted(ev)
+	default:
+		return nil, nil
+	}
+}
+
+func (t *Translator) translateRecall(ev *Envelope) ([]Action, error) {
+	var p RecallPayload
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return nil, err
+	}
+	recall := mustFrame(wsproto.CmdMsgRecall, map[string]any{
+		"conversationId": p.ConversationID, "messageId": p.MessageID,
+		"operatorId": p.OperatorID, "recalledAt": p.RecalledAt,
+	})
+	conv := mustFrame(wsproto.CmdConvUpdate, map[string]any{
+		"conversation": map[string]any{"id": p.ConversationID, "lastSeq": p.Seq},
+	})
+	return fanout(p.MemberIDs, recall, conv), nil
+}
+
+func (t *Translator) translateRead(ev *Envelope) ([]Action, error) {
+	var p ReadPayload
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return nil, err
+	}
+	frame := mustFrame(wsproto.CmdMsgRead, map[string]any{
+		"conversationId": p.ConversationID, "userId": p.UserID, "readSeq": p.ReadSeq,
+	})
+	return fanout(p.MemberIDs, frame), nil
+}
+
+func (t *Translator) translatePin(ev *Envelope) ([]Action, error) {
+	var p PinPayload
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return nil, err
+	}
+	frame := mustFrame(wsproto.CmdConvUpdate, map[string]any{
+		"conversation": map[string]any{"id": p.ConversationID, "pinned": p.Pinned, "pinnedAt": p.PinnedAt},
+	})
+	return []Action{{UserID: p.UserID, Frame: frame}}, nil
+}
+
+func (t *Translator) translateDeleted(ev *Envelope) ([]Action, error) {
+	var p DeletedPayload
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return nil, err
+	}
+	frame := mustFrame(wsproto.CmdConvUpdate, map[string]any{
+		"conversation": map[string]any{"id": p.ConversationID, "status": 1},
+	})
+	return []Action{{UserID: p.UserID, Frame: frame}}, nil
+}
+
+func (t *Translator) translateAuth(ev *Envelope) ([]Action, error) {
+	var reason string
+	switch ev.EventType {
+	case "user.banned":
+		reason = "banned"
+	case "session.revoked":
+		reason = "revoked"
+	default:
+		return nil, nil
+	}
+	var p AuthPayload
+	if len(ev.Payload) > 0 {
+		if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			return nil, err
+		}
+	}
+	if p.UserID <= 0 {
+		return nil, errors.New("push: auth event missing userId")
+	}
+	if p.Reason != "" {
+		reason = p.Reason
+	}
+	return []Action{{UserID: p.UserID, DeviceID: p.DeviceID, KickReason: reason}}, nil
+}
+
+func (t *Translator) translatePresence(ctx context.Context, ev *Envelope) ([]Action, error) {
+	if ev.EventType != "presence.online" && ev.EventType != "presence.offline" && ev.EventType != "presence.update" {
+		return nil, nil
+	}
+	var p PresenceEventPayload
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return nil, err
+	}
+	if p.UserID <= 0 || t.Friends == nil {
+		return nil, nil
+	}
+	friends, err := t.Friends.ListFriendIDs(ctx, p.UserID)
+	if err != nil {
+		return nil, err
+	}
+	lastActive := p.LastActiveAt
+	if lastActive == 0 {
+		lastActive = p.TS
+	}
+	frame := mustFrame(wsproto.CmdPresenceUpdate, map[string]any{
+		"userId": p.UserID, "online": p.Online, "devices": p.Devices, "lastActiveAt": lastActive,
+	})
+	out := make([]Action, 0, len(friends))
+	for _, fid := range friends {
+		if fid > 0 {
+			out = append(out, Action{UserID: fid, Frame: frame})
+		}
+	}
+	return out, nil
+}
+
+func fanout(userIDs []int64, frames ...[]byte) []Action {
+	out := make([]Action, 0, len(userIDs)*len(frames))
+	for _, uid := range userIDs {
+		if uid <= 0 {
+			continue
+		}
+		for _, f := range frames {
+			out = append(out, Action{UserID: uid, Frame: f})
+		}
+	}
+	return out
+}
+
+func mustFrame(cmd string, data any) []byte {
+	raw, err := wsproto.Encode(cmd, "", data)
+	if err != nil {
+		panic("push: static frame encode failed: " + err.Error())
+	}
+	return raw
+}

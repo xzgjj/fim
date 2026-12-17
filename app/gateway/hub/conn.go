@@ -167,11 +167,28 @@ func (c *Conn) dispatch(f *wsproto.Frame) {
 	case wsproto.CmdPong:
 		// Inbound frame already refreshed the read deadline.
 	default:
+		if c.hub.frames != nil {
+			c.hub.dispatchFrame(c, f)
+			return
+		}
 		msg := "能力未开放"
 		if !wsproto.IsKnownCmd(f.Cmd) {
 			msg = "未知命令"
 		}
 		c.trySend(wsproto.ErrorFrame(f.ReqID, errno.InvalidParam, msg))
+	}
+}
+
+// dispatchFrame delegates a business frame to the configured handler with a
+// bounded RPC timeout so a stuck downstream never blocks the read pump forever.
+func (h *Hub) dispatchFrame(c *Conn, f *wsproto.Frame) {
+	ctx, cancel := context.WithTimeout(context.Background(), h.cfg.WriteTimeout)
+	defer cancel()
+	frames := h.frames.HandleFrame(ctx, c.userID, c.deviceID, f)
+	for _, raw := range frames {
+		if !c.trySend(raw) {
+			return
+		}
 	}
 }
 

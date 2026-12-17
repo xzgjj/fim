@@ -46,6 +46,15 @@ func (c *Client) GetUser(ctx context.Context, req *pb.GetUserReq) (*pb.GetUserRe
 	return resp, nil
 }
 
+// ListFriendIDs returns accepted friend ids of a user.
+func (c *Client) ListFriendIDs(ctx context.Context, req *pb.ListFriendIDsReq) (*pb.ListFriendIDsResp, error) {
+	resp := &pb.ListFriendIDsResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodListFriendIDs, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
 // UpdateUser updates optional profile fields.
 func (c *Client) UpdateUser(ctx context.Context, req *pb.UpdateUserReq) (*pb.UpdateUserResp, error) {
 	resp := &pb.UpdateUserResp{}
