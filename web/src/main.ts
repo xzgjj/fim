@@ -10,7 +10,9 @@ import { setRealtimeClient } from "./realtime/instance";
 import { router } from "./router";
 import { useAuthStore } from "./stores/auth";
 import { useConnectionStore } from "./stores/connection";
+import { useContactStore } from "./stores/contact";
 import { useConversationStore } from "./stores/conversation";
+import { useGroupStore } from "./stores/group";
 import { useMessageStore } from "./stores/message";
 import "./styles.css";
 
@@ -24,6 +26,15 @@ async function bootstrap(): Promise<void> {
   const connection = useConnectionStore(pinia);
   const conversationStore = useConversationStore(pinia);
   const messageStore = useMessageStore(pinia);
+  const contactStore = useContactStore(pinia);
+  const groupStore = useGroupStore(pinia);
+
+  const clearSessionState = (): void => {
+    messageStore.reset();
+    conversationStore.$reset();
+    contactStore.resetData();
+    groupStore.resetData();
+  };
 
   let realtime: RealtimeClient | undefined;
   configureHttpHooks({
@@ -34,8 +45,7 @@ async function bootstrap(): Promise<void> {
       auth.clearSession();
       connection.setAuthLost(true);
       realtime?.disconnect();
-      messageStore.reset();
-      conversationStore.$reset();
+      clearSessionState();
       void router.push({ name: "login" });
     }
   });
@@ -52,19 +62,19 @@ async function bootstrap(): Promise<void> {
     onKicked: (_reason, message) => {
       connection.setKicked(_reason, message);
       auth.clearSession();
-      messageStore.reset();
-      conversationStore.$reset();
+      clearSessionState();
       void router.push({ name: "login" });
     },
     onAuthLost: () => {
       auth.clearSession();
       connection.setAuthLost(true);
-      messageStore.reset();
-      conversationStore.$reset();
+      clearSessionState();
       void router.push({ name: "login" });
     }
   });
   setRealtimeClient(realtime);
+  contactStore.bindRealtime(realtime);
+  groupStore.bindRealtime(realtime);
 
   app.use(router);
   app.mount("#app");

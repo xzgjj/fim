@@ -15,6 +15,10 @@ export const Cmd = {
   convPin: "conv.pin",
   convUpdate: "conv.update",
   presenceUpdate: "presence.update",
+  friendApply: "friend.apply",
+  friendAccept: "friend.accept",
+  friendDelete: "friend.delete",
+  groupNotify: "group.notify",
   typing: "typing"
 } as const;
 

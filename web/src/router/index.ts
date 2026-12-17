@@ -4,9 +4,14 @@ import { useAuthStore } from "@/stores/auth";
 import ChatView from "@/views/ChatView.vue";
 import LoginView from "@/views/LoginView.vue";
 
+const ContactsView = () => import("@/views/ContactsView.vue");
+const GroupsView = () => import("@/views/GroupsView.vue");
+
 const routes: RouteRecordRaw[] = [
   { path: "/login", name: "login", component: LoginView, meta: { public: true } },
   { path: "/", name: "chat", component: ChatView },
+  { path: "/contacts", name: "contacts", component: ContactsView },
+  { path: "/groups", name: "groups", component: GroupsView },
   { path: "/:pathMatch(.*)*", redirect: "/" }
 ];
 

@@ -35,6 +35,8 @@ export interface RuntimeConfig {
     scrollBottomThreshold: number;
     /** [需实测/查询硬件手册后填写] first-screen bundle budget in KB */
     bundleBudgetKb: number;
+    /** [需实测/查询硬件手册后填写] search input debounce in ms */
+    interactionDebounceMs: number;
   };
   msg: {
     /** [需实测/查询硬件手册后填写] text message max length */
@@ -47,6 +49,26 @@ export interface RuntimeConfig {
     syncMaxPerConv: number;
     /** [需实测/查询硬件手册后填写] conversations per sync batch */
     syncMaxConvs: number;
+  };
+  search: {
+    /** [需实测/查询硬件手册后填写] max results returned by user/group search */
+    maxResults: number;
+  };
+  page: {
+    /** [需实测/查询硬件手册后填写] max page size for social lists */
+    maxSize: number;
+  };
+  group: {
+    /** [需实测/查询硬件手册后填写] max members in a group */
+    maxMember: number;
+    /** [需实测/查询硬件手册后填写] max single mute duration in minutes */
+    muteMaxMinutes: number;
+    /** [需实测/查询硬件手册后填写] max group notice length */
+    noticeMaxLen: number;
+    /** [需实测/查询硬件手册后填写] max group name length */
+    nameMaxLen: number;
+    /** [需实测/查询硬件手册后填写] member count above which events omit memberIds */
+    broadcastThreshold: number;
   };
 }
 
@@ -75,7 +97,8 @@ const DEFAULTS: RuntimeConfig = {
     messageRowHeight: 76, // [需实测/查询硬件手册后填写]
     virtualOverscan: 5, // [需实测/查询硬件手册后填写]
     scrollBottomThreshold: 80, // [需实测/查询硬件手册后填写]
-    bundleBudgetKb: 512 // [需实测/查询硬件手册后填写]
+    bundleBudgetKb: 512, // [需实测/查询硬件手册后填写]
+    interactionDebounceMs: 300 // [需实测/查询硬件手册后填写]
   },
   msg: {
     textMaxLen: 2000 // [需实测/查询硬件手册后填写]
@@ -84,6 +107,19 @@ const DEFAULTS: RuntimeConfig = {
     historyPageSize: 30, // [需实测/查询硬件手册后填写]
     syncMaxPerConv: 100, // [需实测/查询硬件手册后填写]
     syncMaxConvs: 10 // [需实测/查询硬件手册后填写]
+  },
+  search: {
+    maxResults: 20 // [需实测/查询硬件手册后填写]
+  },
+  page: {
+    maxSize: 50 // [需实测/查询硬件手册后填写]
+  },
+  group: {
+    maxMember: 500, // [需实测/查询硬件手册后填写]
+    muteMaxMinutes: 43200, // [需实测/查询硬件手册后填写]
+    noticeMaxLen: 1000, // [需实测/查询硬件手册后填写]
+    nameMaxLen: 64, // [需实测/查询硬件手册后填写]
+    broadcastThreshold: 200 // [需实测/查询硬件手册后填写]
   }
 };
 
@@ -94,7 +130,10 @@ function cloneConfig(cfg: RuntimeConfig): RuntimeConfig {
     ws: { ...cfg.ws },
     ui: { ...cfg.ui },
     msg: { ...cfg.msg },
-    conv: { ...cfg.conv }
+    conv: { ...cfg.conv },
+    search: { ...cfg.search },
+    page: { ...cfg.page },
+    group: { ...cfg.group }
   };
 }
 
@@ -121,6 +160,9 @@ function applyOverrides(patch: unknown): void {
   if (source.ui) mergeSection(runtime.ui, source.ui);
   if (source.msg) mergeSection(runtime.msg, source.msg);
   if (source.conv) mergeSection(runtime.conv, source.conv);
+  if (source.search) mergeSection(runtime.search, source.search);
+  if (source.page) mergeSection(runtime.page, source.page);
+  if (source.group) mergeSection(runtime.group, source.group);
 }
 
 function applySnakeSections(source: Record<string, unknown>): void {
@@ -141,6 +183,23 @@ function applySnakeSections(source: Record<string, unknown>): void {
       runtime.ui.virtualScrollThreshold = ui.virtual_scroll_threshold;
     }
     if (typeof ui.bundle_budget === "number") runtime.ui.bundleBudgetKb = ui.bundle_budget;
+    if (typeof ui.interaction_debounce_ms === "number") {
+      runtime.ui.interactionDebounceMs = ui.interaction_debounce_ms;
+    }
+  }
+  const search = source.search as Record<string, unknown> | undefined;
+  if (search && typeof search.max_results === "number") runtime.search.maxResults = search.max_results;
+  const page = source.page as Record<string, unknown> | undefined;
+  if (page && typeof page.max_size === "number") runtime.page.maxSize = page.max_size;
+  const group = source.group as Record<string, unknown> | undefined;
+  if (group) {
+    if (typeof group.max_member === "number") runtime.group.maxMember = group.max_member;
+    if (typeof group.mute_max_minutes === "number") runtime.group.muteMaxMinutes = group.mute_max_minutes;
+    if (typeof group.notice_max_len === "number") runtime.group.noticeMaxLen = group.notice_max_len;
+    if (typeof group.name_max_len === "number") runtime.group.nameMaxLen = group.name_max_len;
+    if (typeof group.broadcast_threshold === "number") {
+      runtime.group.broadcastThreshold = group.broadcast_threshold;
+    }
   }
   const msg = source.msg as Record<string, unknown> | undefined;
   if (msg && typeof msg.text_max_len === "number") runtime.msg.textMaxLen = msg.text_max_len;
