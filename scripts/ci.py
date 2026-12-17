@@ -905,6 +905,95 @@ def check_quality(report: Report, policy: dict) -> None:
         report.skip("golangci-lint not installed locally; CI installs it")
 
 
+def find_web_stray_js() -> list[str]:
+    web = ROOT / "web"
+    if not web.is_dir():
+        return []
+    return sorted(
+        path.relative_to(ROOT).as_posix()
+        for path in web.rglob("*.js")
+        if path.is_file() and "node_modules" not in path.parts
+    )
+
+
+def check_web_emit(report: Report) -> None:
+    stray = find_web_stray_js()
+    if stray:
+        report.fail(
+            "web typecheck emitted JS beside sources (noEmit must stay enabled): "
+            + ", ".join(stray[:5])
+        )
+    else:
+        report.info("web typecheck emitted no JS beside sources")
+
+
+def run_web_step(
+    report: Report, pnpm: str, args: list[str], label: str
+) -> subprocess.CompletedProcess[str] | None:
+    try:
+        proc = subprocess.run(
+            [pnpm, *args],
+            cwd=ROOT / "web",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
+        )
+    except subprocess.TimeoutExpired:
+        report.fail(f"{label} timed out")
+        return None
+    if proc.returncode != 0:
+        output = (proc.stdout + proc.stderr).strip()
+        report.fail(f"{label} failed: {output[-800:]}")
+    else:
+        report.info(f"{label} passed")
+    return proc
+
+
+def check_web(report: Report, policy: dict) -> None:
+    del policy
+    if not (ROOT / "web" / "package.json").is_file():
+        report.skip("web/package.json missing; frontend checks skipped")
+        return
+    pnpm = shutil.which("pnpm")
+    if not pnpm:
+        if os.environ.get("CI"):
+            report.fail("pnpm is required in CI when web/package.json exists")
+        else:
+            report.skip("pnpm not installed locally; frontend checks skipped")
+        return
+    if not (ROOT / "web" / "node_modules").is_dir():
+        report.fail("web/node_modules missing; run: cd web && pnpm install --frozen-lockfile")
+        return
+    run_web_step(report, pnpm, ["typecheck"], "web typecheck")
+    check_web_emit(report)
+    run_web_step(report, pnpm, ["test:unit"], "web unit tests (vitest)")
+    build_proc = run_web_step(report, pnpm, ["build"], "web build")
+    if build_proc is not None and build_proc.returncode == 0:
+        budget_proc = run_web_step(report, pnpm, ["check:budget"], "web bundle budget")
+        if budget_proc is not None and budget_proc.returncode == 0:
+            summary = [
+                line.strip()
+                for line in budget_proc.stdout.splitlines()
+                if "[check-budget]" in line
+            ]
+            if summary:
+                report.info("web budget: " + summary[-1])
+    run_web_step(report, pnpm, ["test:e2e"], "web e2e tests (playwright)")
+
+
+def check_web_typecheck_precommit(report: Report) -> None:
+    if not (ROOT / "web" / "package.json").is_file():
+        return
+    pnpm = shutil.which("pnpm")
+    if not pnpm or not (ROOT / "web" / "node_modules").is_dir():
+        report.skip("web toolchain/deps unavailable locally; precommit typecheck skipped")
+        return
+    run_web_step(report, pnpm, ["typecheck"], "web typecheck (precommit)")
+    check_web_emit(report)
+
+
 def check_memory(report: Report, policy: dict) -> None:
     mem = policy["memory"]
     c_exts = {ext.lower() for ext in mem["c_extensions"]}
@@ -971,6 +1060,7 @@ def main() -> int:
             "budget",
             "governance",
             "quality",
+            "web",
             "memory",
             "precommit",
             "install-hooks",
@@ -991,6 +1081,7 @@ def main() -> int:
         run_sync(report)
         check_docs(report, policy)
         check_python_syntax(report)
+        check_web_typecheck_precommit(report)
     elif args.command == "all":
         run_sync(report)
         check_docs(report, policy)
@@ -999,6 +1090,7 @@ def main() -> int:
         check_budget(report, policy, base, ctx)
         check_governance(report, policy, base, ctx)
         check_quality(report, policy)
+        check_web(report, policy)
         check_memory(report, policy)
     elif args.command == "docs":
         check_docs(report, policy)
@@ -1012,6 +1104,8 @@ def main() -> int:
         check_governance(report, policy, base, ctx)
     elif args.command == "quality":
         check_quality(report, policy)
+    elif args.command == "web":
+        check_web(report, policy)
     elif args.command == "memory":
         check_memory(report, policy)
 
