@@ -20,15 +20,25 @@
 - 后端：go-zero、gorm、Redis、MySQL、Kafka、WSL2（Ubuntu-26.04）原生 systemd 部署（不使用 Docker）
 - 前端：Vue 3 / TypeScript、Element Plus、WebSocket、WebRTC
 
+## 当前进度（M1）
+
+- 已实现：`auth`（注册/登录/刷新轮换与重放检测/登出/多设备会话/封禁/WS 票据）、`user` 最小集（建档、查询、更新资料）、`gateway`（REST 统一信封与 JWT/会话鉴权、限流、CORS、`/ws` WebSocket Hub 握手/心跳/会话抽查/优雅下线）与 `fim` CLI（`version`、`config check`、`health`）。
+- 配置位于 `configs/`，部署脚本位于 `deploy/`；设计文档与命令说明见本地 `docs/`（`docs/cli.md`、`docs/testing.md` 入库）。
+
 ## 目录约定
 
 ```text
 .
+├── app/         # auth / user / gateway 服务实现
+├── cmd/         # CLI 入口（cmd/fim）
+├── pkg/         # 公共库（errno、jwtx、redisx、ratelimit、wsproto 等）
+├── configs/     # 服务 YAML 配置（密钥与 DSN 走环境变量）
+├── deploy/      # WSL2/systemd/SQL/压测脚本
 ├── build/       # 构建产物（被 .gitignore 忽略，不提交）
 ├── docs/        # 仅 docs/testing.md 与 docs/cli.md 纳入版本控制
 ├── logs/        # 运行日志（日志文件不提交，仅保留 .gitkeep 占位）
-├── scripts/     # 仓库维护脚本
-├── test/        # 测试目录（按级别与服务分层）
+├── scripts/     # 仓库维护脚本与 CI 门禁
+├── test/        # 测试目录（unit / integration / e2e / regression）
 └── README.md    # 仓库根目录唯一纳入版本控制的文档
 ```
 
@@ -55,6 +65,15 @@ python3 scripts/gen_testing.py
 
 # 校验文档计数是否与 test/ 实际内容一致（CI 使用）
 python3 scripts/gen_testing.py --check
+
+# 分层测试（CI 自动执行）
+go test -tags=unit -count=1 ./test/unit/...
+go test -tags=integration -count=1 ./test/integration/...   # 真实 MySQL 用例需设置 FIM_TEST_MYSQL_DSN
+go test -tags=e2e -count=1 ./test/e2e/...
+
+# CLI 自检
+go run ./cmd/fim version
+go run ./cmd/fim health --url http://127.0.0.1:8888
 ```
 
 ## CI 与本地门禁
