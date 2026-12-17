@@ -43,11 +43,13 @@
       ".ci/**",
       ".githooks/**",
       "api/**",
+      "app/**",
       "internal/**",
       "cmd/**",
       "pkg/**",
       "configs/**",
       "deploy/**",
+      "web/**",
       "README.md",
       "Makefile",
       "go.mod",
@@ -108,5 +110,13 @@
   },
   "ci": {
     "max_manual_retries": 2
+  },
+  "go_tests": {
+    "enabled": true,
+    "args": [
+      "-tags=unit",
+      "-count=1",
+      "./test/unit/..."
+    ]
   }
 }

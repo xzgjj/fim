@@ -222,6 +222,14 @@ def has_human_approval(ctx: dict, policy: dict) -> bool:
 def require_override(
     report: Report, ctx: dict, policy: dict, label: str, reason: str
 ) -> None:
+    if label in {
+        "ci:override-diff-budget",
+        "ci:override-scope",
+    } and not ctx["is_pr"] and not os.environ.get("CI"):
+        report.skip(
+            f"{reason} (local non-PR run records only; PR CI enforces approval)"
+        )
+        return
     if label in ctx["labels"] and has_human_approval(ctx, policy):
         report.info(
             f"override accepted via label {label} and approved review by "
@@ -516,6 +524,13 @@ def check_governance(
             "first CI introduction baseline: rule files accepted without prior approval"
         )
         return
+    if not ctx["is_pr"] and not os.environ.get("CI"):
+        report.skip(
+            "rule files changed locally ("
+            + ", ".join(changed_rules)
+            + "); approval and policy-tightening checks run in PR CI"
+        )
+        return
 
     approved = has_human_approval(ctx, policy)
     if not approved:
@@ -665,7 +680,7 @@ def go_complexity_and_duplication(
     file_lines: dict[str, list[str]] = {}
     for path in go_files:
         if path.name.endswith("_test.go"):
-            pass
+            continue
         rel = path.relative_to(ROOT).as_posix()
         raw = path.read_text(encoding="utf-8", errors="replace").splitlines()
         normalized = []
@@ -740,6 +755,17 @@ def check_quality(report: Report, policy: dict) -> None:
                 report.fail(f"{label} failed: {proc.stderr.strip()[:300]}")
             else:
                 report.info(f"{label} passed")
+        go_tests = policy.get("go_tests", {})
+        if go_tests.get("enabled", True):
+            test_args = go_tests.get("args", ["-tags=unit", "-count=1", "./test/unit/..."])
+            proc = subprocess.run(
+                [go_bin, "test", *test_args], cwd=ROOT, capture_output=True, text=True
+            )
+            if proc.returncode != 0:
+                output = (proc.stdout + proc.stderr).strip()
+                report.fail(f"go tests failed: {output[-800:]}")
+            else:
+                report.info("go tests passed (" + " ".join(test_args) + ")")
     else:
         report.skip("Go toolchain not installed locally; build/vet skipped")
 
