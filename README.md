@@ -17,14 +17,16 @@
 
 ## 技术栈
 
-- 后端：go-zero、gorm、Redis、MySQL、Kafka、docker-compose
+- 后端：go-zero、gorm、Redis、MySQL、Kafka、WSL2（Ubuntu-26.04）原生 systemd 部署（不使用 Docker）
 - 前端：Vue 3 / TypeScript、Element Plus、WebSocket、WebRTC
 
 ## 目录约定
 
 ```text
 .
+├── build/       # 构建产物（被 .gitignore 忽略，不提交）
 ├── docs/        # 仅 docs/testing.md 与 docs/cli.md 纳入版本控制
+├── logs/        # 运行日志（日志文件不提交，仅保留 .gitkeep 占位）
 ├── scripts/     # 仓库维护脚本
 ├── test/        # 测试目录（按级别与服务分层）
 └── README.md    # 仓库根目录唯一纳入版本控制的文档
@@ -32,6 +34,18 @@
 
 - 测试策略与测试计数以 [docs/testing.md](docs/testing.md) 为唯一事实来源。
 - `docs/` 下其余文档、根目录其余文档均被 `.gitignore` 忽略，包括后续新增文件。
+- 构建输出统一放在 `build/`，运行日志统一写入 `logs/`；二者及临时文件均不纳入 Git 追踪。
+
+## 日志规范
+
+- **位置**：所有服务与脚本的运行日志统一写入根目录 `logs/`，按 `<服务名>.log` 命名，不提交到仓库。
+- **大小与上限**：单文件达到 **10 MiB** 即按大小轮转（`<服务名>-时间戳.log`）；最多保留 **5 个** 历史文件，总占用硬上限 **60 MiB**，超出自动删除最旧文件；超过 **7 天** 的日志自动清理。
+- **级别与调试**：默认 `info`；排查问题时通过环境变量 `FIM_LOG_LEVEL=debug` 临时开启（无需改代码），问题解决后恢复 `info`。生产环境禁止输出请求/响应正文和敏感字段（密码、token、手机号等需脱敏）。
+- **格式**：每行包含时间、级别、服务名、`request_id`/`trace_id`、消息；错误日志附带 `error` 字段，必要时截断大字段（单字段建议 ≤ 256 字节），避免日志膨胀。
+- **可观测**：服务启动时打印日志目录、当前文件大小与上限；可执行以下命令查看实时占用：
+  ```powershell
+  Get-ChildItem logs -File | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,2)}}
+  ```
 
 ## 测试
 
