@@ -1,0 +1,64 @@
+# FIM Gateway 配置（本地开发/测试占位，生产默认阈值需 E3 实测后回填）
+Name: fim-gateway
+Host: 127.0.0.1
+Port: 8888
+Timeout: 5000
+
+Log:
+  Level: info
+  Format: json
+
+Redis:
+  Addr: 127.0.0.1:6379
+  Password: ""
+  DB: 0
+
+AuthRPC:
+  Endpoints:
+    - 127.0.0.1:9090
+  Timeout: 2s
+
+UserRPC:
+  Endpoints:
+    - 127.0.0.1:9091
+  Timeout: 2s
+
+JWT:
+  PublicKeyPath: "" # 本地可用环境变量 FIM_GATEWAY_JWT_PUBLIC_KEY 指定
+  AccessTokenTTL: 15m
+
+HTTP:
+  MaxBodyBytes: 1048576 # [dev 占位，E3 实测回填] 与 client.maxFrameBytes 对齐
+  ReadTimeout: 10s
+  WriteTimeout: 15s
+  IdleTimeout: 60s
+  AllowOrigins:
+    - http://127.0.0.1:5173
+
+RateLimit:
+  LoginIP:
+    Limit: 10 # [dev 占位，E3 实测回填]
+    Window: 1m
+  LoginAccount:
+    Limit: 5
+    Window: 5m
+  APIUser:
+    Limit: 120
+    Window: 1m
+  WSHandshake:
+    Limit: 20
+    Window: 1m
+
+WS:
+  InstanceID: gateway-1
+  HeartbeatInterval: 30s # [dev 占位，E3 实测回填]
+  PongTimeout: 60s
+  ConnTTL: 90s
+  WriteTimeout: 5s
+  SendBufferSize: 64
+  MaxFrameBytes: 65536
+  MaxConnsPerUser: 3
+  InboundRateLimit: 20
+  InboundBurst: 10
+  SessionCheckInterval: 30s
+  ShutdownGrace: 10s

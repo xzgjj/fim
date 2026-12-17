@@ -1,0 +1,48 @@
+# FIM 账号与认证服务配置（本地开发/测试占位）
+Name: fim-auth
+ListenOn: 127.0.0.1:9090
+Timeout: 3000
+
+Etcd:
+  Hosts:
+    - 127.0.0.1:2379
+  Key: fim.rpc.auth
+
+Log:
+  Level: info
+  Format: json
+
+MySQL:
+  DataSource: "" # 由环境变量 FIM_DB_DSN 注入
+
+Redis:
+  Addr: 127.0.0.1:6379
+  Password: ""
+  DB: 0
+
+UserRPC:
+  Endpoints:
+    - 127.0.0.1:9091
+  Timeout: 2s
+
+JWT:
+  PrivateKeyPath: "" # 由环境变量 FIM_AUTH_JWT_PRIVATE_KEY 注入
+  AccessTokenTTL: 15m
+  RefreshTokenTTL: 720h
+
+Auth:
+  AccountPattern: '^[a-zA-Z][a-zA-Z0-9_]{2,31}$'
+  AccountMin: 3
+  AccountMax: 32
+  PasswordMin: 8
+  PasswordMax: 64
+  PasswordRequireLetter: true
+  PasswordRequireDigit: true
+  NicknameMin: 1
+  NicknameMax: 20
+  BcryptCost: 10
+  WSTicketTTL: 30s
+  PendingTTL: 10m
+  CleanupInterval: 1m
+  Producer: auth
+  SessionCacheTTL: 15m

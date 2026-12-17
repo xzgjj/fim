@@ -1,0 +1,18 @@
+[Unit]
+Description=FIM User gRPC Service
+After=network-online.target fim-mysql.service fim-etcd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@FIM_ROOT@
+Environment=FIM_CONFIG=@FIM_ETC@/user.yaml
+EnvironmentFile=-@FIM_ETC@/user.env
+ExecStart=@FIM_ROOT@/build/bin/fim-user
+Restart=on-failure
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

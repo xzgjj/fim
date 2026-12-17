@@ -1,0 +1,14 @@
+[Unit]
+Description=FIM Middleware: MinIO (full group)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=@FIM_ETC@/minio.env
+ExecStart=/usr/local/bin/minio server /var/lib/fim/minio --address 127.0.0.1:9000 --console-address 127.0.0.1:9001
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

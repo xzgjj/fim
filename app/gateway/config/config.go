@@ -1,0 +1,178 @@
+// Package config defines the gateway configuration contract (configs/gateway.yaml).
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/zeromicro/go-zero/core/conf"
+
+	"fim/pkg/ratelimit"
+)
+
+// Config is the gateway service configuration.
+type Config struct {
+	Name      string
+	Host      string
+	Port      int
+	Timeout   int64 // go-zero rest timeout in milliseconds
+	Log       LogConfig
+	Redis     RedisConfig
+	AuthRPC   RPCClientConfig
+	UserRPC   RPCClientConfig
+	JWT       JWTConfig
+	HTTP      HTTPConfig
+	RateLimit RateLimitConfig
+	WS        WSConfig
+}
+
+// LogConfig controls structured logging.
+type LogConfig struct {
+	Level  string
+	Format string
+}
+
+// RedisConfig holds Redis connection parameters (password from env only).
+type RedisConfig struct {
+	Addr     string
+	Password string
+	DB       int
+}
+
+// RPCClientConfig points at a zRPC peer (direct endpoints for dev/single-node).
+type RPCClientConfig struct {
+	Endpoints []string
+	Timeout   time.Duration
+}
+
+// JWTConfig holds access-token verification settings.
+type JWTConfig struct {
+	PublicKeyPath  string
+	AccessTokenTTL time.Duration
+}
+
+// HTTPConfig holds HTTP server limits and CORS allowlist.
+type HTTPConfig struct {
+	MaxBodyBytes int64
+	ReadTimeout  time.Duration
+	WriteTimeout time.Duration
+	IdleTimeout  time.Duration
+	AllowOrigins []string
+}
+
+// RateLimitConfig holds the four gateway rate-limit rules.
+type RateLimitConfig struct {
+	LoginIP      ratelimit.Rule
+	LoginAccount ratelimit.Rule
+	APIUser      ratelimit.Rule
+	WSHandshake  ratelimit.Rule
+}
+
+// WSConfig holds WebSocket hub settings; numeric values are dev placeholders
+// pending E3 measurements unless stated otherwise.
+type WSConfig struct {
+	InstanceID           string
+	HeartbeatInterval    time.Duration
+	PongTimeout          time.Duration
+	ConnTTL              time.Duration
+	WriteTimeout         time.Duration
+	SendBufferSize       int
+	MaxFrameBytes        int
+	MaxConnsPerUser      int
+	InboundRateLimit     float64
+	InboundBurst         int
+	SessionCheckInterval time.Duration
+	ShutdownGrace        time.Duration
+}
+
+// Load reads the YAML config from path.
+func Load(path string) (Config, error) {
+	var cfg Config
+	if err := conf.Load(path, &cfg); err != nil {
+		return Config{}, fmt.Errorf("gateway config: load %s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+// ApplyEnv overrides secret and instance settings from environment variables.
+func (c *Config) ApplyEnv(lookup func(string) string) {
+	if lookup == nil {
+		lookup = os.Getenv
+	}
+	if v := lookup("FIM_REDIS_ADDR"); v != "" {
+		c.Redis.Addr = v
+	}
+	if v := lookup("FIM_REDIS_PASSWORD"); v != "" {
+		c.Redis.Password = v
+	}
+	if v := lookup("FIM_GATEWAY_JWT_PUBLIC_KEY"); v != "" {
+		c.JWT.PublicKeyPath = v
+	}
+	if v := lookup("FIM_GATEWAY_WS_INSTANCE_ID"); v != "" {
+		c.WS.InstanceID = v
+	}
+	if v := lookup("FIM_LOG_LEVEL"); v != "" {
+		c.Log.Level = v
+	}
+}
+
+// Rules returns the rate-limit rule map keyed by scope.
+func (c *Config) Rules() map[string]ratelimit.Rule {
+	return map[string]ratelimit.Rule{
+		"login:ip":      c.RateLimit.LoginIP,
+		"login:account": c.RateLimit.LoginAccount,
+		"api:user":      c.RateLimit.APIUser,
+		"ws-handshake":  c.RateLimit.WSHandshake,
+	}
+}
+
+// Check reviews required fields and consistency constraints. It is named Check
+// (not Validate) so go-zero conf.Load does not run it before env overrides apply.
+func (c *Config) Check() error {
+	problems := c.checkTransport()
+	problems = append(problems, c.checkWS()...)
+	if len(problems) > 0 {
+		return errors.New("gateway config invalid: " + strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+func (c *Config) checkTransport() []string {
+	problems := make([]string, 0, 5)
+	if c.Port <= 0 || c.Port > 65535 {
+		problems = append(problems, "port must be in 1..65535")
+	}
+	if c.Timeout <= 0 {
+		problems = append(problems, "timeout must be positive (ms)")
+	}
+	if c.JWT.PublicKeyPath == "" {
+		problems = append(problems, "jwt public key path is required (FIM_GATEWAY_JWT_PUBLIC_KEY)")
+	}
+	if len(c.AuthRPC.Endpoints) == 0 || len(c.UserRPC.Endpoints) == 0 {
+		problems = append(problems, "auth/user rpc endpoints are required")
+	}
+	if c.HTTP.MaxBodyBytes <= 0 {
+		problems = append(problems, "http.max_body_bytes must be positive")
+	}
+	return problems
+}
+
+func (c *Config) checkWS() []string {
+	problems := make([]string, 0, 4)
+	if c.WS.HeartbeatInterval <= 0 || c.WS.PongTimeout <= 0 || c.WS.ConnTTL <= c.WS.HeartbeatInterval {
+		problems = append(problems, "ws heartbeat/pong/connTTL constraints violated (connTTL > heartbeatInterval)")
+	}
+	if c.WS.MaxFrameBytes <= 0 || c.WS.MaxConnsPerUser <= 0 || c.WS.SendBufferSize <= 0 {
+		problems = append(problems, "ws frame/conn/buffer limits must be positive")
+	}
+	if c.WS.InboundRateLimit <= 0 || c.WS.InboundBurst <= 0 {
+		problems = append(problems, "ws inbound rate limit and burst must be positive")
+	}
+	if c.WS.InstanceID == "" || strings.TrimSpace(c.WS.InstanceID) != c.WS.InstanceID {
+		problems = append(problems, "ws instanceId is required without surrounding spaces")
+	}
+	return problems
+}

@@ -1,0 +1,13 @@
+[Unit]
+Description=FIM Middleware: Redis
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/redis-server /etc/redis/redis.conf --daemonize no --bind 127.0.0.1 --protected-mode yes
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

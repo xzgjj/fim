@@ -1,0 +1,51 @@
+-- spec1-1 账号与认证服务表（fim_auth）
+USE fim_auth;
+
+-- 状态：0=正常(active) 1=禁用(disabled) 2=待激活(pending)
+CREATE TABLE IF NOT EXISTS auth_account (
+  id            BIGINT UNSIGNED NOT NULL,
+  user_id       BIGINT UNSIGNED NOT NULL,
+  account       VARCHAR(64)     NOT NULL,
+  password_hash VARCHAR(100)    NOT NULL,
+  status        TINYINT         NOT NULL DEFAULT 2,
+  created_at    DATETIME(3)     NOT NULL,
+  updated_at    DATETIME(3)     NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_user_id (user_id),
+  UNIQUE KEY uk_account (account)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 状态：0=有效(active) 1=已登出(logout) 2=已吊销(revoked)
+CREATE TABLE IF NOT EXISTS auth_session (
+  id                 BIGINT UNSIGNED NOT NULL,
+  user_id            BIGINT UNSIGNED NOT NULL,
+  device_id          VARCHAR(64)     NOT NULL,
+  device_name        VARCHAR(128)    NOT NULL DEFAULT '',
+  ip                 VARCHAR(64)     NOT NULL DEFAULT '',
+  user_agent         VARCHAR(255)    NOT NULL DEFAULT '',
+  refresh_token_hash CHAR(64)        NOT NULL,
+  expires_at         DATETIME(3)     NOT NULL,
+  status             TINYINT         NOT NULL DEFAULT 0,
+  last_active_at     DATETIME(3)     NOT NULL,
+  created_at         DATETIME(3)     NOT NULL,
+  updated_at         DATETIME(3)     NOT NULL,
+  PRIMARY KEY (id),
+  KEY idx_user_device_status (user_id, device_id, status),
+  KEY idx_expires_at (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 事务性 outbox：状态 0=待投递 1=已投递 2=失败
+CREATE TABLE IF NOT EXISTS outbox_event (
+  id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  event_id     CHAR(36)        NOT NULL,
+  topic        VARCHAR(128)    NOT NULL,
+  msg_key      VARCHAR(128)    NOT NULL DEFAULT '',
+  payload      JSON            NOT NULL,
+  status       TINYINT         NOT NULL DEFAULT 0,
+  retry_count  INT             NOT NULL DEFAULT 0,
+  created_at   DATETIME(3)     NOT NULL,
+  published_at DATETIME(3)     NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_event_id (event_id),
+  KEY idx_status_id (status, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
