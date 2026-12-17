@@ -3,9 +3,12 @@
 package middleware
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -85,7 +88,16 @@ func (s *statusRecorder) WriteHeader(code int) {
 }
 
 // Hijack forwards to the underlying ResponseWriter so WebSocket upgrades work
-// through the logging middleware.
+// through the logging middleware (gorilla asserts http.Hijacker directly).
+func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h, ok := s.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("middleware: hijack not supported")
+	}
+	return h.Hijack()
+}
+
+// Unwrap exposes the underlying ResponseWriter to http.ResponseController.
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // AccessLog records method, path, status, duration and request id. It never

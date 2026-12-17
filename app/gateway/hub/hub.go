@@ -1,0 +1,340 @@
+package hub
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/gorilla/websocket"
+	"github.com/redis/go-redis/v9"
+
+	"fim/app/gateway/config"
+	"fim/app/gateway/response"
+	"fim/pkg/errno"
+	"fim/pkg/ratelimit"
+	"fim/pkg/redisx"
+	"fim/pkg/wsproto"
+)
+
+// Sentinel errors returned by LocalDeliver.
+var (
+	ErrNotLocal     = errors.New("hub: connection not local")
+	ErrSlowConsumer = errors.New("hub: send queue full or write timeout")
+)
+
+// Options carries Hub dependencies.
+type Options struct {
+	Config         config.WSConfig
+	Redis          redis.Cmdable
+	Limiter        *ratelimit.Limiter
+	HandshakeRule  ratelimit.Rule
+	Logger         *slog.Logger
+	AllowedOrigins []string
+	Now            func() time.Time
+}
+
+// Hub owns all local WebSocket connections and their lifecycle.
+type Hub struct {
+	cfg      config.WSConfig
+	rdb      redis.Cmdable
+	limiter  *ratelimit.Limiter
+	logger   *slog.Logger
+	now      func() time.Time
+	reg      *registry
+	upgrader websocket.Upgrader
+	seq      atomic.Int64
+	draining atomic.Bool
+	wg       sync.WaitGroup
+}
+
+// New validates opts and builds a Hub.
+func New(opts Options) (*Hub, error) {
+	if opts.Redis == nil {
+		return nil, errors.New("hub: Redis is required")
+	}
+	if err := validateConfig(opts.Config); err != nil {
+		return nil, err
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	limiter := opts.Limiter
+	if limiter == nil {
+		if !opts.HandshakeRule.Valid() {
+			return nil, errors.New("hub: limiter or valid handshake rule is required")
+		}
+		limiter = ratelimit.New(opts.Redis, map[string]ratelimit.Rule{"ws-handshake": opts.HandshakeRule}, opts.Logger, opts.Now)
+	}
+	allowed := append([]string(nil), opts.AllowedOrigins...)
+	h := &Hub{
+		cfg: opts.Config, rdb: opts.Redis, limiter: limiter, logger: opts.Logger,
+		now: opts.Now, reg: newRegistry(),
+	}
+	h.upgrader = websocket.Upgrader{CheckOrigin: func(r *http.Request) bool {
+		return originAllowed(r.Header.Get("Origin"), allowed)
+	}}
+	return h, nil
+}
+
+func validateConfig(cfg config.WSConfig) error {
+	var problems []string
+	if cfg.InstanceID == "" {
+		problems = append(problems, "instanceId is required")
+	}
+	if cfg.HeartbeatInterval <= 0 || cfg.PongTimeout <= 0 || cfg.WriteTimeout <= 0 || cfg.SessionCheckInterval <= 0 || cfg.ShutdownGrace <= 0 {
+		problems = append(problems, "ws durations must be positive")
+	}
+	if cfg.ConnTTL <= cfg.HeartbeatInterval {
+		problems = append(problems, "connTTL must exceed heartbeatInterval")
+	}
+	if cfg.SendBufferSize <= 0 || cfg.MaxFrameBytes <= 0 || cfg.MaxConnsPerUser <= 0 {
+		problems = append(problems, "ws buffer/frame/conn limits must be positive")
+	}
+	if cfg.InboundRateLimit <= 0 || cfg.InboundBurst <= 0 {
+		problems = append(problems, "ws inbound rate limit/burst must be positive")
+	}
+	if len(problems) > 0 {
+		return errors.New("hub: invalid config: " + strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+func originAllowed(origin string, allowed []string) bool {
+	if origin == "" {
+		return true
+	}
+	for _, item := range allowed {
+		if item == "*" || strings.EqualFold(strings.TrimRight(item, "/"), origin) {
+			return true
+		}
+	}
+	return false
+}
+
+// ServeHTTP lets Hub be mounted directly as the /ws route handler.
+func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.ServeWS(w, r) }
+
+// ServeWS handles GET /ws?ticket=<ticket> (handshake + upgrade).
+func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
+	if h.draining.Load() {
+		response.Write(w, r, nil, errno.New(errno.RateLimited, "服务正在下线"))
+		return
+	}
+	if !h.limiter.Allow(r.Context(), "ws-handshake", clientIP(r)) {
+		response.Write(w, r, nil, errno.New(errno.RateLimited, ""))
+		return
+	}
+	ticket := r.URL.Query().Get("ticket")
+	if ticket == "" {
+		response.Write(w, r, nil, errno.New(errno.InvalidParam, "缺少 ticket"))
+		return
+	}
+	val, err := redisx.TakeOnce(r.Context(), h.rdb, redisx.WSTicketKey(ticket))
+	if err != nil {
+		h.handleTakeError(w, r, err)
+		return
+	}
+	uid, did, sid, ok := parseTicketValue(val)
+	if !ok {
+		response.Write(w, r, nil, errno.New(errno.WsTicketInvalid, ""))
+		return
+	}
+	if h.reg.full(uid, did, h.cfg.MaxConnsPerUser) {
+		h.rejectAfterUpgrade(w, r, errno.New(errno.RateLimited, "连接数超限"))
+		return
+	}
+	ws, err := h.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		h.logger.Warn("ws upgrade failed", slog.Any("error", err))
+		return
+	}
+	c := h.newConn(uid, did, sid, ws)
+	old, ok := h.reg.add(c, h.cfg.MaxConnsPerUser)
+	if !ok {
+		h.writeAndClose(ws, errno.New(errno.RateLimited, "连接数超限"))
+		return
+	}
+	if old != nil {
+		old.close()
+	}
+	h.registerConn(c)
+	h.startConn(c)
+}
+
+func (h *Hub) handleTakeError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, redis.Nil) {
+		response.Write(w, r, nil, errno.New(errno.WsTicketInvalid, ""))
+		return
+	}
+	h.logger.Error("ws ticket consume failed", slog.Any("error", err))
+	response.Write(w, r, nil, errno.New(errno.InternalError, "票据校验失败"))
+}
+
+func parseTicketValue(val string) (uid int64, did string, sid int64, ok bool) {
+	parts := strings.SplitN(val, ":", 3)
+	if len(parts) != 3 {
+		return 0, "", 0, false
+	}
+	uid, err1 := strconv.ParseInt(parts[0], 10, 64)
+	sid, err2 := strconv.ParseInt(parts[2], 10, 64)
+	if err1 != nil || err2 != nil || uid <= 0 || sid <= 0 || parts[1] == "" {
+		return 0, "", 0, false
+	}
+	return uid, parts[1], sid, true
+}
+
+func (h *Hub) newConn(uid int64, did string, sid int64, ws *websocket.Conn) *Conn {
+	return &Conn{
+		id: fmt.Sprintf("%s-%d", h.cfg.InstanceID, h.seq.Add(1)), userID: uid, deviceID: did, sessionID: sid,
+		ws: ws, hub: h, send: make(chan outMsg, h.cfg.SendBufferSize), closed: make(chan struct{}),
+	}
+}
+
+// rejectAfterUpgrade upgrades briefly to deliver an error frame, then closes.
+func (h *Hub) rejectAfterUpgrade(w http.ResponseWriter, r *http.Request, e error) {
+	ws, err := h.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	h.writeAndClose(ws, e)
+}
+
+func (h *Hub) writeAndClose(ws *websocket.Conn, e error) {
+	ee := errno.FromError(e)
+	_ = ws.SetWriteDeadline(h.now().Add(h.cfg.WriteTimeout))
+	_ = ws.WriteMessage(websocket.TextMessage, wsproto.ErrorFrame("", ee.Code, ee.Msg))
+	_ = ws.Close()
+}
+
+func (h *Hub) startConn(c *Conn) {
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		go c.writePump()
+		go c.sessionCheckLoop()
+		c.readPump()
+		c.close()
+		h.cleanupConn(c)
+	}()
+}
+
+// registerConn writes im:conn:* fail-open (FB-04): failures only warn.
+func (h *Hub) registerConn(c *Conn) {
+	ctx, cancel := context.WithTimeout(context.Background(), h.cfg.WriteTimeout)
+	defer cancel()
+	rec := redisx.ConnRecord{GatewayID: h.cfg.InstanceID, ConnID: c.id, ConnectedAt: h.now()}
+	if err := redisx.UpsertConn(ctx, h.rdb, c.userID, c.deviceID, rec, h.cfg.ConnTTL); err != nil {
+		h.logger.Warn("ws conn registry write failed (fail-open)", slog.Any("error", err))
+	}
+}
+
+func (h *Hub) refreshConn(c *Conn) {
+	ctx, cancel := context.WithTimeout(context.Background(), h.cfg.WriteTimeout)
+	defer cancel()
+	if err := redisx.RefreshConnTTL(ctx, h.rdb, c.userID, c.deviceID, h.cfg.ConnTTL); err != nil {
+		h.logger.Debug("ws conn registry refresh failed", slog.Any("error", err))
+	}
+}
+
+func (h *Hub) cleanupConn(c *Conn) {
+	h.reg.remove(c)
+	ctx, cancel := context.WithTimeout(context.Background(), h.cfg.WriteTimeout)
+	defer cancel()
+	if _, err := redisx.RemoveConnIfMatch(ctx, h.rdb, c.userID, c.deviceID, h.cfg.InstanceID, c.id); err != nil {
+		h.logger.Warn("ws conn registry cleanup failed", slog.Any("error", err))
+	}
+}
+
+// LocalDeliver pushes a pre-encoded frame to a local device connection.
+func (h *Hub) LocalDeliver(userID int64, deviceID string, frame []byte) error {
+	c := h.reg.get(userID, deviceID)
+	if c == nil {
+		return ErrNotLocal
+	}
+	if !c.trySend(frame) {
+		return ErrSlowConsumer
+	}
+	return nil
+}
+
+// Kick sends a kick frame and closes the matching local connections (all
+// devices of the user when deviceID is empty).
+func (h *Hub) Kick(userID int64, deviceID, reason string) {
+	conns := h.reg.userConns(userID)
+	for _, c := range conns {
+		if deviceID != "" && c.deviceID != deviceID {
+			continue
+		}
+		target := c
+		go func() {
+			frame := wsproto.MustEncode(wsproto.CmdKick, "", map[string]string{"reason": reason})
+			target.sendSync(frame)
+			target.close()
+		}()
+	}
+}
+
+// OnlineDevices returns locally connected device ids of userID (sorted).
+func (h *Hub) OnlineDevices(userID int64) []string { return h.reg.devices(userID) }
+
+// ConnCount returns the number of local connections.
+func (h *Hub) ConnCount() int { return h.reg.count() }
+
+// Draining reports whether Shutdown has started.
+func (h *Hub) Draining() bool { return h.draining.Load() }
+
+// Shutdown rejects new handshakes, broadcasts server.reconnect, waits up to
+// ws.shutdown_grace (or ctx cancellation) and then closes every connection.
+func (h *Hub) Shutdown(ctx context.Context) {
+	if !h.draining.CompareAndSwap(false, true) {
+		return
+	}
+	frame := wsproto.MustEncode(wsproto.CmdServerReconnect, "", map[string]string{"reason": "shutdown"})
+	conns := h.reg.all()
+	var notify sync.WaitGroup
+	for _, c := range conns {
+		notify.Add(1)
+		go func(target *Conn) {
+			defer notify.Done()
+			target.sendSync(frame)
+		}(c)
+	}
+	notify.Wait()
+	timer := time.NewTimer(h.cfg.ShutdownGrace)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	for _, c := range h.reg.all() {
+		c.close()
+	}
+	done := make(chan struct{})
+	go func() {
+		h.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
