@@ -69,7 +69,7 @@ python3 scripts/gen_testing.py --check
 
 # 分层测试（CI 自动执行）
 go test -tags=unit -count=1 ./test/unit/...
-go test -tags=integration -count=1 ./test/integration/...   # 真实 MySQL 用例需设置 FIM_TEST_MYSQL_DSN
+go test -tags=integration -p 1 -count=1 ./test/integration/...   # 真实 MySQL 用例需设置 FIM_TEST_MYSQL_DSN；共享 outbox 表串行包执行
 go test -tags=e2e -count=1 ./test/e2e/...
 
 # CLI 自检
