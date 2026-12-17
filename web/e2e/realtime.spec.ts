@@ -1,0 +1,114 @@
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+
+import { runtime } from "../src/config/runtime";
+import { exactText, loginAs, selectConversation, sendMessage } from "./helpers";
+import { MockBackend } from "./mockBackend";
+
+async function openUser(browser: Browser, backend: MockBackend, account: string) {
+  const context = await browser.newContext();
+  await backend.install(context);
+  const page = await context.newPage();
+  await loginAs(page, account);
+  return { context, page };
+}
+
+async function setupPair(browser: Browser) {
+  const backend = new MockBackend();
+  const alice = await openUser(browser, backend, "alice");
+  const bob = await openUser(browser, backend, "bob");
+  await selectConversation(alice.page, "Bob");
+  await selectConversation(bob.page, "Alice");
+  return { backend, alice, bob };
+}
+
+async function closePair(ctxA: BrowserContext, ctxB: BrowserContext): Promise<void> {
+  await ctxA.close();
+  await ctxB.close();
+}
+
+async function rowFor(page: Page, text: string) {
+  return page.getByTestId("message-row").filter({ hasText: text });
+}
+
+test("dual browser: realtime delivery, read receipt, recall, pin, dedupe and XSS safety", async ({ browser }) => {
+  const { backend, alice, bob } = await setupPair(browser);
+
+  await sendMessage(alice.page, "hello bob");
+  await expect(exactText(alice.page, "hello bob")).toHaveCount(1);
+  await expect(exactText(bob.page, "hello bob")).toHaveCount(1);
+
+  // Bob is viewing the conversation, so receiving the push marks it read and notifies Alice.
+  await expect((await rowFor(alice.page, "hello bob")).getByTestId("message-read")).toBeVisible();
+
+  await sendMessage(bob.page, "hi alice");
+  await expect(exactText(alice.page, "hi alice")).toHaveCount(1);
+
+  // Bob recalls his own latest message; Alice sees the system tip and conversation preview.
+  await (await rowFor(bob.page, "hi alice")).getByTestId("recall-message").click();
+  await expect(alice.page.getByTestId("message-recalled")).toContainText("消息已撤回");
+  await expect(alice.page.locator(".conversation-preview")).toContainText("[消息已撤回]");
+
+  // Pin state syncs across both browsers.
+  await alice.page.getByTestId("pin-button").click();
+  await expect(alice.page.getByTestId("pin-button")).toHaveText("取消置顶");
+  await expect(bob.page.getByTestId("conversation-item")).toContainText("置顶");
+
+  // Duplicate push delivery is deduped by messageId.
+  await sendMessage(alice.page, "dedupe-me");
+  await expect(exactText(bob.page, "dedupe-me")).toHaveCount(1);
+  backend.duplicateLastPush(100);
+  await sendMessage(alice.page, "after-duplicate");
+  await expect(exactText(bob.page, "after-duplicate")).toHaveCount(1);
+  await expect(exactText(bob.page, "dedupe-me")).toHaveCount(1);
+
+  // XSS payload stays plain text and never creates executable DOM.
+  const xss = '<img src=x onerror="window.__xss=1">';
+  await sendMessage(alice.page, xss);
+  await expect(exactText(bob.page, xss)).toHaveCount(1);
+  await expect(bob.page.locator('[data-testid="message-text"] img')).toHaveCount(0);
+  expect(await bob.page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
+
+  await closePair(alice.context, bob.context);
+});
+
+test("ACK timeout resends the same frame/clientMsgId without duplicate bubbles", async ({ browser }) => {
+  const { backend, alice, bob } = await setupPair(browser);
+  backend.dropNextSendAck = true;
+
+  await sendMessage(alice.page, "ack-retry");
+  await expect(exactText(bob.page, "ack-retry")).toHaveCount(1);
+  await expect.poll(() => backend.receivedFrames.filter((f) => f.cmd === "msg.send").length).toBe(2);
+  const sends = backend.receivedFrames.filter((f) => f.cmd === "msg.send");
+  const clientIds = new Set(sends.map((f) => String(f.data?.clientMsgId ?? "")));
+  expect(clientIds.size).toBe(1);
+  const clientMsgId = [...clientIds][0]!;
+  expect(backend.sendAttempts[`1:${clientMsgId}`]).toBe(2);
+
+  await expect(exactText(alice.page, "ack-retry")).toHaveCount(1);
+  await expect(alice.page.getByTestId("message-sending")).toHaveCount(0);
+  await expect(exactText(bob.page, "ack-retry")).toHaveCount(1);
+
+  await closePair(alice.context, bob.context);
+});
+
+test("disconnect reconnect pulls missed messages with a fresh ticket", async ({ browser }) => {
+  const { backend, alice, bob } = await setupPair(browser);
+  const ticketsBefore = backend.ticketRequests[2] ?? 0;
+
+  backend.blockedTicketUsers.add(2);
+  backend.dropUserConnections(2);
+  await expect(bob.page.getByTestId("connection-label")).not.toHaveText("已连接");
+
+  await sendMessage(alice.page, "offline-message");
+  await expect(exactText(alice.page, "offline-message")).toHaveCount(1);
+  await expect(exactText(bob.page, "offline-message")).toHaveCount(0);
+
+  backend.blockedTicketUsers.delete(2);
+  await expect(bob.page.getByTestId("connection-label")).toHaveText("已连接", {
+    timeout: runtime.ws.reconnectMax + runtime.ws.reconnectJitter + runtime.http.timeout
+  });
+  await expect(exactText(bob.page, "offline-message")).toHaveCount(1);
+  expect(backend.ticketRequests[2] ?? 0).toBeGreaterThan(ticketsBefore);
+
+  await closePair(alice.context, bob.context);
+});
