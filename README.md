@@ -20,17 +20,18 @@
 - 后端：go-zero、gorm、Redis、MySQL、Kafka、WSL2（Ubuntu-26.04）原生 systemd 部署（不使用 Docker）
 - 前端：Vue 3 / TypeScript、Element Plus、WebSocket、WebRTC
 
-## 当前进度（M2）
+## 当前进度（M3）
 
 - M1：`auth`（注册/登录/刷新轮换与重放检测/登出/多设备会话/封禁/WS 票据）、`user` 最小集（建档、查询、更新资料）、`gateway`（REST 统一信封与 JWT/会话鉴权、限流、CORS、`/ws` WebSocket Hub 握手/心跳/会话抽查/优雅下线）与 `fim` CLI（`version`、`config check`、`health`）。
 - M2：`conversation`（会话/消息核心、幂等发送、游标历史、同步补拉、撤回/已读/置顶、outbox 事件）；`gateway` 推送与在线状态（Kafka `im.message` 消费、Redis 连接注册表、跨节点 PushRPC、presence，WS 接入 msg.* 与会话/消息 REST）；`web/` 前端实时聊天（Vue3 + TS + Vite + Pinia + Element Plus，登录页/会话列表/消息流/输入框/连接状态条，RealtimeClient 票据重连/心跳/ACK 重发/REST 降级/去重/补洞/已读置顶同步，Vitest + Playwright E2E + 构建体积预算）。
+- M3：`user` 好友关系链（用户搜索/好友申请/双向好友/拉黑/账号状态同步与 `im.event.user` outbox）；`group` 群组服务（建群/搜索/我的群/成员/邀请/申请审批/角色/禁言/全员禁言/公告/解散/管理端封禁与 `im.event.group`）；`conversation` 集成群事件系统消息与 `CheckSendPermission` 群聊发送强校验；`gateway` 好友与群组 REST/WS 推送；`web/` 联系人与群管理界面（`/contacts`、`/groups`、`GroupManageDrawer`、实时事件刷新）。
 - 配置位于 `configs/`，部署脚本位于 `deploy/`；设计文档与命令说明见本地 `docs/`（`docs/cli.md`、`docs/testing.md` 入库）。
 
 ## 目录约定
 
 ```text
 .
-├── app/         # auth / user / conversation / gateway 服务实现
+├── app/         # auth / user / conversation / group / gateway 服务实现
 ├── cmd/         # CLI 入口（cmd/fim）
 ├── pkg/         # 公共库（errno、jwtx、redisx、ratelimit、wsproto、imdto、outbox、kafka 等）
 ├── configs/     # 服务 YAML 配置（密钥与 DSN 走环境变量）
@@ -41,7 +42,7 @@
 ├── logs/        # 运行日志（日志文件不提交，仅保留 .gitkeep 占位）
 ├── scripts/     # 仓库维护脚本与 CI 门禁
 ├── test/        # 测试目录（unit / integration / e2e / regression）
-└── README.md    # 仓库根目录唯一纳入版本控制的文档
+└── README.md    # 仓库根目录说明文档
 ```
 
 - 测试策略与测试计数以 [docs/testing.md](docs/testing.md) 为唯一事实来源。

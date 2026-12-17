@@ -22,32 +22,40 @@
 | Scope 作用域 | Level 级别 | Runner 运行器 | Args 参数 | Metadata 元数据 |
 | --- | --- | --- | --- | --- |
 | auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=11; tests=48; benchmarks=1 |
-| conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=5; tests=21; benchmarks=0 |
+| conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=6; tests=24; benchmarks=0 |
 | file | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/file/...` | dir=test/unit/file; files=0; tests=0; benchmarks=0 |
-| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=19; tests=124; benchmarks=1 |
-| group | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/group/...` | dir=test/unit/group; files=0; tests=0; benchmarks=0 |
+| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=20; tests=126; benchmarks=1 |
+| group | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/group/...` | dir=test/unit/group; files=1; tests=11; benchmarks=0 |
 | log | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/log/...` | dir=test/unit/log; files=0; tests=0; benchmarks=0 |
 | system | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/system/...` | dir=test/unit/system; files=1; tests=4; benchmarks=0 |
-| user | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/user/...` | dir=test/unit/user; files=2; tests=10; benchmarks=0 |
+| user | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/user/...` | dir=test/unit/user; files=3; tests=16; benchmarks=0 |
 | auth | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/auth/...` | dir=test/integration/auth; files=3; tests=10; benchmarks=0 |
 | conversation | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/conversation/...` | dir=test/integration/conversation; files=5; tests=13; benchmarks=0 |
 | file | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/file/...` | dir=test/integration/file; files=0; tests=0; benchmarks=0 |
 | gateway | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/gateway/...` | dir=test/integration/gateway; files=3; tests=8; benchmarks=0 |
-| group | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/group/...` | dir=test/integration/group; files=0; tests=0; benchmarks=0 |
+| group | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/group/...` | dir=test/integration/group; files=1; tests=3; benchmarks=0 |
 | log | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/log/...` | dir=test/integration/log; files=0; tests=0; benchmarks=0 |
 | system | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/system/...` | dir=test/integration/system; files=0; tests=0; benchmarks=0 |
 | user | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/user/...` | dir=test/integration/user; files=1; tests=2; benchmarks=0 |
 | cross-service | e2e | go test | `-tags=e2e -count=1 -timeout=10m ./test/e2e/...` | dir=test/e2e; files=1; tests=1; benchmarks=0 |
 | cross-service | regression | go test | `-tags=regression -count=1 -timeout=10m ./test/regression/...` | dir=test/regression; files=1; tests=1; benchmarks=0 |
-| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=7; tests=70; benchmarks=0 |
-| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=4; tests=12; benchmarks=0 |
+| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=8; tests=79; benchmarks=0 |
+| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=5; tests=13; benchmarks=0 |
 <!-- END:TEST_STRATEGY -->
 
 ## 错误码覆盖
 
+- 30005～30008（CannotAddSelf、AlreadyFriends、FriendRequestNotFound、BlockedRelation）：`test/unit/user/social_test.go` 逐项覆盖好友申请、删除、拉黑与搜索路径；`test/unit/gateway/social_group_test.go` 校验网关错误码透传。
+- 50001～50010（GroupNotFound、NotGroupMember、GroupDisbanded、GroupPermissionDenied、GroupMuteAll、MemberMuted、GroupMemberFull、OwnerCannotLeave、CannotOperateOwner、JoinRequestNotFound）：`test/unit/group/logic_test.go` 覆盖全部群组权限与成员状态错误路径；`test/unit/conversation/group_test.go` 校验群聊发送权限透传；`web/tests/unit/social.spec.ts` 与 `web/e2e/social.spec.ts` 覆盖前端错误展示与主流程。
 - 50003 `GroupDisbanded`：`test/unit/conversation/message_test.go` 的 `TestSendMessageBlockedAndGroupPermissions` 断言群聊发送权限校验透传 50003 数值码；`test/unit/gateway/errno_test.go` 的 `TestErrorCodes50003And20003` 校验错误码元数据。
 - 20003 `Forbidden`：`test/unit/gateway/errno_test.go` 断言数值码与包装错误保留；`test/unit/gateway/rest_test.go` 断言信封映射 HTTP 403，`test/unit/gateway/coverage_extra_test.go` 覆盖 CORS 拒绝返回 20003。
 - 错误码全表：`test/unit/gateway/errno_test.go` 的 `TestAllCodesRegisteredAndRoundTrip` 校验全部注册码不重复且可往返。
+
+## M3 社交能力测试（spec3-1 / spec3-2 / spec3-3）
+
+- 后端单测：`test/unit/user/social_test.go`（好友申请/好友/拉黑/搜索/管理/鉴权消费/过期）、`test/unit/group/logic_test.go`（建群/资料/邀请/申请审批/成员/角色/禁言/公告/管理/补偿）、`test/unit/conversation/group_test.go`（群会话创建与解散、群事件消费、系统消息与 outbox）、`test/unit/gateway/social_group_test.go`（好友/搜索/群组 REST 与错误透传）。
+- 后端集成：`test/integration/group/store_integration_test.go` 用真实 MySQL 验证群资料、成员、入群申请、公告与唯一约束（未设置 `FIM_TEST_MYSQL_DSN` 自动 skip）；`test/integration/user/store_integration_test.go` 验证用户持久化。
+- 前端测试：`web/tests/unit/social.spec.ts` 覆盖 contact/group store 与实时事件；`web/e2e/social.spec.ts` 基于 `mockBackend.ts` 覆盖联系人好友搜索、建群、发布公告、申请/审批入群全流程；`docs/cli.md` 更新 `fim config check` 对 conversation/group 的支持及可复制示例。
 
 ## M2 压力测试与真实后端验证
 
