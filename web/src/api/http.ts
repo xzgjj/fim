@@ -1,0 +1,115 @@
+import axios, { type AxiosError, type AxiosRequestConfig, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
+
+import { runtime } from "@/config/runtime";
+import type { ApiEnvelope } from "@/types";
+import { ApiError, ErrorCode, errorMessage } from "@/utils/error";
+
+export interface HttpHooks {
+  getAccessToken: () => string | undefined;
+  getDeviceId: () => string | undefined;
+  /** Single-flight refresh; returns true when a new access token is stored. */
+  refresh: () => Promise<boolean>;
+  onSessionExpired: () => void;
+}
+
+interface RetryableConfig extends InternalAxiosRequestConfig {
+  skipAuthRefresh?: boolean;
+  __retried?: boolean;
+}
+
+let hooks: HttpHooks = {
+  getAccessToken: () => undefined,
+  getDeviceId: () => undefined,
+  refresh: async () => false,
+  onSessionExpired: () => undefined
+};
+
+export function configureHttpHooks(next: HttpHooks): void {
+  hooks = next;
+}
+
+export function resetHttpHooks(): void {
+  hooks = {
+    getAccessToken: () => undefined,
+    getDeviceId: () => undefined,
+    refresh: async () => false,
+    onSessionExpired: () => undefined
+  };
+}
+
+function attachHeaders(config: InternalAxiosRequestConfig): void {
+  const token = hooks.getAccessToken();
+  if (token) config.headers.set("Authorization", `Bearer ${token}`);
+  const deviceId = hooks.getDeviceId();
+  if (deviceId) config.headers.set("X-Device-Id", deviceId);
+}
+
+async function handleBusinessError(config: RetryableConfig, envelope: ApiEnvelope<unknown>): Promise<unknown> {
+  if (envelope.code === ErrorCode.UNAUTHORIZED && !config.skipAuthRefresh && !config.__retried) {
+    config.__retried = true;
+    const refreshed = await hooks.refresh();
+    if (refreshed) {
+      attachHeaders(config);
+      return client.request(config);
+    }
+    hooks.onSessionExpired();
+  }
+  throw new ApiError(envelope.code, errorMessage(envelope.code, envelope.message));
+}
+
+const client = axios.create({
+  validateStatus: () => true,
+  timeout: runtime.http.timeout
+});
+
+client.interceptors.request.use((raw) => {
+  const config = raw as RetryableConfig;
+  config.timeout = runtime.http.timeout;
+  attachHeaders(config);
+  return config;
+});
+
+client.interceptors.response.use(
+  (async (response: AxiosResponse) => {
+    const config = response.config as RetryableConfig;
+    const envelope = response.data as ApiEnvelope<unknown> | undefined;
+    if (!envelope || typeof envelope !== "object" || typeof envelope.code !== "number") {
+      throw new ApiError(ErrorCode.INTERNAL_ERROR, "响应格式错误");
+    }
+    if (envelope.code === 0) return envelope.data;
+    return handleBusinessError(config, envelope);
+  }) as unknown as (response: AxiosResponse) => AxiosResponse | Promise<AxiosResponse>,
+  (error: AxiosError) => {
+    return Promise.reject(new ApiError(ErrorCode.INTERNAL_ERROR, "网络错误，请稍后重试"));
+  }
+);
+
+function urlWithBase(url: string): string {
+  if (/^https?:\/\//.test(url)) return url;
+  return `${runtime.apiBaseUrl.replace(/\/$/, "")}/${url.replace(/^\//, "")}`;
+}
+
+interface RequestOptions {
+  skipAuthRefresh?: boolean;
+  headers?: Record<string, string>;
+}
+
+async function send<T>(method: string, url: string, data?: unknown, options?: RequestOptions): Promise<T> {
+  const config: AxiosRequestConfig & { skipAuthRefresh?: boolean } = {
+    method,
+    url: urlWithBase(url),
+    data,
+    headers: options?.headers,
+    skipAuthRefresh: options?.skipAuthRefresh
+  };
+  return client.request(config as AxiosRequestConfig) as unknown as Promise<T>;
+}
+
+export const http = {
+  get: <T>(url: string, options?: RequestOptions): Promise<T> => send<T>("GET", url, undefined, options),
+  post: <T>(url: string, body?: unknown, options?: RequestOptions): Promise<T> =>
+    send<T>("POST", url, body ?? {}, options),
+  put: <T>(url: string, body?: unknown, options?: RequestOptions): Promise<T> =>
+    send<T>("PUT", url, body ?? {}, options),
+  delete: <T>(url: string, options?: RequestOptions): Promise<T> => send<T>("DELETE", url, undefined, options)
+};

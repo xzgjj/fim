@@ -1,0 +1,189 @@
+/**
+ * Single source of truth for every tunable numeric parameter in the web app.
+ * Values marked [需实测/查询硬件手册后填写] are placeholders until measured.
+ * Runtime override precedence: defaults < VITE_* env < /config.json < window.__FIM_CONFIG__.
+ */
+export interface RuntimeConfig {
+  apiBaseUrl: string;
+  wsBaseUrl: string;
+  http: {
+    /** [需实测/查询硬件手册后填写] REST request timeout in ms */
+    timeout: number;
+  };
+  ws: {
+    /** [需实测/查询硬件手册后填写] exponential backoff base in ms */
+    reconnectBase: number;
+    /** [需实测/查询硬件手册后填写] backoff cap in ms */
+    reconnectMax: number;
+    /** [需实测/查询硬件手册后填写] additional random jitter in ms */
+    reconnectJitter: number;
+    /** [需实测/查询硬件手册后填写] ack wait timeout in ms */
+    ackTimeout: number;
+    /** [需实测/查询硬件手册后填写] ack retry count */
+    ackRetryMax: number;
+    /** [需实测/查询硬件手册后填写] ping interval in ms */
+    heartbeatInterval: number;
+  };
+  ui: {
+    /** [需实测/查询硬件手册后填写] messages before virtual scrolling is enabled */
+    virtualScrollThreshold: number;
+    /** [需实测/查询硬件手册后填写] fixed row height in px for the virtual list */
+    messageRowHeight: number;
+    /** [需实测/查询硬件手册后填写] extra rows rendered around the viewport */
+    virtualOverscan: number;
+    /** [需实测/查询硬件手册后填写] distance from bottom in px that still counts as "at bottom" */
+    scrollBottomThreshold: number;
+    /** [需实测/查询硬件手册后填写] first-screen bundle budget in KB */
+    bundleBudgetKb: number;
+  };
+  msg: {
+    /** [需实测/查询硬件手册后填写] text message max length */
+    textMaxLen: number;
+  };
+  conv: {
+    /** [需实测/查询硬件手册后填写] history page size */
+    historyPageSize: number;
+    /** [需实测/查询硬件手册后填写] max messages per conversation per sync item */
+    syncMaxPerConv: number;
+    /** [需实测/查询硬件手册后填写] conversations per sync batch */
+    syncMaxConvs: number;
+  };
+}
+
+export type RuntimeOverrides = {
+  [K in keyof RuntimeConfig]?: RuntimeConfig[K] extends object
+    ? Partial<RuntimeConfig[K]>
+    : RuntimeConfig[K];
+};
+
+const DEFAULTS: RuntimeConfig = {
+  apiBaseUrl: "/api/v1",
+  wsBaseUrl: "",
+  http: {
+    timeout: 10000 // [需实测/查询硬件手册后填写]
+  },
+  ws: {
+    reconnectBase: 300, // [需实测/查询硬件手册后填写]
+    reconnectMax: 5000, // [需实测/查询硬件手册后填写]
+    reconnectJitter: 200, // [需实测/查询硬件手册后填写]
+    ackTimeout: 1500, // [需实测/查询硬件手册后填写]
+    ackRetryMax: 2, // [需实测/查询硬件手册后填写]
+    heartbeatInterval: 15000 // [需实测/查询硬件手册后填写]
+  },
+  ui: {
+    virtualScrollThreshold: 50, // [需实测/查询硬件手册后填写]
+    messageRowHeight: 76, // [需实测/查询硬件手册后填写]
+    virtualOverscan: 5, // [需实测/查询硬件手册后填写]
+    scrollBottomThreshold: 80, // [需实测/查询硬件手册后填写]
+    bundleBudgetKb: 512 // [需实测/查询硬件手册后填写]
+  },
+  msg: {
+    textMaxLen: 2000 // [需实测/查询硬件手册后填写]
+  },
+  conv: {
+    historyPageSize: 30, // [需实测/查询硬件手册后填写]
+    syncMaxPerConv: 100, // [需实测/查询硬件手册后填写]
+    syncMaxConvs: 10 // [需实测/查询硬件手册后填写]
+  }
+};
+
+function cloneConfig(cfg: RuntimeConfig): RuntimeConfig {
+  return {
+    ...cfg,
+    http: { ...cfg.http },
+    ws: { ...cfg.ws },
+    ui: { ...cfg.ui },
+    msg: { ...cfg.msg },
+    conv: { ...cfg.conv }
+  };
+}
+
+export const runtime: RuntimeConfig = cloneConfig(DEFAULTS);
+
+function mergeSection<T extends object>(target: T, patch: unknown): void {
+  if (!patch || typeof patch !== "object") return;
+  for (const [key, value] of Object.entries(patch)) {
+    if (value !== undefined && value !== null && key in target) {
+      (target as Record<string, unknown>)[key] = value;
+    }
+  }
+}
+
+/** Merges snake_case runtime JSON keys (as specified in spec2-3) or camelCase keys. */
+function applyOverrides(patch: unknown): void {
+  if (!patch || typeof patch !== "object") return;
+  const source = patch as Record<string, unknown>;
+  if (typeof source.apiBaseUrl === "string") runtime.apiBaseUrl = source.apiBaseUrl;
+  if (typeof source.wsBaseUrl === "string") runtime.wsBaseUrl = source.wsBaseUrl;
+  applySnakeSections(source);
+  if (source.http) mergeSection(runtime.http, source.http);
+  if (source.ws) mergeSection(runtime.ws, source.ws);
+  if (source.ui) mergeSection(runtime.ui, source.ui);
+  if (source.msg) mergeSection(runtime.msg, source.msg);
+  if (source.conv) mergeSection(runtime.conv, source.conv);
+}
+
+function applySnakeSections(source: Record<string, unknown>): void {
+  const ws = source.ws as Record<string, unknown> | undefined;
+  if (ws) {
+    if (typeof ws.reconnect_base === "number") runtime.ws.reconnectBase = ws.reconnect_base;
+    if (typeof ws.reconnect_max === "number") runtime.ws.reconnectMax = ws.reconnect_max;
+    if (typeof ws.reconnect_jitter === "number") runtime.ws.reconnectJitter = ws.reconnect_jitter;
+    if (typeof ws.ack_timeout === "number") runtime.ws.ackTimeout = ws.ack_timeout;
+    if (typeof ws.ack_retry_max === "number") runtime.ws.ackRetryMax = ws.ack_retry_max;
+    if (typeof ws.client_heartbeat_interval === "number") {
+      runtime.ws.heartbeatInterval = ws.client_heartbeat_interval;
+    }
+  }
+  const ui = source.ui as Record<string, unknown> | undefined;
+  if (ui) {
+    if (typeof ui.virtual_scroll_threshold === "number") {
+      runtime.ui.virtualScrollThreshold = ui.virtual_scroll_threshold;
+    }
+    if (typeof ui.bundle_budget === "number") runtime.ui.bundleBudgetKb = ui.bundle_budget;
+  }
+  const msg = source.msg as Record<string, unknown> | undefined;
+  if (msg && typeof msg.text_max_len === "number") runtime.msg.textMaxLen = msg.text_max_len;
+  const conv = source.conv as Record<string, unknown> | undefined;
+  if (conv) {
+    if (typeof conv.history_page_size === "number") runtime.conv.historyPageSize = conv.history_page_size;
+    if (typeof conv.sync_max_per_conv === "number") runtime.conv.syncMaxPerConv = conv.sync_max_per_conv;
+    if (typeof conv.sync_max_convs === "number") runtime.conv.syncMaxConvs = conv.sync_max_convs;
+  }
+}
+
+export function configureRuntime(overrides: RuntimeOverrides | Record<string, unknown>): void {
+  applyOverrides(overrides);
+}
+
+export function resetRuntime(): void {
+  Object.assign(runtime, cloneConfig(DEFAULTS));
+}
+
+/** Loads build-time env and runtime /config.json (best-effort). */
+export async function initRuntime(fetcher: typeof fetch = fetch): Promise<void> {
+  const env = import.meta.env ?? {};
+  if (env.VITE_API_BASE_URL) runtime.apiBaseUrl = env.VITE_API_BASE_URL;
+  if (env.VITE_WS_BASE_URL) runtime.wsBaseUrl = env.VITE_WS_BASE_URL;
+  try {
+    const resp = await fetcher("/config.json");
+    if (resp.ok) applyOverrides(await resp.json());
+  } catch {
+    // Runtime config file is optional; defaults remain in effect.
+  }
+  if (typeof window !== "undefined" && window.__FIM_CONFIG__) {
+    applyOverrides(window.__FIM_CONFIG__);
+  }
+}
+
+export function wsEndpoint(ticket: string): string {
+  const base = runtime.wsBaseUrl || deriveWsBase();
+  return `${base.replace(/\/$/, "")}/ws?ticket=${encodeURIComponent(ticket)}`;
+}
+
+function deriveWsBase(): string {
+  const loc = globalThis.location;
+  if (!loc) return "ws://127.0.0.1:8888";
+  const scheme = loc.protocol === "https:" ? "wss" : "ws";
+  return `${scheme}://${loc.host}`;
+}
