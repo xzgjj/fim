@@ -98,9 +98,14 @@ type FriendResolver interface {
 	ListFriendIDs(ctx context.Context, userID int64) ([]int64, error)
 }
 
+// GroupMemberLister resolves member ids of a large group when the event
+// payload omits memberIds (spec3-2 R-06).
+type GroupMemberLister func(ctx context.Context, groupID, conversationID int64) ([]int64, error)
+
 // Translator turns Kafka envelopes into delivery actions.
 type Translator struct {
-	Friends FriendResolver
+	Friends      FriendResolver
+	GroupMembers GroupMemberLister
 }
 
 // Translate decodes one event and returns its actions. Malformed payloads
@@ -115,6 +120,10 @@ func (t *Translator) Translate(ctx context.Context, topic string, ev *Envelope) 
 		return t.translateAuth(ev)
 	case TopicPresence:
 		return t.translatePresence(ctx, ev)
+	case TopicUser:
+		return t.translateUser(ev)
+	case TopicGroup:
+		return t.translateGroup(ctx, ev)
 	default:
 		return nil, nil
 	}
@@ -261,6 +270,105 @@ func (t *Translator) translatePresence(ctx context.Context, ev *Envelope) ([]Act
 		}
 	}
 	return out, nil
+}
+
+// UserEventPayload covers im.event.user payloads consumed as WS frames.
+type UserEventPayload struct {
+	RequestID  int64  `json:"requestId,omitempty"`
+	FromUserID int64  `json:"fromUserId,omitempty"`
+	ToUserID   int64  `json:"toUserId,omitempty"`
+	Message    string `json:"message,omitempty"`
+	Result     string `json:"result,omitempty"`
+	OperatorID int64  `json:"operatorId,omitempty"`
+	FriendID   int64  `json:"friendId,omitempty"`
+}
+
+func (t *Translator) translateUser(ev *Envelope) ([]Action, error) {
+	if ev.EventType != "friend.apply" && ev.EventType != "friend.accept" && ev.EventType != "friend.delete" {
+		return nil, nil
+	}
+	var p UserEventPayload
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return nil, err
+	}
+	switch ev.EventType {
+	case "friend.apply":
+		if p.ToUserID <= 0 {
+			return nil, errors.New("push: friend.apply missing toUserId")
+		}
+		frame := mustFrame(wsproto.CmdFriendApply, map[string]any{
+			"requestId": p.RequestID, "fromUserId": p.FromUserID, "toUserId": p.ToUserID, "message": p.Message,
+		})
+		return []Action{{UserID: p.ToUserID, Frame: frame}}, nil
+	case "friend.accept":
+		frame := mustFrame(wsproto.CmdFriendAccept, map[string]any{
+			"requestId": p.RequestID, "fromUserId": p.FromUserID, "toUserId": p.ToUserID, "result": p.Result,
+		})
+		return fanout(dedupeIDs(p.FromUserID, p.ToUserID), frame), nil
+	default:
+		frame := mustFrame(wsproto.CmdFriendDelete, map[string]any{
+			"operatorId": p.OperatorID, "friendId": p.FriendID,
+		})
+		return fanout(dedupeIDs(p.OperatorID, p.FriendID), frame), nil
+	}
+}
+
+func (t *Translator) translateGroup(ctx context.Context, ev *Envelope) ([]Action, error) {
+	var payload map[string]any
+	if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+		return nil, err
+	}
+	groupID := int64Field(payload, "groupId")
+	convID := int64Field(payload, "conversationId")
+	recipients := int64Slice(payload["memberIds"])
+	if len(recipients) == 0 && t.GroupMembers != nil && groupID > 0 && ev.EventType != "group.join.rejected" {
+		ids, err := t.GroupMembers(ctx, groupID, convID)
+		if err != nil {
+			return nil, err
+		}
+		recipients = ids
+	}
+	recipients = append(recipients, int64Field(payload, "targetId"), int64Field(payload, "userId"))
+	frame, err := wsproto.Encode(wsproto.CmdGroupNotify, "", map[string]any{
+		"groupId": groupID, "eventType": ev.EventType, "data": payload,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return fanout(dedupeIDs(recipients...), frame), nil
+}
+
+func int64Field(m map[string]any, key string) int64 {
+	if v, ok := m[key].(float64); ok {
+		return int64(v)
+	}
+	return 0
+}
+
+func int64Slice(v any) []int64 {
+	list, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]int64, 0, len(list))
+	for _, item := range list {
+		if f, ok := item.(float64); ok && f > 0 {
+			out = append(out, int64(f))
+		}
+	}
+	return out
+}
+
+func dedupeIDs(ids ...int64) []int64 {
+	seen := make(map[int64]bool, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 func fanout(userIDs []int64, frames ...[]byte) []Action {

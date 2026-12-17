@@ -16,12 +16,14 @@ import (
 
 	authclient "fim/app/auth/rpc/client"
 	convclient "fim/app/conversation/rpc/client"
+	convpb "fim/app/conversation/rpc/pb"
 	"fim/app/gateway/config"
 	gatewaycfg "fim/app/gateway/config"
 	"fim/app/gateway/hub"
 	"fim/app/gateway/push"
 	"fim/app/gateway/rpcapi"
 	"fim/app/gateway/server"
+	groupclient "fim/app/group/rpc/client"
 	userclient "fim/app/user/rpc/client"
 	userpb "fim/app/user/rpc/pb"
 	"fim/pkg/jwtx"
@@ -92,6 +94,28 @@ func (a friendAdapter) ListFriendIDs(ctx context.Context, userID int64) ([]int64
 	return resp.UserIDs, nil
 }
 
+// groupMembersAdapter pages conversation member ids for large-group events.
+type groupMembersAdapter struct{ conv *convclient.Client }
+
+func (a groupMembersAdapter) list(ctx context.Context, _, conversationID int64) ([]int64, error) {
+	const pageSize = 500
+	out := make([]int64, 0)
+	var cursor int64
+	for {
+		resp, err := a.conv.ListMemberIDs(ctx, &convpb.ListMemberIDsReq{
+			ConversationID: conversationID, Cursor: cursor, Limit: pageSize,
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, resp.UserIDs...)
+		if resp.NextCursor <= cursor || len(resp.UserIDs) == 0 {
+			return out, nil
+		}
+		cursor = resp.NextCursor
+	}
+}
+
 type presenceAdapter struct {
 	presence *push.Presence
 	friends  push.FriendResolver
@@ -160,6 +184,11 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 		return fail(err)
 	}
 	addClose(func() { _ = convCli.Close() })
+	groupCli, err := groupclient.New(cfg.GroupRPC.Endpoints, cfg.GroupRPC.Timeout)
+	if err != nil {
+		return fail(err)
+	}
+	addClose(func() { _ = groupCli.Close() })
 	kProducer := pkgkafka.NewProducer(cfg.Kafka.Brokers)
 	addClose(func() { _ = kProducer.Close() })
 
@@ -197,8 +226,12 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	}
 	loop, err := push.NewConsumerLoop(push.ConsumerOptions{
 		Broker: pushConsumerAdapter{c: kConsumer}, Producer: producer,
-		Translator: &push.Translator{Friends: friends}, Router: router,
-		Redis: rdb, Retry: cfg.Kafka.Consumer.Retry, RetryBackoff: cfg.Kafka.Consumer.RetryBackoff,
+		Translator: &push.Translator{
+			Friends:      friends,
+			GroupMembers: groupMembersAdapter{conv: convCli}.list,
+		},
+		Router: router,
+		Redis:  rdb, Retry: cfg.Kafka.Consumer.Retry, RetryBackoff: cfg.Kafka.Consumer.RetryBackoff,
 		Timeout: cfg.Kafka.Consumer.Timeout, DedupTTL: cfg.Push.DedupTTL,
 		DLQTopic: cfg.Kafka.DLQTopic, Logger: logger,
 	})
@@ -207,7 +240,7 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	}
 	app, err := server.New(server.Options{
 		Config: cfg, Redis: rdb, Auth: authCli, Users: userCli,
-		Conv: convCli, Presence: presenceAdapter{presence: presence, friends: friends},
+		Conv: convCli, Group: groupCli, Presence: presenceAdapter{presence: presence, friends: friends},
 		PublicKey: pub, Logger: logger, Limiter: limiter, WSHandler: wsHub,
 	})
 	if err != nil {

@@ -12,6 +12,8 @@ const (
 	TopicMessage      = "im.message"
 	TopicConversation = "im.event.conversation"
 	TopicAuth         = "im.event.auth"
+	TopicUser         = "im.event.user"
+	TopicGroup        = "im.event.group"
 	TopicPresence     = "im.event.presence"
 	TopicDLQ          = "im.event.dlq"
 )

@@ -4,12 +4,12 @@ package config
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/zeromicro/go-zero/core/conf"
 
+	"fim/pkg/configx"
 	"fim/pkg/ratelimit"
 )
 
@@ -24,6 +24,7 @@ type Config struct {
 	AuthRPC         RPCClientConfig
 	UserRPC         RPCClientConfig
 	ConversationRPC RPCClientConfig
+	GroupRPC        RPCClientConfig
 	GatewayRPC      GatewayRPCConfig
 	Kafka           KafkaConfig
 	Push            PushConfig
@@ -70,24 +71,12 @@ type PresenceConfig struct {
 	TTL      time.Duration
 }
 
-// LogConfig controls structured logging.
-type LogConfig struct {
-	Level  string
-	Format string
-}
-
-// RedisConfig holds Redis connection parameters (password from env only).
-type RedisConfig struct {
-	Addr     string
-	Password string
-	DB       int
-}
-
-// RPCClientConfig points at a zRPC peer (direct endpoints for dev/single-node).
-type RPCClientConfig struct {
-	Endpoints []string
-	Timeout   time.Duration
-}
+// Shared config fragments.
+type (
+	LogConfig       = configx.LogConfig
+	RedisConfig     = configx.RedisConfig
+	RPCClientConfig = configx.RPCConfig
+)
 
 // JWTConfig holds access-token verification settings.
 type JWTConfig struct {
@@ -142,30 +131,15 @@ func Load(path string) (Config, error) {
 
 // ApplyEnv overrides secret and instance settings from environment variables.
 func (c *Config) ApplyEnv(lookup func(string) string) {
-	if lookup == nil {
-		lookup = os.Getenv
-	}
-	if v := lookup("FIM_REDIS_ADDR"); v != "" {
-		c.Redis.Addr = v
-	}
-	if v := lookup("FIM_REDIS_PASSWORD"); v != "" {
-		c.Redis.Password = v
-	}
-	if v := lookup("FIM_GATEWAY_JWT_PUBLIC_KEY"); v != "" {
-		c.JWT.PublicKeyPath = v
-	}
-	if v := lookup("FIM_GATEWAY_WS_INSTANCE_ID"); v != "" {
-		c.WS.InstanceID = v
-	}
-	if v := lookup("FIM_CONVERSATION_RPC_ENDPOINTS"); v != "" {
-		c.ConversationRPC.Endpoints = strings.Split(v, ",")
-	}
-	if v := lookup("FIM_KAFKA_BROKERS"); v != "" {
-		c.Kafka.Brokers = strings.Split(v, ",")
-	}
-	if v := lookup("FIM_LOG_LEVEL"); v != "" {
-		c.Log.Level = v
-	}
+	lookup = configx.Lookup(lookup)
+	configx.Env(lookup, "FIM_REDIS_ADDR", &c.Redis.Addr)
+	configx.Env(lookup, "FIM_REDIS_PASSWORD", &c.Redis.Password)
+	configx.Env(lookup, "FIM_GATEWAY_JWT_PUBLIC_KEY", &c.JWT.PublicKeyPath)
+	configx.Env(lookup, "FIM_GATEWAY_WS_INSTANCE_ID", &c.WS.InstanceID)
+	configx.EnvList(lookup, "FIM_CONVERSATION_RPC_ENDPOINTS", &c.ConversationRPC.Endpoints)
+	configx.EnvList(lookup, "FIM_GROUP_RPC_ENDPOINTS", &c.GroupRPC.Endpoints)
+	configx.EnvList(lookup, "FIM_KAFKA_BROKERS", &c.Kafka.Brokers)
+	configx.Env(lookup, "FIM_LOG_LEVEL", &c.Log.Level)
 }
 
 // Rules returns the rate-limit rule map keyed by scope.

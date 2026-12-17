@@ -38,6 +38,10 @@ const (
 	CmdConvUpdate     = "conv.update"
 	CmdPresenceUpdate = "presence.update"
 	CmdTyping         = "typing"
+	CmdFriendApply    = "friend.apply"
+	CmdFriendAccept   = "friend.accept"
+	CmdFriendDelete   = "friend.delete"
+	CmdGroupNotify    = "group.notify"
 	CmdCallInvite     = "call.invite"
 	CmdCallAccept     = "call.accept"
 	CmdCallReject     = "call.reject"
@@ -51,6 +55,7 @@ var knownCmds = map[string]struct{}{
 	CmdMsgSend: {}, CmdMsgAck: {}, CmdMsgPush: {}, CmdMsgRecall: {},
 	CmdMsgRead: {}, CmdMsgSync: {}, CmdConvPin: {}, CmdConvUpdate: {},
 	CmdPresenceUpdate: {}, CmdTyping: {},
+	CmdFriendApply: {}, CmdFriendAccept: {}, CmdFriendDelete: {}, CmdGroupNotify: {},
 	CmdCallInvite: {}, CmdCallAccept: {}, CmdCallReject: {},
 	CmdCallCand: {}, CmdCallHangup: {},
 }

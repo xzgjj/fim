@@ -28,6 +28,11 @@ ConversationRPC:
     - 127.0.0.1:9095
   Timeout: 2s
 
+GroupRPC:
+  Endpoints:
+    - 127.0.0.1:9093
+  Timeout: 2s
+
 GatewayRPC:
   ListenOn: 127.0.0.1:9094
   Timeout: 2s
@@ -40,6 +45,8 @@ Kafka:
     - im.message
     - im.event.conversation
     - im.event.auth
+    - im.event.user
+    - im.event.group
     - im.event.presence
   DLQTopic: im.event.dlq
   Consumer:

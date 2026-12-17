@@ -13,6 +13,7 @@ import (
 	authpb "fim/app/auth/rpc/pb"
 	convpb "fim/app/conversation/rpc/pb"
 	"fim/app/gateway/config"
+	grouppb "fim/app/group/rpc/pb"
 	userpb "fim/app/user/rpc/pb"
 	"fim/pkg/ratelimit"
 )
@@ -34,6 +35,15 @@ type UserClient interface {
 	CreateUser(ctx context.Context, req *userpb.CreateUserReq) (*userpb.CreateUserResp, error)
 	GetUser(ctx context.Context, req *userpb.GetUserReq) (*userpb.GetUserResp, error)
 	UpdateUser(ctx context.Context, req *userpb.UpdateUserReq) (*userpb.UpdateUserResp, error)
+	SearchUsers(ctx context.Context, req *userpb.SearchUsersReq) (*userpb.SearchUsersResp, error)
+	ListFriends(ctx context.Context, req *userpb.ListFriendsReq) (*userpb.ListFriendsResp, error)
+	ApplyFriend(ctx context.Context, req *userpb.ApplyFriendReq) (*userpb.ApplyFriendResp, error)
+	HandleFriendRequest(ctx context.Context, req *userpb.HandleFriendRequestReq) (*userpb.HandleFriendRequestResp, error)
+	ListFriendRequests(ctx context.Context, req *userpb.ListFriendRequestsReq) (*userpb.ListFriendRequestsResp, error)
+	CancelFriendRequest(ctx context.Context, req *userpb.CancelFriendRequestReq) (*userpb.CancelFriendRequestResp, error)
+	DeleteFriend(ctx context.Context, req *userpb.DeleteFriendReq) (*userpb.DeleteFriendResp, error)
+	BlockUser(ctx context.Context, req *userpb.BlockUserReq) (*userpb.BlockUserResp, error)
+	UnblockUser(ctx context.Context, req *userpb.UnblockUserReq) (*userpb.UnblockUserResp, error)
 }
 
 // ConversationClient is the conversation RPC surface consumed by gateway.
@@ -48,6 +58,28 @@ type ConversationClient interface {
 	PinConversation(ctx context.Context, req *convpb.PinConversationReq) (*convpb.PinConversationResp, error)
 	DeleteConversation(ctx context.Context, req *convpb.DeleteConversationReq) (*convpb.DeleteConversationResp, error)
 	GetMessage(ctx context.Context, req *convpb.GetMessageReq) (*convpb.GetMessageResp, error)
+}
+
+// GroupClient is the group RPC surface consumed by gateway handlers.
+type GroupClient interface {
+	CreateGroup(ctx context.Context, req *grouppb.CreateGroupReq) (*grouppb.CreateGroupResp, error)
+	GetGroup(ctx context.Context, req *grouppb.GetGroupReq) (*grouppb.GetGroupResp, error)
+	UpdateGroup(ctx context.Context, req *grouppb.UpdateGroupReq) (*grouppb.UpdateGroupResp, error)
+	SearchGroups(ctx context.Context, req *grouppb.SearchGroupsReq) (*grouppb.SearchGroupsResp, error)
+	ListMyGroups(ctx context.Context, req *grouppb.ListMyGroupsReq) (*grouppb.ListMyGroupsResp, error)
+	ListMembers(ctx context.Context, req *grouppb.ListMembersReq) (*grouppb.ListMembersResp, error)
+	InviteMembers(ctx context.Context, req *grouppb.InviteMembersReq) (*grouppb.InviteMembersResp, error)
+	ApplyJoin(ctx context.Context, req *grouppb.ApplyJoinReq) (*grouppb.ApplyJoinResp, error)
+	HandleJoinRequest(ctx context.Context, req *grouppb.HandleJoinRequestReq) (*grouppb.HandleJoinRequestResp, error)
+	ListJoinRequests(ctx context.Context, req *grouppb.ListJoinRequestsReq) (*grouppb.ListJoinRequestsResp, error)
+	KickMember(ctx context.Context, req *grouppb.KickMemberReq) (*grouppb.KickMemberResp, error)
+	LeaveGroup(ctx context.Context, req *grouppb.LeaveGroupReq) (*grouppb.LeaveGroupResp, error)
+	SetMemberRole(ctx context.Context, req *grouppb.SetMemberRoleReq) (*grouppb.SetMemberRoleResp, error)
+	MuteMember(ctx context.Context, req *grouppb.MuteMemberReq) (*grouppb.MuteMemberResp, error)
+	SetMuteAll(ctx context.Context, req *grouppb.SetMuteAllReq) (*grouppb.SetMuteAllResp, error)
+	PublishNotice(ctx context.Context, req *grouppb.PublishNoticeReq) (*grouppb.PublishNoticeResp, error)
+	ListNotices(ctx context.Context, req *grouppb.ListNoticesReq) (*grouppb.ListNoticesResp, error)
+	DisbandGroup(ctx context.Context, req *grouppb.DisbandGroupReq) (*grouppb.DisbandGroupResp, error)
 }
 
 // PresenceState is the REST presence projection.
@@ -69,6 +101,7 @@ type Options struct {
 	Auth      AuthClient
 	Users     UserClient
 	Conv      ConversationClient
+	Group     GroupClient
 	Presence  PresenceQuerier
 	PublicKey *rsa.PublicKey
 	Logger    *slog.Logger
