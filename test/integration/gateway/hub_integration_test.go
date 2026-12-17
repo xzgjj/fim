@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -170,7 +171,8 @@ func TestHubHeartbeatKeepsAliveAndSessionExpiryFrame(t *testing.T) {
 	c := h.connect("tkt-alive", 102, "dev-alive", 502)
 	defer c.Close()
 	stop := make(chan struct{})
-	go sendPings(c, h.cfg.WS.PongTimeout/3, stop)
+	var writeMu sync.Mutex
+	go sendPings(c, &writeMu, h.cfg.WS.PongTimeout/3, stop)
 	time.Sleep(5 * h.cfg.WS.PongTimeout)
 	h.mr.Del(redisx.SessionKey(502))
 	f := readUntilCmd(t, c, wsproto.CmdAuthExpired, time.Second)
@@ -196,7 +198,7 @@ func readUntilCmd(t *testing.T, c *websocket.Conn, want string, timeout time.Dur
 	return nil
 }
 
-func sendPings(c *websocket.Conn, every time.Duration, stop <-chan struct{}) {
+func sendPings(c *websocket.Conn, mu *sync.Mutex, every time.Duration, stop <-chan struct{}) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
@@ -204,7 +206,10 @@ func sendPings(c *websocket.Conn, every time.Duration, stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-ticker.C:
-			if err := c.WriteMessage(websocket.TextMessage, []byte(`{"cmd":"ping","ts":1}`)); err != nil {
+			mu.Lock()
+			err := c.WriteMessage(websocket.TextMessage, []byte(`{"cmd":"ping","ts":1}`))
+			mu.Unlock()
+			if err != nil {
 				return
 			}
 		}
@@ -216,11 +221,15 @@ func TestHubRedisOutageKeepsConnection(t *testing.T) {
 	c := h.connect("tkt-out", 103, "dev-out", 503)
 	defer c.Close()
 	stop := make(chan struct{})
-	go sendPings(c, h.cfg.WS.PongTimeout/3, stop)
+	var writeMu sync.Mutex
+	go sendPings(c, &writeMu, h.cfg.WS.PongTimeout/3, stop)
 	defer close(stop)
 	h.mr.Close()
 	time.Sleep(3 * h.cfg.WS.SessionCheckInterval)
-	if err := c.WriteMessage(websocket.TextMessage, []byte(`{"cmd":"ping","reqId":"p1","ts":5}`)); err != nil {
+	writeMu.Lock()
+	err := c.WriteMessage(websocket.TextMessage, []byte(`{"cmd":"ping","reqId":"p1","ts":5}`))
+	writeMu.Unlock()
+	if err != nil {
 		t.Fatalf("write ping after redis outage: %v", err)
 	}
 	f := readUntilCmd(t, c, wsproto.CmdPong, time.Second)
