@@ -109,7 +109,8 @@
     ]
   },
   "ci": {
-    "max_manual_retries": 2
+    "max_manual_retries": 2,
+    "allow_self_approval": true
   },
   "go_tests": {
     "enabled": true,
