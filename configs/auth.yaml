@@ -1,5 +1,6 @@
 # FIM 账号与认证服务配置（本地开发/测试占位）
 Name: fim-auth
+NodeID: 1 # Snowflake 节点号，多实例部署必须唯一
 ListenOn: 127.0.0.1:9090
 Timeout: 3000
 
