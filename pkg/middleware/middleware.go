@@ -119,8 +119,8 @@ func AccessLog(logger *slog.Logger, next http.Handler) http.Handler {
 	})
 }
 
-// Recovery converts panics into the unified 80001 envelope and logs the panic
-// value without leaking it to the client.
+// Recovery converts panics into the unified 80001 envelope (HTTP 200 per
+// spec1-2) and logs the panic value without leaking it to the client.
 func Recovery(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
@@ -148,6 +148,6 @@ func writeInternalError(w http.ResponseWriter, ctx context.Context) {
 		"traceId": TraceID(ctx),
 	})
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusInternalServerError)
+	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }

@@ -70,8 +70,8 @@ func TestRecoveryWritesUnifiedInternalError(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/panic", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status=%d want 500", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d want 200", rec.Code)
 	}
 	body := rec.Body.String()
 	if !strings.Contains(body, `"code":80001`) || !strings.Contains(body, `"traceId"`) {
