@@ -161,3 +161,62 @@ func TestGormStoreLogoutAndStatusRevocation(t *testing.T) {
 		t.Fatalf("RemovePendingAccount: %v", err)
 	}
 }
+
+func TestGormStoreRevokeSessionsWithEvent(t *testing.T) {
+	store := model.NewGormStore(openTestDB(t))
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Second)
+	acc := &model.Account{ID: 1005, UserID: 2005, Account: "erin", PasswordHash: "h",
+		Status: model.AccountStatusActive, CreatedAt: now, UpdatedAt: now}
+	if err := store.CreateAccount(ctx, acc); err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	for i, dev := range []string{"dev-a", "dev-b", "dev-c"} {
+		s := &model.Session{ID: uint64(3020 + i), UserID: 2005, DeviceID: dev,
+			RefreshTokenHash: "h", ExpiresAt: now.Add(time.Hour), Status: model.SessionStatusActive,
+			LastActiveAt: now, CreatedAt: now, UpdatedAt: now}
+		if err := store.CreateSessionWithEvent(ctx, s, outbox.Event{EventType: "auth.login", Topic: "fim.auth", MsgKey: "2005"}); err != nil {
+			t.Fatalf("create session %s: %v", dev, err)
+		}
+	}
+	ev := outbox.Event{EventType: "auth.kick", Topic: "fim.auth", MsgKey: "2005"}
+	ids, err := store.RevokeSessionsWithEvent(ctx, 2005, "dev-a", now, ev)
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("revoke dev-a ids=%v err=%v want 1", ids, err)
+	}
+	ids, err = store.RevokeSessionsWithEvent(ctx, 2005, "", now.Add(time.Second), ev)
+	if err != nil || len(ids) != 2 {
+		t.Fatalf("revoke all ids=%v err=%v want 2", ids, err)
+	}
+	if err := store.DeleteAccounts(ctx, nil); err != nil {
+		t.Fatalf("DeleteAccounts empty: %v", err)
+	}
+}
+
+func TestGormStoreCanceledContextErrors(t *testing.T) {
+	store := model.NewGormStore(openTestDB(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	now := time.Now()
+	if _, err := store.AccountByAccount(ctx, "x"); err == nil {
+		t.Fatal("canceled AccountByAccount should fail")
+	}
+	if _, err := store.AccountByUserID(ctx, 1); err == nil {
+		t.Fatal("canceled AccountByUserID should fail")
+	}
+	if err := store.CreateAccount(ctx, &model.Account{ID: 1, UserID: 1, Account: "cctx"}); err == nil {
+		t.Fatal("canceled CreateAccount should fail")
+	}
+	if _, err := store.RotateSession(ctx, 1, "a", "b", now, now); err == nil {
+		t.Fatal("canceled RotateSession should fail")
+	}
+	if _, err := store.SessionByID(ctx, 1); err == nil {
+		t.Fatal("canceled SessionByID should fail")
+	}
+	if _, err := store.ListPendingAccounts(ctx, now, 10); err == nil {
+		t.Fatal("canceled ListPendingAccounts should fail")
+	}
+	if err := store.DeleteAccounts(ctx, []uint64{1}); err == nil {
+		t.Fatal("canceled DeleteAccounts should fail")
+	}
+}

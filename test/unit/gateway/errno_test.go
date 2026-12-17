@@ -87,3 +87,9 @@ func TestNewCustomMessageAndUnknownLookup(t *testing.T) {
 		t.Fatal("nil error should format empty")
 	}
 }
+
+func TestDefaultMessageUnknownCode(t *testing.T) {
+	if got := errno.DefaultMessage(errno.Code(99999)); got == "" {
+		t.Fatal("unknown code should still yield a non-empty default message")
+	}
+}

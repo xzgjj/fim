@@ -403,3 +403,40 @@ func int64String(v int64) string {
 	}
 	return string(buf)
 }
+
+func TestAuthLogicStoreErrorsAndEmptyRevokeFallback(t *testing.T) {
+	h := newHarness(t)
+	reg, login := h.registerAndLogin(t, "alice_01", "dev-a")
+	h.store.SetError("LogoutSessionWithEvent", fakes.ErrBoom)
+	if _, err := h.svc.Logout(t.Context(), &authpb.LogoutReq{UserID: reg.UserID, DeviceID: "dev-a"}); errcode(err) != 80001 {
+		t.Fatalf("logout store error code=%d", errcode(err))
+	}
+	h.store.SetError("LogoutSessionWithEvent", nil)
+	h.store.SetError("ListActiveSessions", fakes.ErrBoom)
+	if _, err := h.svc.ListSessions(t.Context(), &authpb.ListSessionsReq{UserID: reg.UserID}); errcode(err) != 80001 {
+		t.Fatalf("list store error code=%d", errcode(err))
+	}
+	h.store.SetError("ListActiveSessions", nil)
+	h.store.SetError("RevokeSessionsWithEvent", fakes.ErrBoom)
+	if _, err := h.svc.KickSession(t.Context(), &authpb.KickSessionReq{UserID: reg.UserID, TargetDeviceID: "dev-a"}); errcode(err) != 80001 {
+		t.Fatalf("kick store error code=%d", errcode(err))
+	}
+	h.store.SetError("RevokeSessionsWithEvent", nil)
+	// Rotate once, then replay the old token while the store errors to cover the
+	// replay-revoke failure path.
+	rotated, err := h.svc.Refresh(t.Context(), &authpb.RefreshReq{RefreshToken: login.RefreshToken, DeviceID: "dev-a"})
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	h.store.SetError("RevokeSessionsWithEvent", fakes.ErrBoom)
+	if _, err := h.svc.Refresh(t.Context(), &authpb.RefreshReq{RefreshToken: login.RefreshToken, DeviceID: "dev-a"}); err == nil {
+		t.Fatal("replay with store error should fail")
+	}
+	h.store.SetError("RevokeSessionsWithEvent", nil)
+	if _, err := h.svc.Refresh(t.Context(), &authpb.RefreshReq{RefreshToken: login.RefreshToken, DeviceID: "dev-a"}); errcode(err) != 20002 {
+		t.Fatalf("replay after recovery code=%d err=%v", errcode(err), err)
+	}
+	if rotated.RefreshToken == "" {
+		t.Fatal("first rotation must issue a new token")
+	}
+}
