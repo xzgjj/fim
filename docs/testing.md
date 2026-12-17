@@ -15,7 +15,7 @@
 <!-- BEGIN:TEST_STRATEGY -->
 | Scope 作用域 | Level 级别 | Runner 运行器 | Args 参数 | Metadata 元数据 |
 | --- | --- | --- | --- | --- |
-| auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=5; tests=19; benchmarks=0 |
+| auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=8; tests=42; benchmarks=0 |
 | conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=0; tests=0; benchmarks=0 |
 | file | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/file/...` | dir=test/unit/file; files=0; tests=0; benchmarks=0 |
 | gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=5; tests=19; benchmarks=0 |
