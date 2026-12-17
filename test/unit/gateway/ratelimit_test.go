@@ -2,6 +2,7 @@ package gateway_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"testing"
@@ -108,5 +109,27 @@ func TestBucket(t *testing.T) {
 	}
 	if ratelimit.NewBucket(0, 5).Allow() || ratelimit.NewBucket(5, 0).Allow() {
 		t.Fatal("invalid bucket configuration must fail closed")
+	}
+}
+
+func TestMemoryLimiterBoundedWhenFull(t *testing.T) {
+	now := time.Unix(1000, 0)
+	limiter := ratelimit.New(nil, map[string]ratelimit.Rule{
+		"api:user": {Limit: 100, Window: time.Minute},
+	}, nil, func() time.Time { return now })
+	for i := 0; i < 1<<14; i++ {
+		if !limiter.Allow(context.Background(), "api:user", fmt.Sprintf("u-%d", i)) {
+			t.Fatalf("entry %d should be allowed before bound", i)
+		}
+	}
+	if limiter.Allow(context.Background(), "api:user", "overflow") {
+		t.Fatal("new subject must fail closed when memory fallback is full")
+	}
+	if !limiter.Allow(context.Background(), "api:user", "u-0") {
+		t.Fatal("existing subject must remain usable under same window")
+	}
+	now = now.Add(2 * time.Minute)
+	if !limiter.Allow(context.Background(), "api:user", "after-expiry") {
+		t.Fatal("expired entries must be evicted to free capacity")
 	}
 }

@@ -74,7 +74,7 @@ type memoryEntry struct {
 }
 
 // maxMemoryEntries bounds fallback memory under abuse; expired entries are
-// dropped first when the bound is reached.
+// dropped first and new subjects fail closed when the bound is still full.
 const maxMemoryEntries = 1 << 14
 
 func newMemoryLimiter(now func() time.Time) *MemoryLimiter {
@@ -94,6 +94,9 @@ func (m *MemoryLimiter) Allow(scope, subject string, rule Rule) bool {
 	if !ok || !now.Before(entry.windowEnd) {
 		if !ok && len(m.entries) >= maxMemoryEntries {
 			m.evictExpiredLocked(now)
+			if len(m.entries) >= maxMemoryEntries {
+				return false
+			}
 		}
 		entry = &memoryEntry{windowEnd: now.Add(rule.Window)}
 		m.entries[key] = entry
