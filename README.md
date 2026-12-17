@@ -20,20 +20,22 @@
 - 后端：go-zero、gorm、Redis、MySQL、Kafka、WSL2（Ubuntu-26.04）原生 systemd 部署（不使用 Docker）
 - 前端：Vue 3 / TypeScript、Element Plus、WebSocket、WebRTC
 
-## 当前进度（M1）
+## 当前进度（M2）
 
-- 已实现：`auth`（注册/登录/刷新轮换与重放检测/登出/多设备会话/封禁/WS 票据）、`user` 最小集（建档、查询、更新资料）、`gateway`（REST 统一信封与 JWT/会话鉴权、限流、CORS、`/ws` WebSocket Hub 握手/心跳/会话抽查/优雅下线）与 `fim` CLI（`version`、`config check`、`health`）。
+- M1：`auth`（注册/登录/刷新轮换与重放检测/登出/多设备会话/封禁/WS 票据）、`user` 最小集（建档、查询、更新资料）、`gateway`（REST 统一信封与 JWT/会话鉴权、限流、CORS、`/ws` WebSocket Hub 握手/心跳/会话抽查/优雅下线）与 `fim` CLI（`version`、`config check`、`health`）。
+- M2：`conversation`（会话/消息核心、幂等发送、游标历史、同步补拉、撤回/已读/置顶、outbox 事件）；`gateway` 推送与在线状态（Kafka `im.message` 消费、Redis 连接注册表、跨节点 PushRPC、presence，WS 接入 msg.* 与会话/消息 REST）；`web/` 前端实时聊天（Vue3 + TS + Vite + Pinia + Element Plus，登录页/会话列表/消息流/输入框/连接状态条，RealtimeClient 票据重连/心跳/ACK 重发/REST 降级/去重/补洞/已读置顶同步，Vitest + Playwright E2E + 构建体积预算）。
 - 配置位于 `configs/`，部署脚本位于 `deploy/`；设计文档与命令说明见本地 `docs/`（`docs/cli.md`、`docs/testing.md` 入库）。
 
 ## 目录约定
 
 ```text
 .
-├── app/         # auth / user / gateway 服务实现
+├── app/         # auth / user / conversation / gateway 服务实现
 ├── cmd/         # CLI 入口（cmd/fim）
-├── pkg/         # 公共库（errno、jwtx、redisx、ratelimit、wsproto 等）
+├── pkg/         # 公共库（errno、jwtx、redisx、ratelimit、wsproto、imdto、outbox、kafka 等）
 ├── configs/     # 服务 YAML 配置（密钥与 DSN 走环境变量）
 ├── deploy/      # WSL2/systemd/SQL/压测脚本
+├── web/         # fim-web 前端工程（src / tests/unit / e2e）
 ├── build/       # 构建产物（被 .gitignore 忽略，不提交）
 ├── docs/        # 仅 docs/testing.md 与 docs/cli.md 纳入版本控制
 ├── logs/        # 运行日志（日志文件不提交，仅保留 .gitkeep 占位）
@@ -75,6 +77,14 @@ go test -tags=e2e -count=1 ./test/e2e/...
 # CLI 自检
 go run ./cmd/fim version
 go run ./cmd/fim health --url http://127.0.0.1:8888
+
+# 前端类型检查、单测、构建、体积预算与 E2E（也可运行 python scripts/ci.py web）
+cd web
+pnpm typecheck
+pnpm test:unit
+pnpm build
+pnpm check:budget
+pnpm test:e2e
 ```
 
 ## CI 与本地门禁
