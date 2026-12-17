@@ -9,11 +9,11 @@
 - 计数口径：`files` = `*_test.go` 文件数；`tests` = `func TestXxx(` 数量；`benchmarks` = `func BenchmarkXxx(` 数量。
 - 新增/调整策略行或测试后，运行 `python3 scripts/gen_testing.py` 重新生成；CI 通过 `python3 scripts/gen_testing.py --check` 校验是否已同步。
 - 测试覆盖策略：依据 `docs/研究/fim需求拆解与交付对标.md` 生成基础测试用例，明确本阶段的单元测试（unit）与集成测试（integration）覆盖目标——核心模块覆盖率不低于 95%，且每个错误码路径与每条 P0/P1 需求验收点均有对应单元/集成用例，阶段验收时以覆盖率报告与需求-用例映射表为准。
-- 核心模块覆盖率口径：`fim/app/...`、`fim/pkg/...`、`fim/internal/...` 全量语句覆盖率，按 **unit + 真实 MySQL integration** 合并统计（当前 `-tags=unit` 单跑约 78%，合并真实 MySQL 持久化用例后达标）。验证命令（WSL 内执行，MySQL 库可用 `deploy/wsl/setup.sh` 初始化）：
+- 核心模块覆盖率口径：`fim/app/...`、`fim/pkg/...`、`fim/internal/...` 全量语句覆盖率，按 **unit + 真实 MySQL integration** 合并统计（2026-12-17 复测 `-tags=unit` 单跑 78.8%，合并真实 MySQL 集成用例 88.8%，距 95% 目标尚需补充边界用例）。验证命令（WSL 内执行，MySQL 库可用 `deploy/wsl/setup.sh` 初始化）：
   - `GOMODCACHE=/mnt/d/go_project/gopath/pkg/mod GOPROXY=off go test -tags=unit -count=1 -covermode=atomic -coverpkg=fim/app/...,fim/pkg/...,fim/internal/... -coverprofile=build/cover_u_wsl.out ./test/unit/...`
   - `FIM_TEST_MYSQL_DSN='fim:<pw>@tcp(127.0.0.1:3306)/fim_auth?charset=utf8mb4&parseTime=True&loc=Local' GOMODCACHE=/mnt/d/go_project/gopath/pkg/mod GOPROXY=off go test -tags=integration -p 1 -count=1 -covermode=atomic -coverpkg=fim/app/...,fim/pkg/...,fim/internal/... -coverprofile=build/cover_int.out ./test/integration/...`
   - `python scripts/coverage_merge.py build/cover_u_wsl.out build/cover_int.out build/cover_merged.out && go tool cover -func=build/cover_merged.out | tail -1`
-  - 2026-12-17 实测结果：合并覆盖率 **95.2%**（`fim/app/...`、`fim/pkg/...`、`fim/internal/...`，1400+ 语句，unit 与 integration 均在同一 WSL Go 环境生成）；集成用例含真实 MySQL 8.4 的 auth/user/conversation 持久化、会话消息主链路及 outbox 中继 Kafka 故障/恢复（Fake Sender 模拟不可用与恢复）验证。
+  - 2026-12-17 实测结果：合并覆盖率 **88.8%**（`fim/app/...`、`fim/pkg/...`、`fim/internal/...`，unit 78.8% + integration 53.0%，unit 与 integration 均在同一 WSL Go 环境生成）；集成用例含真实 MySQL 8.4 的 auth/user/conversation 持久化、会话消息主链路及 outbox 中继 Kafka 故障/恢复（Fake Sender 模拟不可用与恢复）验证。
 
 ## 策略表
 
