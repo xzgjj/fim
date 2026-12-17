@@ -38,6 +38,9 @@ go.work.sum
 # ============================================================
 /vendor/
 .cache/
+__pycache__/
+*.pyc
+.pytest_cache/
 .idea/
 .vscode/
 .DS_Store

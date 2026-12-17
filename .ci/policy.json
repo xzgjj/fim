@@ -1,0 +1,112 @@
+{
+  "version": 1,
+  "designated_approver": "xzgjj",
+  "docs": {
+    "default_max_chars": 20000,
+    "planning_max_chars": 3000,
+    "planning_names": [
+      "claude.md",
+      "implementation_plan.md",
+      "implementation_plan_*.md",
+      "agent_execution_protocol.md",
+      "spec.md",
+      "cli.md"
+    ],
+    "unlimited_patterns": [
+      "*分析*",
+      "*记录*",
+      "*调研*",
+      "*构想*",
+      "*设计*",
+      "*架构*",
+      "*需求拆解*",
+      "*对标*",
+      "*analysis*",
+      "*record*",
+      "*notes*",
+      "*design*",
+      "*architecture*"
+    ],
+    "duplicate_paragraph_min_chars": 30
+  },
+  "budgets": {
+    "max_changed_files": 25,
+    "max_changed_lines": 800,
+    "exclude": [
+      "docs/fim构想.md"
+    ],
+    "allowed_paths": [
+      "docs/**",
+      "test/**",
+      "scripts/**",
+      ".github/**",
+      ".ci/**",
+      ".githooks/**",
+      "api/**",
+      "internal/**",
+      "cmd/**",
+      "pkg/**",
+      "configs/**",
+      "deploy/**",
+      "README.md",
+      "Makefile",
+      "go.mod",
+      "go.sum",
+      ".gitignore",
+      ".gitattributes",
+      ".golangci.yml",
+      "Dockerfile*",
+      "docker-compose*.yml"
+    ]
+  },
+  "duplication": {
+    "max_ratio": 0.05,
+    "min_block_lines": 8
+  },
+  "complexity": {
+    "max_cyclomatic": 15
+  },
+  "protected_tests": {
+    "patterns": [
+      "test/regression/**"
+    ],
+    "ownership_patterns": [
+      "**/*_test.go",
+      "test/**"
+    ]
+  },
+  "rule_files": [
+    ".github/**",
+    ".ci/**",
+    ".githooks/**",
+    "scripts/ci.py",
+    "scripts/gen_testing.py",
+    "Makefile",
+    ".golangci.yml",
+    ".gitignore",
+    ".gitattributes",
+    "docs/testing.md",
+    "test/README.md"
+  ],
+  "memory": {
+    "c_extensions": [
+      ".c",
+      ".cc",
+      ".cpp",
+      ".cxx",
+      ".h",
+      ".hh",
+      ".hpp",
+      ".hxx"
+    ],
+    "cgo_pattern": "import\\s+\"C\"",
+    "sanitizer_flags": [
+      "-fsanitize=address",
+      "-fsanitize=undefined",
+      "-fsanitize=thread"
+    ]
+  },
+  "ci": {
+    "max_manual_retries": 2
+  }
+}

@@ -1,0 +1,884 @@
+#!/usr/bin/env python3
+"""FIM unified CI gate, runnable locally and in GitHub Actions."""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+POLICY_PATH = ROOT / ".ci" / "policy.json"
+EXCLUDED_DIRS = {
+    ".git",
+    ".cache",
+    "build",
+    "bin",
+    "dist",
+    "vendor",
+    "node_modules",
+    "__pycache__",
+}
+MARKDOWN_SUFFIXES = {".md", ".markdown"}
+TEST_FUNC_RE = re.compile(r"^func\s+((?:Test|Benchmark|Fuzz)\w+)\s*\(", re.MULTILINE)
+GO_FUNC_RE = re.compile(r"^func\s+(?:\([^)]*\)\s*)?(\w+)\s*\(", re.MULTILINE)
+LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+BRANCH_RE = re.compile(r"\b(if|for|case)\b|&&|\|\|")
+
+
+class Report:
+    def __init__(self) -> None:
+        self.failures: list[str] = []
+        self.notes: list[str] = []
+
+    def fail(self, message: str) -> None:
+        self.failures.append(message)
+        print(f"[FAIL] {message}")
+
+    def info(self, message: str) -> None:
+        self.notes.append(message)
+        print(f"[ OK ] {message}")
+
+    def skip(self, message: str) -> None:
+        self.notes.append(message)
+        print(f"[SKIP] {message}")
+
+
+def load_policy() -> dict:
+    return json.loads(POLICY_PATH.read_text(encoding="utf-8"))
+
+
+def git(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-c", "core.quotepath=false", *args],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+
+
+def git_show(base: str, path: str) -> str | None:
+    proc = subprocess.run(
+        ["git", "-c", "core.quotepath=false", "show", f"{base}:{path}"],
+        cwd=ROOT,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.decode("utf-8", errors="replace")
+
+
+def resolve_base(explicit: str | None = None) -> str | None:
+    if explicit:
+        return explicit
+    for env_key in ("CI_BASE_SHA", "GITHUB_BASE_SHA", "GITHUB_BEFORE"):
+        value = os.environ.get(env_key)
+        if value and set(value) != {"0"}:
+            return value
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    if event_path and Path(event_path).is_file():
+        try:
+            event = json.loads(Path(event_path).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            event = {}
+        pr = event.get("pull_request")
+        if pr and pr.get("base", {}).get("sha"):
+            return pr["base"]["sha"]
+        before = event.get("before")
+        if before and set(before) != {"0"}:
+            return before
+    for candidate in ("origin/main", "main"):
+        if git("rev-parse", "--verify", "--quiet", candidate).returncode == 0:
+            return candidate
+    return None
+
+
+def merge_base_available(base: str) -> bool:
+    return git("merge-base", base, "HEAD").returncode == 0
+
+
+def diff_entries(base: str | None) -> list[tuple[str, str, str | None]]:
+    """Return list of (status, old_path, new_path) for base...HEAD."""
+    if not base:
+        return []
+    rev = f"{base}...HEAD" if merge_base_available(base) else f"{base}..HEAD"
+    proc = git("diff", "--name-status", "-M", rev)
+    if proc.returncode != 0:
+        return []
+    entries: list[tuple[str, str, str | None]] = []
+    for line in proc.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        status = parts[0]
+        if status.startswith(("R", "C")) and len(parts) >= 3:
+            entries.append((status, parts[1], parts[2]))
+        elif len(parts) >= 2:
+            entries.append((status, parts[1], None))
+    return entries
+
+
+def changed_paths(entries: list[tuple[str, str, str | None]]) -> list[str]:
+    paths: list[str] = []
+    for _status, old, new in entries:
+        paths.append(new or old)
+    return paths
+
+
+def base_has_policy(base: str | None) -> bool:
+    if not base:
+        return False
+    return git("cat-file", "-e", f"{base}:.ci/policy.json").returncode == 0
+
+
+def is_bootstrap(base: str | None) -> bool:
+    return not base_has_policy(base)
+
+
+def read_event() -> dict:
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    if not event_path or not Path(event_path).is_file():
+        return {}
+    try:
+        return json.loads(Path(event_path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def pr_context() -> dict:
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+    event = read_event()
+    pr = event.get("pull_request") if event_name == "pull_request" else None
+    ctx = {
+        "is_pr": bool(pr),
+        "number": None,
+        "author": None,
+        "head_sha": os.environ.get("GITHUB_SHA"),
+        "labels": set(),
+        "approvals": set(),
+    }
+    if pr:
+        ctx["number"] = pr.get("number")
+        ctx["author"] = (pr.get("user") or {}).get("login")
+        ctx["head_sha"] = (pr.get("head") or {}).get("sha") or ctx["head_sha"]
+        ctx["labels"] = {
+            item.get("name", "")
+            for item in (pr.get("labels") or [])
+            if isinstance(item, dict)
+        }
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if ctx["is_pr"] and token and repo and ctx["number"] and ctx["head_sha"]:
+        url = (
+            f"https://api.github.com/repos/{repo}/pulls/{ctx['number']}/reviews"
+            "?per_page=100"
+        )
+        request = urllib.request.Request(
+            url,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "fim-ci",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                reviews = json.loads(response.read().decode("utf-8"))
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+            reviews = []
+        latest: dict[str, dict] = {}
+        for review in reviews:
+            login = (review.get("user") or {}).get("login")
+            if login and review.get("state") in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+                latest[login] = review
+        for login, review in latest.items():
+            if (
+                review.get("state") == "APPROVED"
+                and review.get("commit_id") == ctx["head_sha"]
+            ):
+                ctx["approvals"].add(login)
+    return ctx
+
+
+def has_human_approval(ctx: dict, policy: dict) -> bool:
+    approver = policy["designated_approver"]
+    return (
+        ctx["is_pr"]
+        and approver in ctx["approvals"]
+        and ctx["author"] != approver
+    )
+
+
+def require_override(
+    report: Report, ctx: dict, policy: dict, label: str, reason: str
+) -> None:
+    if label in ctx["labels"] and has_human_approval(ctx, policy):
+        report.info(
+            f"override accepted via label {label} and approved review by "
+            f"@{policy['designated_approver']}: {reason}"
+        )
+        return
+    if not ctx["is_pr"]:
+        report.fail(
+            f"{reason}; requires PR label {label} plus approved review from "
+            f"@{policy['designated_approver']} (not the author)"
+        )
+    else:
+        report.fail(
+            f"{reason}; add label {label} and obtain an APPROVED review on the "
+            f"current HEAD from @{policy['designated_approver']} (not the author)"
+        )
+
+
+def iter_files(suffixes: set[str] | None = None) -> list[Path]:
+    files: list[Path] = []
+    for path in ROOT.rglob("*"):
+        rel = path.relative_to(ROOT)
+        if any(part in EXCLUDED_DIRS for part in rel.parts):
+            continue
+        if not path.is_file():
+            continue
+        if suffixes is not None and path.suffix.lower() not in suffixes:
+            continue
+        files.append(path)
+    return sorted(files)
+
+
+def run_sync(report: Report) -> None:
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "gen_testing.py"), "--check"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        report.fail(
+            "docs/testing.md test counts are stale; run: python scripts/gen_testing.py"
+        )
+    else:
+        report.info("testing strategy counts are in sync")
+
+
+def doc_kind(path: Path, policy: dict) -> tuple[str, int | None]:
+    docs = policy["docs"]
+    name = path.name.lower()
+    for pattern in docs["planning_names"]:
+        if fnmatch.fnmatch(name, pattern.lower()):
+            return "planning", docs["planning_max_chars"]
+    for pattern in docs["unlimited_patterns"]:
+        if fnmatch.fnmatch(name, pattern.lower()):
+            return "reference", None
+    return "general", docs["default_max_chars"]
+
+
+def check_docs(report: Report, policy: dict) -> None:
+    docs = [
+        path
+        for path in iter_files(MARKDOWN_SUFFIXES)
+        if path.name.lower() != "license"
+    ]
+    paragraph_map: dict[str, list[str]] = {}
+    min_chars = policy["docs"]["duplicate_paragraph_min_chars"]
+    budget_violations = 0
+
+    for path in docs:
+        rel = path.relative_to(ROOT).as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        kind, limit = doc_kind(path, policy)
+        if limit is not None and len(text) > limit:
+            budget_violations += 1
+            report.fail(
+                f"doc budget exceeded: {rel} has {len(text)} chars > {limit} "
+                f"({kind})"
+            )
+        for block in re.split(r"\n\s*\n", text):
+            normalized = " ".join(block.split())
+            if len(normalized) < min_chars:
+                continue
+            paragraph_map.setdefault(normalized, []).append(rel)
+        stripped = re.sub(r"```.*?```", "", text, flags=re.S)
+        for match in LINK_RE.finditer(stripped):
+            target = match.group(1).strip()
+            if target.startswith(("http://", "https://", "mailto:", "#")):
+                continue
+            target_path = target.split("#", 1)[0]
+            if not target_path:
+                continue
+            resolved = (path.parent / target_path).resolve()
+            if not resolved.exists():
+                report.fail(f"broken doc link in {rel}: {target}")
+
+    for normalized, locations in paragraph_map.items():
+        if len(locations) > 1:
+            report.fail(
+                "duplicate paragraph detected (>="
+                f"{min_chars} chars) in {', '.join(sorted(set(locations)))}: "
+                f"{normalized[:50]}..."
+            )
+
+    if budget_violations == 0:
+        report.info(
+            f"documents checked: {len(docs)} files (including local ignored docs), "
+            f"budget/duplicate/link checks passed"
+        )
+
+
+def check_python_syntax(report: Report) -> None:
+    py_files = iter_files({".py"})
+    for path in py_files:
+        rel = path.relative_to(ROOT).as_posix()
+        try:
+            compile(path.read_text(encoding="utf-8"), rel, "exec")
+        except SyntaxError as exc:
+            report.fail(f"python syntax error in {rel}: {exc}")
+    report.info(f"python syntax checked: {len(py_files)} files")
+
+
+def check_tests(
+    report: Report, policy: dict, base: str | None, ctx: dict
+) -> None:
+    if not base:
+        report.skip("no base commit for test protection diff")
+        return
+    bootstrap = is_bootstrap(base)
+    ownership = policy["protected_tests"]["ownership_patterns"]
+    protected = policy["protected_tests"]["patterns"]
+    entries = diff_entries(base)
+    issues = 0
+
+    for status, old, new in entries:
+        path = new or old
+        if not path:
+            continue
+        is_test_file = path.endswith("_test.go") or path.startswith("test/")
+        if not is_test_file:
+            continue
+        old_text = git_show(base, old) if old and status != "A" else None
+        new_text = ""
+        if new and status != "D":
+            new_file = ROOT / new
+            if new_file.is_file():
+                new_text = new_file.read_text(encoding="utf-8", errors="replace")
+        old_tests = set(TEST_FUNC_RE.findall(old_text or ""))
+        new_tests = set(TEST_FUNC_RE.findall(new_text))
+        removed = sorted(old_tests - new_tests)
+        if removed:
+            issues += 1
+            report.fail(
+                f"test deletion alert in {path}: removed {', '.join(removed)}"
+            )
+        if old_text is not None and new_text:
+            old_skips = old_text.count("t.Skip(")
+            new_skips = new_text.count("t.Skip(")
+            if new_skips > old_skips:
+                issues += 1
+                report.fail(
+                    f"new t.Skip() added in {path} ({old_skips} -> {new_skips})"
+                )
+        if any(fnmatch.fnmatch(path, pat) for pat in ownership):
+            pass
+        if any(fnmatch.fnmatch(path, pat) for pat in protected) and old_text is not None:
+            if status != "A":
+                issues += 1
+                report.fail(
+                    f"protected regression test changed or removed: {path} "
+                    f"({status})"
+                )
+
+    if issues:
+        if bootstrap:
+            report.info("first CI baseline: historical test changes are grandfathered")
+        else:
+            require_override(
+                report,
+                ctx,
+                policy,
+                "ci:override-test-change",
+                f"{issues} test protection violation(s) detected",
+            )
+    else:
+        report.info("protected tests and test deletion checks passed")
+
+
+def policy_loosenings(old: dict, new: dict) -> list[str]:
+    problems: list[str] = []
+
+    def check_upper(path: str, old_val, new_val) -> None:
+        if new_val is not None and old_val is not None and new_val > old_val:
+            problems.append(f"{path} loosened: {old_val} -> {new_val}")
+
+    def check_lower(path: str, old_val, new_val) -> None:
+        if new_val is not None and old_val is not None and new_val < old_val:
+            problems.append(f"{path} loosened: {old_val} -> {new_val}")
+
+    for key in ("default_max_chars", "planning_max_chars"):
+        old_val = old.get("docs", {}).get(key)
+        new_val = new.get("docs", {}).get(key)
+        if isinstance(old_val, int) and isinstance(new_val, int) and new_val > old_val:
+            problems.append(f"docs.{key} loosened: {old_val} -> {new_val}")
+    dup_old = old.get("docs", {}).get("duplicate_paragraph_min_chars")
+    dup_new = new.get("docs", {}).get("duplicate_paragraph_min_chars")
+    if isinstance(dup_old, int) and isinstance(dup_new, int) and dup_new < dup_old:
+        problems.append(
+            "docs.duplicate_paragraph_min_chars loosened: "
+            f"{dup_old} -> {dup_new}"
+        )
+    for key in ("max_changed_files", "max_changed_lines"):
+        old_val = old.get("budgets", {}).get(key)
+        new_val = new.get("budgets", {}).get(key)
+        if isinstance(old_val, int) and isinstance(new_val, int) and new_val > old_val:
+            problems.append(f"budgets.{key} loosened: {old_val} -> {new_val}")
+    old_ratio = old.get("duplication", {}).get("max_ratio")
+    new_ratio = new.get("duplication", {}).get("max_ratio")
+    if isinstance(old_ratio, (int, float)) and isinstance(new_ratio, (int, float)):
+        if new_ratio > old_ratio:
+            problems.append(f"duplication.max_ratio loosened: {old_ratio} -> {new_ratio}")
+    old_block = old.get("duplication", {}).get("min_block_lines")
+    new_block = new.get("duplication", {}).get("min_block_lines")
+    if isinstance(old_block, int) and isinstance(new_block, int) and new_block < old_block:
+        problems.append(
+            f"duplication.min_block_lines loosened: {old_block} -> {new_block}"
+        )
+    old_cx = old.get("complexity", {}).get("max_cyclomatic")
+    new_cx = new.get("complexity", {}).get("max_cyclomatic")
+    if isinstance(old_cx, int) and isinstance(new_cx, int) and new_cx > old_cx:
+        problems.append(f"complexity.max_cyclomatic loosened: {old_cx} -> {new_cx}")
+
+    def missing(base_list, new_list, name: str) -> None:
+        if not isinstance(base_list, list) or not isinstance(new_list, list):
+            return
+        missing_items = sorted(set(base_list) - set(new_list))
+        if missing_items:
+            problems.append(f"{name} removed: {', '.join(missing_items)}")
+
+    missing(old.get("rule_files"), new.get("rule_files"), "rule_files")
+    missing(
+        old.get("protected_tests", {}).get("patterns"),
+        new.get("protected_tests", {}).get("patterns"),
+        "protected_tests.patterns",
+    )
+    old_allowed = set(old.get("budgets", {}).get("allowed_paths") or [])
+    new_allowed = set(new.get("budgets", {}).get("allowed_paths") or [])
+    added_allowed = sorted(new_allowed - old_allowed)
+    if added_allowed:
+        problems.append(f"budgets.allowed_paths expanded: {', '.join(added_allowed)}")
+    old_exclude = set(old.get("budgets", {}).get("exclude") or [])
+    new_exclude = set(new.get("budgets", {}).get("exclude") or [])
+    added_exclude = sorted(new_exclude - old_exclude)
+    if added_exclude:
+        problems.append(f"budgets.exclude expanded: {', '.join(added_exclude)}")
+    old_planning = set(old.get("docs", {}).get("planning_names") or [])
+    new_planning = set(new.get("docs", {}).get("planning_names") or [])
+    removed_planning = sorted(old_planning - new_planning)
+    if removed_planning:
+        problems.append(f"docs.planning_names removed: {', '.join(removed_planning)}")
+    old_unlimited = set(old.get("docs", {}).get("unlimited_patterns") or [])
+    new_unlimited = set(new.get("docs", {}).get("unlimited_patterns") or [])
+    added_unlimited = sorted(new_unlimited - old_unlimited)
+    if added_unlimited:
+        problems.append(
+            "docs.unlimited_patterns expanded: " + ", ".join(added_unlimited)
+        )
+    return problems
+
+
+def check_governance(
+    report: Report, policy: dict, base: str | None, ctx: dict
+) -> None:
+    if not base:
+        report.skip("no base commit for governance checks")
+        return
+    entries = diff_entries(base)
+    paths = changed_paths(entries)
+    rule_patterns = policy["rule_files"]
+    changed_rules = sorted(
+        {
+            path
+            for path in paths
+            if any(fnmatch.fnmatch(path, pat) for pat in rule_patterns)
+        }
+    )
+    if not changed_rules:
+        report.info("no CI rule files changed")
+        return
+    if is_bootstrap(base):
+        report.info(
+            "first CI introduction baseline: rule files accepted without prior approval"
+        )
+        return
+
+    approved = has_human_approval(ctx, policy)
+    if not approved:
+        report.fail(
+            "CI rule files changed ("
+            + ", ".join(changed_rules)
+            + "); requires APPROVED review on current HEAD from "
+            f"@{policy['designated_approver']} who is not the PR author"
+        )
+    else:
+        report.info(
+            f"CI rule changes approved by @{policy['designated_approver']}"
+        )
+
+    old_policy_text = git_show(base, ".ci/policy.json")
+    if old_policy_text:
+        try:
+            old_policy = json.loads(old_policy_text)
+        except json.JSONDecodeError:
+            old_policy = {}
+        problems = policy_loosenings(old_policy, policy)
+        if problems:
+            if approved and "ci:override-policy-loosen" in ctx["labels"]:
+                report.info(
+                    "policy loosening explicitly approved via ci:override-policy-loosen: "
+                    + "; ".join(problems)
+                )
+            else:
+                report.fail(
+                    "CI policy loosening detected (rules only tighten): "
+                    + "; ".join(problems)
+                    + "; requires label ci:override-policy-loosen and designated approval"
+                )
+
+
+def check_budget(
+    report: Report, policy: dict, base: str | None, ctx: dict
+) -> None:
+    if not base:
+        report.skip("no base commit for diff budget")
+        return
+    entries = diff_entries(base)
+    if not entries:
+        report.info("no diff against base")
+        return
+    if is_bootstrap(base):
+        report.info("first CI introduction baseline: diff budget skipped for bootstrap")
+        return
+
+    exclude = policy["budgets"]["exclude"]
+    relevant = [
+        (status, old, new)
+        for status, old, new in entries
+        if not any(
+            fnmatch.fnmatch(new or old, pat) for pat in exclude
+        )
+    ]
+    files_changed = len(relevant)
+    max_files = policy["budgets"]["max_changed_files"]
+    max_lines = policy["budgets"]["max_changed_lines"]
+    if files_changed > max_files:
+        require_override(
+            report,
+            ctx,
+            policy,
+            "ci:override-diff-budget",
+            f"diff touches {files_changed} files > {max_files}",
+        )
+    else:
+        report.info(f"changed files: {files_changed}/{max_files}")
+
+    rev = f"{base}...HEAD" if merge_base_available(base) else f"{base}..HEAD"
+    numstat = git("diff", "--numstat", "-M", rev)
+    changed_lines = 0
+    for line in numstat.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit():
+            changed_lines += int(parts[0]) + int(parts[1])
+    if changed_lines > max_lines:
+        require_override(
+            report,
+            ctx,
+            policy,
+            "ci:override-diff-budget",
+            f"diff changes {changed_lines} lines > {max_lines}",
+        )
+    else:
+        report.info(f"changed lines: {changed_lines}/{max_lines}")
+
+    allowed = policy["budgets"]["allowed_paths"]
+    out_of_scope = sorted(
+        {
+            new or old
+            for _status, old, new in relevant
+            if not any(fnmatch.fnmatch(new or old, pat) for pat in allowed)
+        }
+    )
+    if out_of_scope:
+        require_override(
+            report,
+            ctx,
+            policy,
+            "ci:override-scope",
+            "files outside scope whitelist: " + ", ".join(out_of_scope),
+        )
+    else:
+        report.info("all changed paths are within scope whitelist")
+
+
+def go_complexity_and_duplication(
+    report: Report, policy: dict, go_files: list[Path]
+) -> None:
+    max_cx = policy["complexity"]["max_cyclomatic"]
+    cx_violations = 0
+    total_funcs = 0
+    for path in go_files:
+        rel = path.relative_to(ROOT).as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+        current_name: str | None = None
+        complexity = 1
+        for line in lines:
+            if GO_FUNC_RE.match(line):
+                current_name = GO_FUNC_RE.match(line).group(1)  # type: ignore[union-attr]
+                complexity = 1
+                continue
+            if current_name is not None:
+                complexity += len(BRANCH_RE.findall(line))
+                if line.startswith("}"):
+                    total_funcs += 1
+                    if complexity > max_cx:
+                        cx_violations += 1
+                        report.fail(
+                            f"cyclomatic complexity {complexity} > {max_cx} in "
+                            f"{rel}:{current_name}"
+                        )
+                    current_name = None
+    if cx_violations == 0:
+        report.info(
+            f"Go complexity checked: {total_funcs} functions, limit {max_cx}"
+        )
+
+    min_block = policy["duplication"]["min_block_lines"]
+    max_ratio = policy["duplication"]["max_ratio"]
+    windows: dict[tuple[str, ...], list[tuple[str, int]]] = {}
+    significant_total = 0
+    file_lines: dict[str, list[str]] = {}
+    for path in go_files:
+        if path.name.endswith("_test.go"):
+            pass
+        rel = path.relative_to(ROOT).as_posix()
+        raw = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        normalized = []
+        for idx, line in enumerate(raw, start=1):
+            stripped = line.strip()
+            if not stripped or stripped.startswith("//"):
+                continue
+            normalized.append((idx, " ".join(stripped.split())))
+        file_lines[rel] = [item[1] for item in normalized]
+        significant_total += len(normalized)
+        for start in range(0, max(0, len(normalized) - min_block + 1)):
+            block = tuple(item[1] for item in normalized[start : start + min_block])
+            windows.setdefault(block, []).append((rel, start))
+    duplicated_lines: set[tuple[str, int]] = set()
+    for block, locations in windows.items():
+        if len(locations) < 2:
+            continue
+        for rel, start in locations:
+            for offset in range(min_block):
+                duplicated_lines.add((rel, start + offset))
+    ratio = (len(duplicated_lines) / significant_total) if significant_total else 0.0
+    if ratio > max_ratio:
+        report.fail(
+            f"Go code duplication ratio {ratio:.2%} > {max_ratio:.2%}"
+        )
+    else:
+        report.info(
+            f"Go duplication checked: {ratio:.2%} (limit {max_ratio:.2%})"
+        )
+
+
+def check_quality(report: Report, policy: dict) -> None:
+    check_python_syntax(report)
+    go_files = [p for p in iter_files({".go"}) if p.name != ""]
+    if not go_files:
+        report.skip(
+            "no Go source files yet; gofmt/vet/build/lint/unused baseline skipped"
+        )
+        report.info("Go duplication ratio 0.00%; complexity 0 functions")
+        return
+    go_complexity_and_duplication(report, policy, go_files)
+    if not (ROOT / "go.mod").is_file():
+        report.skip("go.mod missing; go toolchain checks skipped")
+        return
+    go_bin = shutil.which("go")
+    if go_bin:
+        gofmt = shutil.which("gofmt")
+        if gofmt:
+            proc = subprocess.run(
+                [gofmt, "-l", "."],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            unformatted = [
+                line
+                for line in proc.stdout.splitlines()
+                if line.strip() and "vendor/" not in line
+            ]
+            if unformatted:
+                report.fail("gofmt needed: " + ", ".join(unformatted))
+            else:
+                report.info("gofmt passed")
+        for label, args in (
+            ("go build", [go_bin, "build", "./..."]),
+            ("go vet", [go_bin, "vet", "./..."]),
+        ):
+            proc = subprocess.run(
+                args, cwd=ROOT, capture_output=True, text=True
+            )
+            if proc.returncode != 0:
+                report.fail(f"{label} failed: {proc.stderr.strip()[:300]}")
+            else:
+                report.info(f"{label} passed")
+    else:
+        report.skip("Go toolchain not installed locally; build/vet skipped")
+
+    lint_bin = shutil.which("golangci-lint")
+    if lint_bin:
+        proc = subprocess.run(
+            [lint_bin, "run", "--config", ".golangci.yml", "./..."],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            report.fail(
+                "golangci-lint failed: " + (proc.stdout + proc.stderr).strip()[:500]
+            )
+        else:
+            report.info("golangci-lint passed (typecheck/lint/unused)")
+    elif os.environ.get("CI"):
+        report.fail("golangci-lint is required in CI when go.mod exists")
+    else:
+        report.skip("golangci-lint not installed locally; CI installs it")
+
+
+def check_memory(report: Report, policy: dict) -> None:
+    mem = policy["memory"]
+    c_exts = {ext.lower() for ext in mem["c_extensions"]}
+    c_files = [p for p in iter_files(c_exts)]
+    cgo_re = re.compile(mem["cgo_pattern"])
+    cgo_files = []
+    for path in iter_files({".go"}):
+        if cgo_re.search(path.read_text(encoding="utf-8", errors="replace")):
+            cgo_files.append(path)
+    if not c_files and not cgo_files:
+        testing_doc = (ROOT / "docs" / "testing.md").read_text(
+            encoding="utf-8", errors="replace"
+        )
+        if "-race" not in testing_doc:
+            report.fail("Go race detector (-race) missing from docs/testing.md")
+        else:
+            report.info(
+                "memory: no C/C++/cgo sources; ASan/UBSan/TSan jobs not required; "
+                "Go race detector configured"
+            )
+        return
+    workflow_path = ROOT / ".github" / "workflows" / "ci.yml"
+    workflow = (
+        workflow_path.read_text(encoding="utf-8", errors="replace")
+        if workflow_path.is_file()
+        else ""
+    )
+    missing = [
+        flag for flag in mem["sanitizer_flags"] if flag not in workflow
+    ]
+    if missing:
+        report.fail(
+            "C/C++/cgo sources detected ("
+            + ", ".join(
+                [p.relative_to(ROOT).as_posix() for p in c_files + cgo_files]
+            )
+            + ") but CI is missing sanitizer jobs: "
+            + ", ".join(missing)
+        )
+    else:
+        report.info("C/C++/cgo sanitizer CI jobs present (ASan/UBSan/TSan)")
+
+
+def install_hooks() -> int:
+    proc = git("config", "core.hooksPath", ".githooks")
+    if proc.returncode != 0:
+        print(proc.stderr.strip(), file=sys.stderr)
+        return proc.returncode
+    print("installed local git hooks: core.hooksPath=.githooks")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "command",
+        nargs="?",
+        default="all",
+        choices=[
+            "all",
+            "docs",
+            "sync",
+            "tests",
+            "budget",
+            "governance",
+            "quality",
+            "memory",
+            "precommit",
+            "install-hooks",
+        ],
+    )
+    parser.add_argument("--base", help="git base ref (default: origin/main or event)")
+    args = parser.parse_args()
+
+    if args.command == "install-hooks":
+        return install_hooks()
+
+    policy = load_policy()
+    report = Report()
+    base = resolve_base(args.base)
+    ctx = pr_context()
+
+    if args.command == "precommit":
+        run_sync(report)
+        check_docs(report, policy)
+        check_python_syntax(report)
+    elif args.command == "all":
+        run_sync(report)
+        check_docs(report, policy)
+        check_python_syntax(report)
+        check_tests(report, policy, base, ctx)
+        check_budget(report, policy, base, ctx)
+        check_governance(report, policy, base, ctx)
+        check_quality(report, policy)
+        check_memory(report, policy)
+    elif args.command == "docs":
+        check_docs(report, policy)
+    elif args.command == "sync":
+        run_sync(report)
+    elif args.command == "tests":
+        check_tests(report, policy, base, ctx)
+    elif args.command == "budget":
+        check_budget(report, policy, base, ctx)
+    elif args.command == "governance":
+        check_governance(report, policy, base, ctx)
+    elif args.command == "quality":
+        check_quality(report, policy)
+    elif args.command == "memory":
+        check_memory(report, policy)
+
+    if report.failures:
+        print(f"\nCI gate failed with {len(report.failures)} issue(s).")
+        return 1
+    print("\nCI gate passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

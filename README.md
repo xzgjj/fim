@@ -42,3 +42,21 @@ python3 scripts/gen_testing.py
 # 校验文档计数是否与 test/ 实际内容一致（CI 使用）
 python3 scripts/gen_testing.py --check
 ```
+
+## CI 与本地门禁
+
+统一门禁入口为 `scripts/ci.py`，GitHub Actions（`.github/workflows/ci.yml`）与本地 Git 钩子调用同一套检查；规则与阈值见 [.ci/README.md](.ci/README.md)。
+
+```bash
+# 运行全量门禁
+python scripts/ci.py
+
+# 安装本地钩子：pre-commit 检查文档与计数，pre-push 运行全量门禁
+python scripts/ci.py install-hooks
+
+# 仅检查文档预算、重复段落、链接与本地未上传文档
+python scripts/ci.py docs
+```
+
+- 文档预算：规划/要求文档 ≤ 3000 字，普通文档 ≤ 20000 字，记录/分析/设计文档不限；被 `.gitignore` 忽略的本地文档同样由本机扫描管理。
+- CI 规则文件变更须由指定批准人 `@xzgjj` 在 PR 当前 HEAD 上批准，且批准人不能是提交人；规则只严不松，阈值只紧不宽。
