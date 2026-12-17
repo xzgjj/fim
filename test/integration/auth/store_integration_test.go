@@ -35,7 +35,7 @@ func openTestDB(t *testing.T) *gorm.DB {
 	t.Cleanup(func() {
 		_ = db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.Session{}).Error
 		_ = db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.Account{}).Error
-		_ = db.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&outbox.Row{}).Error
+		_ = db.Where("topic IN ?", []string{"fim.auth", "fim.test"}).Delete(&outbox.Row{}).Error
 	})
 	return db
 }
