@@ -1,0 +1,97 @@
+package server
+
+import (
+	"net/http"
+	"strconv"
+
+	"fim/app/gateway/response"
+	userpb "fim/app/user/rpc/pb"
+	"fim/pkg/errno"
+)
+
+type userView struct {
+	UserID       int64  `json:"userId"`
+	Account      string `json:"account"`
+	Nickname     string `json:"nickname"`
+	AvatarFileID int64  `json:"avatarFileId"`
+	Signature    string `json:"signature"`
+	Gender       int32  `json:"gender"`
+	Status       int32  `json:"status"`
+	CreatedAt    int64  `json:"createdAt"`
+}
+
+type updateMeReq struct {
+	Nickname     *string `json:"nickname"`
+	Signature    *string `json:"signature"`
+	AvatarFileID *int64  `json:"avatarFileId"`
+	FileID       *int64  `json:"fileId"` // alias accepted per API doc wording
+	Gender       *int32  `json:"gender"`
+}
+
+func (a *App) handleGetMe(w http.ResponseWriter, r *http.Request) {
+	caller, err := a.caller(r)
+	if err != nil {
+		response.Write(w, r, nil, err)
+		return
+	}
+	a.writeUser(w, r, caller.UserID, "user.GetUser")
+}
+
+func (a *App) handleGetUser(w http.ResponseWriter, r *http.Request) {
+	if _, err := a.caller(r); err != nil {
+		response.Write(w, r, nil, err)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.Write(w, r, nil, errno.New(errno.InvalidParam, "用户 ID 不合法"))
+		return
+	}
+	a.writeUser(w, r, id, "user.GetUser")
+}
+
+func (a *App) writeUser(w http.ResponseWriter, r *http.Request, userID int64, op string) {
+	resp, err := a.users.GetUser(r.Context(), &userpb.GetUserReq{UserID: userID})
+	if err != nil {
+		a.writeRPCError(w, r, op, err)
+		return
+	}
+	response.Write(w, r, userViewOf(resp.User), nil)
+}
+
+func (a *App) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
+	caller, err := a.caller(r)
+	if err != nil {
+		response.Write(w, r, nil, err)
+		return
+	}
+	var req updateMeReq
+	if err := response.Decode(r, &req); err != nil {
+		response.Write(w, r, nil, err)
+		return
+	}
+	avatar := req.AvatarFileID
+	if avatar == nil {
+		avatar = req.FileID
+	}
+	resp, err := a.users.UpdateUser(r.Context(), &userpb.UpdateUserReq{
+		UserID: caller.UserID, Nickname: req.Nickname, Signature: req.Signature,
+		AvatarFileID: avatar, Gender: req.Gender,
+	})
+	if err != nil {
+		a.writeRPCError(w, r, "user.UpdateUser", err)
+		return
+	}
+	response.Write(w, r, userViewOf(resp.User), nil)
+}
+
+func userViewOf(u *userpb.UserDTO) *userView {
+	if u == nil {
+		return nil
+	}
+	return &userView{
+		UserID: u.UserID, Account: u.Account, Nickname: u.Nickname,
+		AvatarFileID: u.AvatarFileID, Signature: u.Signature,
+		Gender: u.Gender, Status: u.Status, CreatedAt: u.CreatedAt,
+	}
+}
