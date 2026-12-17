@@ -53,6 +53,19 @@ Thumbs.db
 .env.*
 *.local
 *.log
-logs/
+*.log.*
+
+# 运行日志目录：不追踪日志文件，仅保留目录占位
+/logs/*
+!/logs/.gitkeep
+
+# 临时文件
 tmp/
 .tmp/
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+*.pid

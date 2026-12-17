@@ -16,7 +16,7 @@ test/
 │   ├── log/
 │   ├── system/
 │   └── user/
-├── integration/          # 集成测试：依赖真实 MySQL / Redis / Kafka（docker-compose）
+├── integration/          # 集成测试：依赖真实 MySQL / Redis / Kafka（运行在 WSL2 Ubuntu-26.04，端口经 localhost 转发）
 │   ├── auth/
 │   ├── conversation/
 │   ├── file/

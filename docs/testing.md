@@ -8,6 +8,7 @@
 - 元数据中的 `files`、`tests`、`benchmarks` 为**脚本生成计数**：由 `scripts/gen_testing.py` 扫描 `test/` 下 `*_test.go` 自动回写，请勿手工修改。
 - 计数口径：`files` = `*_test.go` 文件数；`tests` = `func TestXxx(` 数量；`benchmarks` = `func BenchmarkXxx(` 数量。
 - 新增/调整策略行或测试后，运行 `python3 scripts/gen_testing.py` 重新生成；CI 通过 `python3 scripts/gen_testing.py --check` 校验是否已同步。
+- 测试覆盖策略：依据 `docs/研究/fim需求拆解与交付对标.md` 生成基础测试用例，明确本阶段的单元测试（unit）与集成测试（integration）覆盖目标——核心模块覆盖率不低于 95%，且每个错误码路径与每条 P0/P1 需求验收点均有对应单元/集成用例，阶段验收时以覆盖率报告与需求-用例映射表为准。
 
 ## 策略表
 
