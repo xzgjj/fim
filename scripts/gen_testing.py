@@ -8,6 +8,9 @@ tokens in the Metadata column are regenerated from the actual test tree.
 Usage:
     python3 scripts/gen_testing.py          # rewrite docs/testing.md in place
     python3 scripts/gen_testing.py --check  # exit 1 if docs/testing.md is stale
+
+Metadata `kind` selects the counter: `go` (default) counts *_test.go under
+`dir`; `vitest` / `playwright` count *.spec.ts files and it()/test() cases.
 """
 
 from __future__ import annotations
@@ -22,6 +25,7 @@ END_MARKER = "<!-- END:TEST_STRATEGY -->"
 
 TEST_FUNC_RE = re.compile(r"^\s*func\s+(Test\w+)\s*\(", re.MULTILINE)
 BENCH_FUNC_RE = re.compile(r"^\s*func\s+(Benchmark\w+)\s*\(", re.MULTILINE)
+WEB_TEST_RE = re.compile(r"^\s*(?:it|test)(?:\.(?:each|only|skip|concurrent|fixme))?\s*\(", re.MULTILINE)
 SEPARATOR_CELL_RE = re.compile(r"^:?-{2,}:?$")
 META_KV_RE = re.compile(r"^([A-Za-z0-9_-]+)=(.*)$")
 COUNT_KEYS = ("files", "tests", "benchmarks")
@@ -45,6 +49,19 @@ def count_tests(directory: Path) -> tuple[int, int, int]:
     return files, tests, benchmarks
 
 
+def count_web_tests(directory: Path) -> tuple[int, int, int]:
+    """Return (files, test_cases, 0) for Vitest/Playwright *.spec.ts files."""
+    if not directory.is_dir():
+        return 0, 0, 0
+
+    files = tests = 0
+    for spec_file in sorted(directory.rglob("*.spec.ts")):
+        files += 1
+        content = spec_file.read_text(encoding="utf-8", errors="replace")
+        tests += len(WEB_TEST_RE.findall(content))
+    return files, tests, 0
+
+
 def refresh_metadata(meta: str, scope: str, level: str, root: Path) -> str:
     entries: list[list[str | None]] = []
     for raw in meta.split(";"):
@@ -60,11 +77,17 @@ def refresh_metadata(meta: str, scope: str, level: str, root: Path) -> str:
     directory = next(
         (value for key, value in entries if key == "dir" and value), None
     )
+    kind = next(
+        (value for key, value in entries if key == "kind" and value), "go"
+    )
     if not directory:
         directory = f"test/{level}/{scope}"
         entries.insert(0, ["dir", directory])
 
-    files, tests, benchmarks = count_tests(root / directory)
+    if kind in {"vitest", "playwright"}:
+        files, tests, benchmarks = count_web_tests(root / directory)
+    else:
+        files, tests, benchmarks = count_tests(root / directory)
     generated = {
         "files": str(files),
         "tests": str(tests),
