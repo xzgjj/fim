@@ -104,11 +104,11 @@ init_mysql() {
 CREATE USER IF NOT EXISTS 'fim'@'127.0.0.1' IDENTIFIED BY '${FIM_DB_PASSWORD}';
 GRANT ALL PRIVILEGES ON fim_auth.* TO 'fim'@'127.0.0.1';
 GRANT ALL PRIVILEGES ON fim_user.* TO 'fim'@'127.0.0.1';
-GRANT ALL PRIVILEGES ON fim_message.* TO 'fim'@'127.0.0.1';
+GRANT ALL PRIVILEGES ON fim_conversation.* TO 'fim'@'127.0.0.1';
 GRANT ALL PRIVILEGES ON fim_group.* TO 'fim'@'127.0.0.1';
 GRANT ALL PRIVILEGES ON fim_file.* TO 'fim'@'127.0.0.1';
-GRANT ALL PRIVILEGES ON fim_push.* TO 'fim'@'127.0.0.1';
-GRANT ALL PRIVILEGES ON fim_call.* TO 'fim'@'127.0.0.1';
+GRANT ALL PRIVILEGES ON fim_log.* TO 'fim'@'127.0.0.1';
+GRANT ALL PRIVILEGES ON fim_system.* TO 'fim'@'127.0.0.1';
 FLUSH PRIVILEGES;
 EOF
 }

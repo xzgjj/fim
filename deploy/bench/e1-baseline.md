@@ -40,7 +40,13 @@
 - `go build ./...`（Windows 宿主）与 WSL Go 1.26.8 构建可用；单元/集成/E2E 测试不依赖外部中间件（MySQL 真库用例由 `FIM_TEST_MYSQL_DSN` 控制，默认 skip）
 - 建表脚本：`deploy/sql/00_schemas.sql`（7 个 schema：fim_auth、fim_user、fim_conversation、fim_group、fim_file、fim_log、fim_system）、`10_auth.sql`、`20_user.sql`
 
-## 5. 解除阻塞后的实测命令（需用户授权安装系统软件）
+## 5. 阻塞项（需用户明确授权安装系统软件）
+
+- 当前未获得安装系统软件授权（用户偏好：未经明确同意不得自行安装/卸载/升级软件），`deploy/wsl/setup.sh` 未执行，`fim-mysql`/`fim-redis`/`fim-etcd` 单元不存在，`start.sh --group core` / `status.sh --group core` 无法达到 active/healthy。
+- 已有可验证证据：WSL2 资源基线实测（见 §1）、`env-selfcheck.md` 探测结果、`bash -n` 脚本语法检查、本机 `go build ./...` 与全部单元/集成/E2E 测试通过。
+- 已修正 `setup.sh` 授权 schema 列表为 spec0 基线 7 个：`fim_auth`、`fim_user`、`fim_conversation`、`fim_group`、`fim_file`、`fim_log`、`fim_system`。
+
+## 6. 获得授权后的实测命令（待用户明确同意安装 core 中间件后执行）
 
 ```bash
 export FIM_DB_PASSWORD='<mysql-app-password>'
