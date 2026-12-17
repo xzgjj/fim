@@ -17,7 +17,6 @@ import (
 	authclient "fim/app/auth/rpc/client"
 	convclient "fim/app/conversation/rpc/client"
 	"fim/app/gateway/config"
-	gatewaycfg "fim/app/gateway/config"
 	"fim/app/gateway/hub"
 	"fim/app/gateway/push"
 	"fim/app/gateway/rpcapi"
@@ -37,7 +36,7 @@ func main() {
 	if *configPath == "" {
 		*configPath = "configs/gateway.yaml"
 	}
-	cfg, err := gatewaycfg.Load(*configPath)
+	cfg, err := config.Load(*configPath)
 	if err != nil {
 		panic(err)
 	}
