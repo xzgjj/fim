@@ -8,7 +8,7 @@
 - 元数据中的 `files`、`tests`、`benchmarks` 为**脚本生成计数**：由 `scripts/gen_testing.py` 扫描测试树自动回写，请勿手工修改。
 - 计数口径：`kind=go`（缺省）扫描 `*_test.go`，`files` 为文件数、`tests` 为 `func TestXxx(` 数、`benchmarks` 为 `func BenchmarkXxx(` 数；`kind=vitest|playwright` 扫描 `*.spec.ts`，`files` 为 spec 文件数、`tests` 为 `it(`/`test(`（含 `it.each` 顶层定义）数、`benchmarks=0`。
 - 新增/调整策略行或测试后，运行 `python3 scripts/gen_testing.py` 重新生成；CI 通过 `python3 scripts/gen_testing.py --check` 校验是否已同步。
-- 前端门禁由 `python scripts/ci.py all`（或 `web` 子命令）执行：`pnpm typecheck`、`pnpm test:unit`（Vitest/jsdom）、`pnpm build`、`pnpm check:budget`（对 `build/web/assets/*.{js,css}` 统计 gzip 总量并与 `runtime.ui.bundleBudgetKb` 比较，记录写入 `build/web-budget.json`）、`pnpm test:e2e`（Playwright，Chromium 路由级 mock 后端 `e2e/mockBackend.ts`，覆盖双浏览器收发/已读/撤回/置顶/ACK 重发/断线补拉/kick/auth.expired/XSS/游标历史分页且上翻不强制滚底）。当前 `reconnect_*`、`ack_*`、`heartbeat`、`virtual_scroll_threshold`、`bundle_budget` 等仍为 `[需实测/查询硬件手册后填写]` 占位值。
+- 前端门禁由 `python scripts/ci.py all`（或 `web` 子命令）执行：`pnpm typecheck`、`pnpm test:unit`（Vitest/jsdom）、`pnpm build`、`pnpm check:budget`（对 `build/web/assets/*.{js,css}` 统计 gzip 总量并与 `runtime.ui.bundleBudgetKb` 比较，记录写入 `build/web-budget.json`）、`pnpm test:e2e`（Playwright，默认 Chromium 路由级 mock 后端 `e2e/mockBackend.ts`，覆盖双浏览器收发/已读/撤回/置顶/ACK 重发/断线补拉/kick/auth.expired/XSS/游标历史分页且上翻不强制滚底）。真实后端双浏览器 E2E 用例在 `web/e2e/realBackend.spec.ts`，默认由 `FIM_E2E_REAL=1` 开关跳过；设置 `FIM_DEV_BACKEND=http://<WSL_IP>:8888` 与 `FIM_E2E_REAL=1` 后执行 `pnpm exec playwright test e2e/realBackend.spec.ts`，会经公开 REST 注册两个唯一账号、建立单聊，并在真实网关/WS/Kafka/MySQL 上验证发送→实时送达→已读→撤回→置顶（按成员隔离）→断线重连补拉（2026-12-18 实测通过，约 5.5s）。前端 runtime 默认值已在上述真实后端用例中验证连通性；WS 心跳、虚拟滚动阈值等容量项留在 E3 复测。
 - 测试覆盖策略：依据 `docs/研究/fim需求拆解与交付对标.md` 生成基础测试用例，明确本阶段的单元测试（unit）与集成测试（integration）覆盖目标——核心模块覆盖率不低于 95%，且每个错误码路径与每条 P0/P1 需求验收点均有对应单元/集成用例，阶段验收时以覆盖率报告与需求-用例映射表为准。
 - 核心模块覆盖率口径：`fim/app/...`、`fim/pkg/...`、`fim/internal/...` 全量语句覆盖率，按 **unit + 真实 MySQL integration** 合并统计（2026-12-18 最终复测：unit 单跑 86.18%，integration 53.88%，合并 **95.44% = 3122/3271 语句**，达到 ≥95% 门禁）。为保证 outbox 并发与 DLQ 恢复用例不受在线服务中继干扰，集成测试使用独立 MySQL 库（如 `fim_conversation_test`，避免与 systemd 服务共用 `fim_conversation`），并设置 `FIM_TEST_KAFKA_BROKERS` 打开真实 Kafka 用例。验证命令（WSL 内执行，MySQL 库可先 `CREATE DATABASE fim_conversation_test` 并授权给 `fim` 用户；DSN 变量从 `/etc/fim/conversation.env` 读取，勿在文档/日志中写明文密码）：
   - `GOMODCACHE=/mnt/d/go_project/gopath/pkg/mod GOPROXY=off go test -tags=unit -count=1 -covermode=atomic -coverpkg=fim/app/...,fim/pkg/...,fim/internal/... -coverprofile=build/cover_u_wsl.out ./test/unit/...`
@@ -40,7 +40,7 @@
 | cross-service | e2e | go test | `-tags=e2e -count=1 -timeout=10m ./test/e2e/...` | dir=test/e2e; files=1; tests=1; benchmarks=0 |
 | cross-service | regression | go test | `-tags=regression -count=1 -timeout=10m ./test/regression/...` | dir=test/regression; files=1; tests=1; benchmarks=0 |
 | web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=7; tests=70; benchmarks=0 |
-| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=3; tests=10; benchmarks=0 |
+| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=4; tests=12; benchmarks=0 |
 <!-- END:TEST_STRATEGY -->
 
 ## 错误码覆盖
