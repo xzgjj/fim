@@ -1,0 +1,124 @@
+package logic
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strconv"
+
+	"fim/app/auth/rpc/model"
+	authpb "fim/app/auth/rpc/pb"
+	"fim/pkg/errno"
+)
+
+// Logout marks the caller's device session as logged out, writes user.logout
+// and deletes the Redis session markers. It is idempotent for the device.
+func (s *Service) Logout(ctx context.Context, req *authpb.LogoutReq) (*authpb.LogoutResp, error) {
+	if req == nil || req.UserID <= 0 || req.DeviceID == "" {
+		return nil, errno.New(errno.InvalidParam, "")
+	}
+	now := s.now()
+	ev := s.newEvent(ctx, EventTypeUserLogout, userKey(uint64(req.UserID)), map[string]any{
+		"userId":   req.UserID,
+		"deviceId": req.DeviceID,
+	})
+	ids, err := s.opts.Store.LogoutSessionWithEvent(ctx, uint64(req.UserID), req.DeviceID, now, ev)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.deleteSessions(ctx, ids); err != nil {
+		return nil, err
+	}
+	return &authpb.LogoutResp{}, nil
+}
+
+// ListSessions lists active, unexpired sessions of the user.
+func (s *Service) ListSessions(ctx context.Context, req *authpb.ListSessionsReq) (*authpb.ListSessionsResp, error) {
+	if req == nil || req.UserID <= 0 {
+		return nil, errno.New(errno.InvalidParam, "")
+	}
+	sessions, err := s.opts.Store.ListActiveSessions(ctx, uint64(req.UserID), s.now())
+	if err != nil {
+		return nil, err
+	}
+	items := make([]authpb.SessionItem, 0, len(sessions))
+	for i := range sessions {
+		sess := sessions[i]
+		items = append(items, authpb.SessionItem{
+			DeviceID:     sess.DeviceID,
+			DeviceName:   sess.DeviceName,
+			IP:           sess.IP,
+			LastActiveAt: sess.LastActiveAt.UnixMilli(),
+			Current:      sess.DeviceID == req.CurrentDeviceID,
+		})
+	}
+	return &authpb.ListSessionsResp{Items: items}, nil
+}
+
+// KickSession revokes all active sessions of the target device.
+func (s *Service) KickSession(ctx context.Context, req *authpb.KickSessionReq) (*authpb.KickSessionResp, error) {
+	if req == nil || req.UserID <= 0 || req.TargetDeviceID == "" {
+		return nil, errno.New(errno.InvalidParam, "")
+	}
+	reason := req.Reason
+	if reason == "" {
+		reason = "kick"
+	}
+	now := s.now()
+	ev := s.newEvent(ctx, EventTypeSessionRevoked, userKey(uint64(req.UserID)), map[string]any{
+		"userId":   req.UserID,
+		"deviceId": req.TargetDeviceID,
+		"reason":   reason,
+	})
+	ids, err := s.opts.Store.RevokeSessionsWithEvent(ctx, uint64(req.UserID), req.TargetDeviceID, now, ev)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.deleteSessions(ctx, ids); err != nil {
+		return nil, err
+	}
+	return &authpb.KickSessionResp{}, nil
+}
+
+// CreateWsTicket issues a short-lived single-use WS ticket. Cache failure fails
+// closed with 80001 so a ticket can never bypass one-time semantics.
+func (s *Service) CreateWsTicket(ctx context.Context, req *authpb.CreateWsTicketReq) (*authpb.CreateWsTicketResp, error) {
+	if req == nil || req.UserID <= 0 || req.DeviceID == "" || req.SessionID <= 0 {
+		return nil, errno.New(errno.InvalidParam, "")
+	}
+	ticket, err := s.randomTicket()
+	if err != nil {
+		return nil, errno.Wrap(err)
+	}
+	value := userKey(uint64(req.UserID)) + ":" + req.DeviceID + ":" + strconv.FormatInt(req.SessionID, 10)
+	if err := s.opts.Cache.SetWsTicket(ctx, ticket, value, s.opts.WSTicketTTL); err != nil {
+		s.opts.Logger.Error("ws ticket cache set failed", slog.Any("error", err))
+		return nil, errno.New(errno.InternalError, "票据签发失败")
+	}
+	return &authpb.CreateWsTicketResp{
+		Ticket:    ticket,
+		ExpiresIn: int64(s.opts.WSTicketTTL.Seconds()),
+	}, nil
+}
+
+// CheckToken is the gateway fallback session check when Redis is unavailable.
+// Unknown sessions return valid=false without error.
+func (s *Service) CheckToken(ctx context.Context, req *authpb.CheckTokenReq) (*authpb.CheckTokenResp, error) {
+	if req == nil || req.SessionID <= 0 {
+		return nil, errno.New(errno.InvalidParam, "")
+	}
+	sess, err := s.opts.Store.SessionByID(ctx, uint64(req.SessionID))
+	if err != nil {
+		if errors.Is(err, model.ErrNotFound) {
+			return &authpb.CheckTokenResp{Valid: false}, nil
+		}
+		return nil, err
+	}
+	valid := sess.Status == model.SessionStatusActive && s.now().Before(sess.ExpiresAt)
+	return &authpb.CheckTokenResp{
+		Valid:     valid,
+		UserID:    int64(sess.UserID),
+		DeviceID:  sess.DeviceID,
+		ExpiresAt: sess.ExpiresAt.UnixMilli(),
+	}, nil
+}

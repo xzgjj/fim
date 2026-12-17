@@ -1,0 +1,58 @@
+// FIM Auth 服务接口契约（spec1-1）。
+// 传输层为 go-zero zRPC(gRPC)，消息体使用 JSON 编解码；字段名与 pb 包 json tag 保持一致。
+syntax = "proto3";
+
+package fim.auth;
+option go_package = "fim/app/auth/rpc/pb";
+
+service Auth {
+  rpc Register(RegisterReq) returns (RegisterResp);
+  rpc Login(LoginReq) returns (LoginResp);
+  rpc Refresh(RefreshReq) returns (RefreshResp);
+  rpc Logout(LogoutReq) returns (LogoutResp);
+  rpc ListSessions(ListSessionsReq) returns (ListSessionsResp);
+  rpc KickSession(KickSessionReq) returns (KickSessionResp);
+  rpc CreateWsTicket(CreateWsTicketReq) returns (CreateWsTicketResp);
+  rpc CheckToken(CheckTokenReq) returns (CheckTokenResp);
+  rpc BanAccount(BanAccountReq) returns (BanAccountResp);
+}
+
+// 全部响应携带业务信封 {code, message}；code=0 成功，非 0 见 docs 错误码表。
+message RegisterReq { string account = 1; string password = 2; string nickname = 3; }
+message RegisterResp { int32 code = 1; string message = 2; int64 userId = 3; }
+
+message LoginReq {
+  string account = 1; string password = 2; string deviceId = 3;
+  string deviceName = 4; string ip = 5; string userAgent = 6;
+}
+message UserInfo {
+  int64 userId = 1; string account = 2; string nickname = 3;
+  int64 avatarFileId = 4; string signature = 5; int32 gender = 6;
+}
+message LoginResp {
+  int32 code = 1; string message = 2;
+  string accessToken = 3; string refreshToken = 4; int64 expiresIn = 5;
+  UserInfo user = 6;
+}
+
+message RefreshReq { string refreshToken = 1; string deviceId = 2; string ip = 3; string userAgent = 4; }
+message RefreshResp { int32 code = 1; string message = 2; string accessToken = 3; string refreshToken = 4; int64 expiresIn = 5; }
+
+message LogoutReq { int64 userId = 1; string deviceId = 2; int64 sessionId = 3; }
+message LogoutResp { int32 code = 1; string message = 2; }
+
+message ListSessionsReq { int64 userId = 1; string currentDeviceId = 2; }
+message SessionItem { string deviceId = 1; string deviceName = 2; string ip = 3; int64 lastActiveAt = 4; bool current = 5; }
+message ListSessionsResp { int32 code = 1; string message = 2; repeated SessionItem items = 3; }
+
+message KickSessionReq { int64 userId = 1; string targetDeviceId = 2; string reason = 3; }
+message KickSessionResp { int32 code = 1; string message = 2; }
+
+message CreateWsTicketReq { int64 userId = 1; string deviceId = 2; int64 sessionId = 3; }
+message CreateWsTicketResp { int32 code = 1; string message = 2; string ticket = 3; int64 expiresIn = 4; }
+
+message CheckTokenReq { int64 sessionId = 1; }
+message CheckTokenResp { int32 code = 1; string message = 2; bool valid = 3; int64 userId = 4; string deviceId = 5; int64 expiresAt = 6; }
+
+message BanAccountReq { int64 userId = 1; int32 status = 2; string reason = 3; }
+message BanAccountResp { int32 code = 1; string message = 2; int32 revokedCount = 3; }
