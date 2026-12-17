@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 
-	"fim/app/gateway/config"
 	"fim/app/gateway/hub"
 	"github.com/gorilla/websocket"
 	"github.com/redis/go-redis/v9"
@@ -179,7 +178,7 @@ func dialWithHeader(u string, hdr http.Header) (*websocket.Conn, *http.Response,
 	return websocket.DefaultDialer.Dial(u, hdr)
 }
 
-func hubNew(cfg config.WSConfig) (*hub.Hub, error) {
+func hubNew(cfg gwcfg.WSConfig) (*hub.Hub, error) {
 	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
 	return hub.New(hub.Options{Config: cfg, Redis: rdb})
 }
@@ -212,7 +211,7 @@ func TestResponseDefaultMessageAndServerDefaultLogger(t *testing.T) {
 	}
 	key := testKey(t)
 	app, err := server.New(server.Options{
-		Config: config.Config{Name: "x"}, Auth: &fakes.GatewayAuth{}, Users: &fakes.GatewayUsers{},
+		Config: gwcfg.Config{Name: "x"}, Auth: &fakes.GatewayAuth{}, Users: &fakes.GatewayUsers{},
 		PublicKey: &key.PublicKey, Logger: nil,
 	})
 	if err != nil || app == nil {
