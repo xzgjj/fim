@@ -30,6 +30,7 @@ func TestIntegrationSendIdempotentConcurrentSeqAndOutbox(t *testing.T) {
 		clientID string
 		resp     *convpb.SendMessageResp
 	}
+	content := textBody(t, "hello")
 	var wg sync.WaitGroup
 	results := make(chan sendResult, workers)
 	errs := make(chan error, workers)
@@ -40,7 +41,7 @@ func TestIntegrationSendIdempotentConcurrentSeqAndOutbox(t *testing.T) {
 			resp, err := fx.svc.SendMessage(ctx, &convpb.SendMessageReq{
 				ConversationID: convID, SenderID: 1,
 				ClientMsgID: fmt.Sprintf("c-%d", i), MsgType: 1,
-				Content: textBody(t, "hello"),
+				Content: content,
 			})
 			if err != nil {
 				errs <- err

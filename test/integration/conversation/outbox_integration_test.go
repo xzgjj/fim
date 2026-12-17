@@ -29,6 +29,9 @@ func TestOutboxRelayKafkaOutageAndRecovery(t *testing.T) {
 	convID := createSingle(t, fx.svc, 1, 2)
 	key := fmt.Sprint(convID)
 
+	sender := newFlakySender()
+	sender.setDown(true)
+
 	// The send ACK only requires the DB transaction; Kafka being down must not
 	// block or fail message persistence.
 	sent := sendText(t, fx.svc, convID, 1, "outage-1", "during outage")
@@ -36,8 +39,6 @@ func TestOutboxRelayKafkaOutageAndRecovery(t *testing.T) {
 	row := loadOutboxRow(t, fx, "message.created", key)
 	mustTrue(t, row.Status == outbox.StatusPending && row.RetryCount == 0, "initial outbox=%+v", row)
 
-	sender := newFlakySender()
-	sender.setDown(true)
 	relayer := &outbox.Relayer{
 		DB: fx.db, Sender: sender, BatchSize: 10, MaxRetry: 3,
 		DLQTopic: "im.event.dlq", Logger: discardLogger(),
