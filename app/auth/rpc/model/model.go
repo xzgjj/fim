@@ -32,12 +32,12 @@ const (
 // Account is the auth_account row.
 type Account struct {
 	ID           uint64    `gorm:"primaryKey;column:id;autoIncrement:false"`
-	UserID       uint64    `gorm:"column:user_id"`
-	Account      string    `gorm:"column:account"`
-	PasswordHash string    `gorm:"column:password_hash"`
-	Status       int8      `gorm:"column:status"`
-	CreatedAt    time.Time `gorm:"column:created_at"`
-	UpdatedAt    time.Time `gorm:"column:updated_at"`
+	UserID       uint64    `gorm:"column:user_id;not null;uniqueIndex:uk_user_id"`
+	Account      string    `gorm:"column:account;type:varchar(64);not null;uniqueIndex:uk_account"`
+	PasswordHash string    `gorm:"column:password_hash;type:varchar(100);not null"`
+	Status       int8      `gorm:"column:status;not null;default:2"`
+	CreatedAt    time.Time `gorm:"column:created_at;type:datetime(3);not null"`
+	UpdatedAt    time.Time `gorm:"column:updated_at;type:datetime(3);not null"`
 }
 
 // TableName pins the auth_account table.
@@ -46,17 +46,17 @@ func (Account) TableName() string { return "auth_account" }
 // Session is the auth_session row.
 type Session struct {
 	ID               uint64    `gorm:"primaryKey;column:id;autoIncrement:false"`
-	UserID           uint64    `gorm:"column:user_id"`
-	DeviceID         string    `gorm:"column:device_id"`
-	DeviceName       string    `gorm:"column:device_name"`
-	IP               string    `gorm:"column:ip"`
-	UserAgent        string    `gorm:"column:user_agent"`
-	RefreshTokenHash string    `gorm:"column:refresh_token_hash"`
-	ExpiresAt        time.Time `gorm:"column:expires_at"`
-	Status           int8      `gorm:"column:status"`
-	LastActiveAt     time.Time `gorm:"column:last_active_at"`
-	CreatedAt        time.Time `gorm:"column:created_at"`
-	UpdatedAt        time.Time `gorm:"column:updated_at"`
+	UserID           uint64    `gorm:"column:user_id;not null;index:idx_user_device_status,priority:1"`
+	DeviceID         string    `gorm:"column:device_id;type:varchar(64);not null;index:idx_user_device_status,priority:2"`
+	DeviceName       string    `gorm:"column:device_name;type:varchar(128);not null;default:''"`
+	IP               string    `gorm:"column:ip;type:varchar(64);not null;default:''"`
+	UserAgent        string    `gorm:"column:user_agent;type:varchar(255);not null;default:''"`
+	RefreshTokenHash string    `gorm:"column:refresh_token_hash;type:char(64);not null"`
+	ExpiresAt        time.Time `gorm:"column:expires_at;type:datetime(3);not null;index:idx_expires_at"`
+	Status           int8      `gorm:"column:status;not null;default:0;index:idx_user_device_status,priority:3"`
+	LastActiveAt     time.Time `gorm:"column:last_active_at;type:datetime(3);not null"`
+	CreatedAt        time.Time `gorm:"column:created_at;type:datetime(3);not null"`
+	UpdatedAt        time.Time `gorm:"column:updated_at;type:datetime(3);not null"`
 }
 
 // TableName pins the auth_session table.
