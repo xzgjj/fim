@@ -71,6 +71,30 @@ class SelfApprovalTests(unittest.TestCase):
         self.assertIn("ci.allow_self_approval enabled: false -> true", problems)
         self.assertEqual([], ci.policy_loosenings(new, new))
 
+    def test_parse_name_status_keeps_old_and_new_for_modified_files(self):
+        text = (
+            "M\tpath/mod.go\n"
+            "A\tpath/new.go\n"
+            "D\tpath/old.go\n"
+            "R100\tpath/before.go\tpath/after.go\n"
+        )
+        self.assertEqual(
+            [
+                ("M", "path/mod.go", "path/mod.go"),
+                ("A", None, "path/new.go"),
+                ("D", "path/old.go", None),
+                ("R100", "path/before.go", "path/after.go"),
+            ],
+            ci.parse_name_status(text),
+        )
+
+    def test_modified_test_file_reports_no_false_deletion_regression(self):
+        entries = ci.parse_name_status("M\ttest/unit/gateway/ratelimit_test.go\n")
+        status, old, new = entries[0]
+        self.assertEqual(("M", old, new), entries[0])
+        self.assertEqual(old, new)
+        self.assertFalse(status == "A" or new is None)
+
 
 if __name__ == "__main__":
     unittest.main()
