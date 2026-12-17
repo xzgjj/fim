@@ -1,0 +1,26 @@
+name: tmp-create-pr
+
+on:
+  push:
+    branches:
+      - tmp/bot-create-pr
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  create-pr-as-automation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create PR from chore/wsl2-coverage-log-rules
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh pr create \
+            --repo xzgjj/fim \
+            --base main \
+            --head chore/wsl2-coverage-log-rules \
+            --title "chore: switch to WSL2 deployment, add coverage policy and log rules" \
+            --body "test coverage strategy to docs/testing.md (core module unit coverage >= 95%); switch deployment baseline from Docker to WSL2 Ubuntu-26.04 native systemd; update .gitignore log placeholder rules. Checks: gen_testing.py --check, ci.py docs."
