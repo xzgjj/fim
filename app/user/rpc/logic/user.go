@@ -70,21 +70,6 @@ func (s *Service) GetUser(ctx context.Context, req *userpb.GetUserReq) (*userpb.
 	return &userpb.GetUserResp{User: toDTO(u)}, nil
 }
 
-// ListFriendIDs returns accepted friend ids. M2 has no friend tables yet (they
-// arrive in spec3-1), so the contract returns an empty list for valid users.
-func (s *Service) ListFriendIDs(ctx context.Context, req *userpb.ListFriendIDsReq) (*userpb.ListFriendIDsResp, error) {
-	if req == nil || req.UserID <= 0 {
-		return nil, errno.New(errno.InvalidParam, "")
-	}
-	if _, err := s.opts.Store.Get(ctx, uint64(req.UserID)); err != nil {
-		if errors.Is(err, model.ErrNotFound) {
-			return nil, errno.New(errno.UserNotFound, "")
-		}
-		return nil, s.logInternal("ListFriendIDs", err)
-	}
-	return &userpb.ListFriendIDsResp{UserIDs: []int64{}}, nil
-}
-
 // UpdateUser applies optional profile fields and returns the updated profile.
 func (s *Service) UpdateUser(ctx context.Context, req *userpb.UpdateUserReq) (*userpb.UpdateUserResp, error) {
 	if req == nil || req.UserID <= 0 {

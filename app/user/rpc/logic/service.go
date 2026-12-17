@@ -4,26 +4,39 @@ package logic
 import (
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"fim/app/user/rpc/model"
 )
 
 // Options configures a Service.
 type Options struct {
-	Store        model.Store
-	NicknameMin  int
-	NicknameMax  int
-	SignatureMax int
-	AvatarMax    int64
-	Now          func() time.Time
-	Logger       *slog.Logger
+	Store            model.Store
+	Social           model.SocialStore
+	Redis            redis.Cmdable
+	NicknameMin      int
+	NicknameMax      int
+	SignatureMax     int
+	AvatarMax        int64
+	SearchMax        int
+	PageMax          int
+	FriendMessageMax int
+	FriendRequestTTL time.Duration
+	ConsumedDedupTTL time.Duration
+	Producer         string
+	IDs              func() int64
+	Now              func() time.Time
+	Logger           *slog.Logger
 }
 
 // Service implements userpb.UserServer.
 type Service struct {
-	opts Options
-	now  func() time.Time
+	opts  Options
+	now   func() time.Time
+	idSeq atomic.Int64
 }
 
 // New validates options and builds a Service.
@@ -43,5 +56,41 @@ func New(opts Options) (*Service, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Service{opts: opts, now: opts.Now}, nil
+	if opts.Social == nil {
+		if social, ok := opts.Store.(model.SocialStore); ok {
+			opts.Social = social
+		}
+	}
+	applySocialDefaults(&opts)
+	svc := &Service{opts: opts, now: opts.Now}
+	svc.idSeq.Store(opts.Now().UnixMilli() << 20)
+	return svc, nil
+}
+
+func applySocialDefaults(opts *Options) {
+	if opts.SearchMax <= 0 {
+		opts.SearchMax = 20
+	}
+	if opts.PageMax <= 0 {
+		opts.PageMax = 50
+	}
+	if opts.FriendMessageMax <= 0 {
+		opts.FriendMessageMax = 200
+	}
+	if opts.FriendRequestTTL <= 0 {
+		opts.FriendRequestTTL = 7 * 24 * time.Hour
+	}
+	if opts.ConsumedDedupTTL <= 0 {
+		opts.ConsumedDedupTTL = 72 * time.Hour
+	}
+	if opts.Producer == "" {
+		opts.Producer = "user"
+	}
+}
+
+func (s *Service) nextID() int64 {
+	if s.opts.IDs != nil {
+		return s.opts.IDs()
+	}
+	return s.idSeq.Add(1)
 }
