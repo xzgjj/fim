@@ -25,7 +25,9 @@ func TestMemoryLimiterFallbackWindows(t *testing.T) {
 		"login:ip": {Limit: 2, Window: time.Minute},
 	}, quietLogger(), clock)
 	ctx := context.Background()
-	if !limiter.Allow(ctx, "login:ip", "1.1.1.1") || !limiter.Allow(ctx, "login:ip", "1.1.1.1") {
+	first := limiter.Allow(ctx, "login:ip", "1.1.1.1")
+	second := limiter.Allow(ctx, "login:ip", "1.1.1.1")
+	if !first || !second {
 		t.Fatal("first two requests should pass")
 	}
 	if limiter.Allow(ctx, "login:ip", "1.1.1.1") {
@@ -51,7 +53,9 @@ func TestRedisLimiterAndDegradeOnFailure(t *testing.T) {
 		"api:user": {Limit: 2, Window: time.Minute},
 	}, quietLogger(), time.Now)
 	ctx := context.Background()
-	if !limiter.Allow(ctx, "api:user", "42") || !limiter.Allow(ctx, "api:user", "42") {
+	first := limiter.Allow(ctx, "api:user", "42")
+	second := limiter.Allow(ctx, "api:user", "42")
+	if !first || !second {
 		t.Fatal("first two redis calls should pass")
 	}
 	if limiter.Allow(ctx, "api:user", "42") {
@@ -90,7 +94,9 @@ func TestMemoryLimiterEvictsExpiredEntries(t *testing.T) {
 func TestBucket(t *testing.T) {
 	now := time.Unix(0, 0)
 	b := ratelimit.NewBucketWithClock(2, 2, func() time.Time { return now })
-	if !b.Allow() || !b.Allow() {
+	first := b.Allow()
+	second := b.Allow()
+	if !first || !second {
 		t.Fatal("burst tokens should be available initially")
 	}
 	if b.Allow() {
@@ -104,7 +110,10 @@ func TestBucket(t *testing.T) {
 		t.Fatal("only one token should have been refilled")
 	}
 	now = now.Add(time.Hour)
-	if !b.Allow() || !b.Allow() || b.Allow() {
+	first = b.Allow()
+	second = b.Allow()
+	third := b.Allow()
+	if !first || !second || third {
 		t.Fatal("refill must be capped at burst size")
 	}
 	if ratelimit.NewBucket(0, 5).Allow() || ratelimit.NewBucket(5, 0).Allow() {
