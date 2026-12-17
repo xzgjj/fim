@@ -403,3 +403,86 @@ func assertNoPresenceFrame(t *testing.T, c *websocket.Conn, dur time.Duration) {
 		}
 	}
 }
+
+func TestPresenceMultiInstanceSharedRedis(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	prod := &intProducer{ch: make(chan push.Message, 16)}
+	newPresence := func(selfID string) *push.Presence {
+		p, err := push.NewPresence(push.PresenceOptions{
+			Redis: rdb, Producer: prod, SelfID: selfID, Debounce: 20 * time.Millisecond,
+			TTL: time.Minute, ScanCount: 10, Timeout: time.Second, Logger: logger,
+		})
+		intNoErr(t, err, "presence "+selfID)
+		t.Cleanup(p.Stop)
+		return p
+	}
+	presenceA := newPresence("gw-a")
+	presenceB := newPresence("gw-b")
+	gwA := newIntGateway(t, mr, rdb, "gw-a", &intConvClient{}, presenceA)
+	gwB := newIntGateway(t, mr, rdb, "gw-b", &intConvClient{}, presenceB)
+	connA := gwA.connect(t, "multi-t-a", 42, "d42a", 301)
+	connB := gwB.connect(t, "multi-t-b", 42, "d42b", 302)
+	waitConnRegistered(t, rdb, 42, "d42a")
+	waitConnRegistered(t, rdb, 42, "d42b")
+
+	waitPresenceEvent(t, prod.ch, "presence.online", 42, 2)
+	st, err := presenceA.Query(context.Background(), 42, 42, nil)
+	intNoErr(t, err, "presence query both online")
+	intMust(t, st.Online, "expected online across two gateway instances: %+v", st)
+
+	// Closing the device on gw-a must keep the user online because gw-b still
+	// holds d42b in shared Redis.
+	_ = connA.Close()
+	waitConnRemoved(t, rdb, 42, "d42a")
+	time.Sleep(120 * time.Millisecond)
+	st, err = presenceB.Query(context.Background(), 42, 42, nil)
+	intNoErr(t, err, "presence query after one instance closes")
+	intMust(t, st.Online, "user went offline while another instance still connected: %+v", st)
+
+	_ = connB.Close()
+	waitConnRemoved(t, rdb, 42, "d42b")
+	waitPresenceEvent(t, prod.ch, "presence.offline", 42, 0)
+	st, err = presenceA.Query(context.Background(), 42, 42, nil)
+	intNoErr(t, err, "presence query offline")
+	intMust(t, !st.Online, "expected offline after last instance closes: %+v", st)
+}
+
+func waitPresenceEvent(t *testing.T, ch <-chan push.Message, eventType string, uid int64, minDevices int) {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case ev := <-ch:
+			if isPresenceEvent(ev, eventType, uid, minDevices) {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for multi-instance %s", eventType)
+		}
+	}
+}
+
+func isPresenceEvent(ev push.Message, eventType string, uid int64, minDevices int) bool {
+	var env push.Envelope
+	var payload push.PresenceEventPayload
+	if json.Unmarshal(ev.Value, &env) != nil || json.Unmarshal(env.Payload, &payload) != nil {
+		return false
+	}
+	return env.EventType == eventType && payload.UserID == uid && len(payload.Devices) >= minDevices
+}
+
+func waitConnRemoved(t *testing.T, rdb *redis.Client, uid int64, device string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ok, err := rdb.Exists(context.Background(), redisx.ConnKey(uid, device)).Result()
+		if err == nil && ok == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("conn %d/%s still registered", uid, device)
+}
