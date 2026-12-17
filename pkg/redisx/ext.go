@@ -34,7 +34,11 @@ func ConnPrefix(userID int64) string {
 
 // ConvLastGet returns the cached last_seq when present.
 func ConvLastGet(ctx context.Context, rdb redis.Cmdable, conversationID int64) (int64, bool, error) {
-	raw, err := rdb.Get(ctx, ConvLastKey(conversationID)).Result()
+	return getInt64Key(ctx, rdb, ConvLastKey(conversationID))
+}
+
+func getInt64Key(ctx context.Context, rdb redis.Cmdable, key string) (int64, bool, error) {
+	raw, err := rdb.Get(ctx, key).Result()
 	if err == redis.Nil {
 		return 0, false, nil
 	}
@@ -71,18 +75,7 @@ func SetPresence(ctx context.Context, rdb redis.Cmdable, userID int64, at time.T
 
 // GetPresence reads im:presence:{userId}; the bool is false when absent.
 func GetPresence(ctx context.Context, rdb redis.Cmdable, userID int64) (int64, bool, error) {
-	raw, err := rdb.Get(ctx, PresenceKey(userID)).Result()
-	if err == redis.Nil {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, err
-	}
-	n, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return 0, false, err
-	}
-	return n, true, nil
+	return getInt64Key(ctx, rdb, PresenceKey(userID))
 }
 
 // DeviceConn is one device entry parsed from im:conn:{uid}:{deviceId}.

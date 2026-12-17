@@ -24,6 +24,8 @@ type App struct {
 	rdb       redis.Cmdable
 	auth      AuthClient
 	users     UserClient
+	conv      ConversationClient
+	presence  PresenceQuerier
 	pubKey    *rsa.PublicKey
 	logger    *slog.Logger
 	limiter   *ratelimit.Limiter
@@ -54,7 +56,8 @@ func New(opts Options) (*App, error) {
 	}
 	return &App{
 		cfg: opts.Config, rdb: opts.Redis, auth: opts.Auth, users: opts.Users,
-		pubKey: opts.PublicKey, logger: opts.Logger, limiter: opts.Limiter, now: opts.Now,
+		conv: opts.Conv, presence: opts.Presence, pubKey: opts.PublicKey,
+		logger: opts.Logger, limiter: opts.Limiter, now: opts.Now,
 		wsHandler: opts.WSHandler,
 	}, nil
 }
@@ -73,6 +76,17 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodGet, "/api/v1/users/me", true, a.handleGetMe},
 		{http.MethodPut, "/api/v1/users/me", true, a.handleUpdateMe},
 		{http.MethodGet, "/api/v1/users/{id}", true, a.handleGetUser},
+		{http.MethodGet, "/api/v1/users/{id}/presence", true, a.handleGetPresence},
+		{http.MethodGet, "/api/v1/conversations", true, a.handleListConversations},
+		{http.MethodPost, "/api/v1/conversations/single", true, a.handleCreateSingleConversation},
+		{http.MethodPost, "/api/v1/conversations/sync", true, a.handleSyncMessages},
+		{http.MethodGet, "/api/v1/conversations/{id}/messages", true, a.handleListMessages},
+		{http.MethodPost, "/api/v1/conversations/{id}/messages", true, a.handleSendMessageREST},
+		{http.MethodPost, "/api/v1/conversations/{id}/read", true, a.handleMarkRead},
+		{http.MethodPut, "/api/v1/conversations/{id}/pin", true, a.handlePinConversation},
+		{http.MethodDelete, "/api/v1/conversations/{id}", true, a.handleDeleteConversation},
+		{http.MethodPost, "/api/v1/messages/{id}/recall", true, a.handleRecallMessageREST},
+		{http.MethodGet, "/api/v1/messages/{id}", true, a.handleGetMessageREST},
 	}
 	if a.wsHandler != nil {
 		routes = append(routes, routeEntry{http.MethodGet, "/ws", false, a.wsHandler.ServeHTTP})

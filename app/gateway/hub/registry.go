@@ -105,6 +105,12 @@ func (r *registry) count() int {
 	return total
 }
 
+func (r *registry) userCount() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.users)
+}
+
 func (r *registry) devices(userID int64) []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

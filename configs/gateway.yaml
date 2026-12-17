@@ -23,6 +23,40 @@ UserRPC:
     - 127.0.0.1:9091
   Timeout: 2s
 
+ConversationRPC:
+  Endpoints:
+    - 127.0.0.1:9093
+  Timeout: 2s
+
+GatewayRPC:
+  ListenOn: 127.0.0.1:9094
+  Timeout: 2s
+  Peers: {} # 多网关部署时按 gatewayId: endpoint 填写，例如 gateway-2: 10.0.0.2:9094
+
+Kafka:
+  Brokers:
+    - 127.0.0.1:9092
+  Topics:
+    - im.message
+    - im.event.conversation
+    - im.event.auth
+    - im.event.presence
+  DLQTopic: im.event.dlq
+  Consumer:
+    Group: gateway-push
+    Batch: 50
+    Retry: 3
+    Timeout: 5s
+    RetryBackoff: 100ms
+
+Push:
+  DedupTTL: 24h
+  ScanCount: 100
+
+Presence:
+  Debounce: 100ms
+  TTL: 2m
+
 JWT:
   PublicKeyPath: "" # 本地可用环境变量 FIM_GATEWAY_JWT_PUBLIC_KEY 指定
   AccessTokenTTL: 15m

@@ -15,18 +15,59 @@ import (
 
 // Config is the gateway service configuration.
 type Config struct {
-	Name      string
-	Host      string
-	Port      int
-	Timeout   int64 // go-zero rest timeout in milliseconds
-	Log       LogConfig
-	Redis     RedisConfig
-	AuthRPC   RPCClientConfig
-	UserRPC   RPCClientConfig
-	JWT       JWTConfig
-	HTTP      HTTPConfig
-	RateLimit RateLimitConfig
-	WS        WSConfig
+	Name            string
+	Host            string
+	Port            int
+	Timeout         int64 // go-zero rest timeout in milliseconds
+	Log             LogConfig
+	Redis           RedisConfig
+	AuthRPC         RPCClientConfig
+	UserRPC         RPCClientConfig
+	ConversationRPC RPCClientConfig
+	GatewayRPC      GatewayRPCConfig
+	Kafka           KafkaConfig
+	Push            PushConfig
+	Presence        PresenceConfig
+	JWT             JWTConfig
+	HTTP            HTTPConfig
+	RateLimit       RateLimitConfig
+	WS              WSConfig
+}
+
+// GatewayRPCConfig configures the internal PushRPC server and peer endpoints.
+type GatewayRPCConfig struct {
+	ListenOn string
+	Timeout  time.Duration
+	Peers    map[string]string
+}
+
+// KafkaConfig holds gateway-push consumer settings and topic lists.
+type KafkaConfig struct {
+	Brokers  []string
+	Topics   []string
+	DLQTopic string
+	Consumer KafkaConsumerConfig
+}
+
+// KafkaConsumerConfig mirrors spec2-2 kafka.consumer.* settings.
+type KafkaConsumerConfig struct {
+	Group        string
+	Batch        int
+	Retry        int
+	Timeout      time.Duration
+	RetryBackoff time.Duration
+}
+
+// PushConfig holds dedup TTL and Redis SCAN batch size.
+type PushConfig struct {
+	DedupTTL  time.Duration
+	ScanCount int64
+}
+
+// PresenceConfig holds debounce and presence TTL settings.
+type PresenceConfig struct {
+	Debounce time.Duration
+	TTL      time.Duration
 }
 
 // LogConfig controls structured logging.
@@ -116,6 +157,12 @@ func (c *Config) ApplyEnv(lookup func(string) string) {
 	if v := lookup("FIM_GATEWAY_WS_INSTANCE_ID"); v != "" {
 		c.WS.InstanceID = v
 	}
+	if v := lookup("FIM_CONVERSATION_RPC_ENDPOINTS"); v != "" {
+		c.ConversationRPC.Endpoints = strings.Split(v, ",")
+	}
+	if v := lookup("FIM_KAFKA_BROKERS"); v != "" {
+		c.Kafka.Brokers = strings.Split(v, ",")
+	}
 	if v := lookup("FIM_LOG_LEVEL"); v != "" {
 		c.Log.Level = v
 	}
@@ -138,6 +185,7 @@ func (c *Config) Rules() map[string]ratelimit.Rule {
 func (c *Config) Check() error {
 	problems := c.checkTransport()
 	problems = append(problems, c.checkWS()...)
+	problems = append(problems, c.checkPush()...)
 	if len(problems) > 0 {
 		return errors.New("gateway config invalid: " + strings.Join(problems, "; "))
 	}
@@ -177,6 +225,30 @@ func (c *Config) checkWS() []string {
 	}
 	if c.WS.InstanceID == "" || strings.TrimSpace(c.WS.InstanceID) != c.WS.InstanceID {
 		problems = append(problems, "ws instanceId is required without surrounding spaces")
+	}
+	return problems
+}
+
+func (c *Config) checkPush() []string {
+	var problems []string
+	if len(c.ConversationRPC.Endpoints) == 0 {
+		problems = append(problems, "conversation rpc endpoints are required")
+	}
+	if c.GatewayRPC.ListenOn == "" || c.GatewayRPC.Timeout <= 0 {
+		problems = append(problems, "gateway rpc listenOn and timeout are required")
+	}
+	if len(c.Kafka.Brokers) == 0 || len(c.Kafka.Topics) == 0 || c.Kafka.DLQTopic == "" {
+		problems = append(problems, "kafka brokers/topics/dlqTopic are required")
+	}
+	kc := c.Kafka.Consumer
+	if kc.Group == "" || kc.Batch <= 0 || kc.Retry < 0 || kc.Timeout <= 0 {
+		problems = append(problems, "kafka consumer group/batch/retry/timeout are required")
+	}
+	if c.Push.DedupTTL <= 0 || c.Push.ScanCount <= 0 {
+		problems = append(problems, "push dedupTTL and scanCount must be positive")
+	}
+	if c.Presence.Debounce <= 0 || c.Presence.TTL <= 0 {
+		problems = append(problems, "presence debounce and ttl must be positive")
 	}
 	return problems
 }

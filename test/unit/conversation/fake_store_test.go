@@ -310,6 +310,7 @@ func (s *memStore) EnqueueOutbox(_ context.Context, ev outbox.Event) error {
 
 // fakeCache implements logic.Cache and records calls.
 type fakeCache struct {
+	mu      sync.Mutex
 	lastSeq map[uint64]int64
 	deleted []uint64
 	failGet bool
@@ -318,6 +319,8 @@ type fakeCache struct {
 func newFakeCache() *fakeCache { return &fakeCache{lastSeq: map[uint64]int64{}} }
 
 func (c *fakeCache) GetLastSeq(_ context.Context, id uint64) (int64, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.failGet {
 		return 0, false, errors.New("redis down")
 	}
@@ -326,14 +329,24 @@ func (c *fakeCache) GetLastSeq(_ context.Context, id uint64) (int64, bool, error
 }
 
 func (c *fakeCache) SetLastSeq(_ context.Context, id, seq int64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.lastSeq[uint64(id)] = seq
 	return nil
 }
 
 func (c *fakeCache) DelLastSeq(_ context.Context, id uint64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	delete(c.lastSeq, id)
 	c.deleted = append(c.deleted, id)
 	return nil
+}
+
+func (c *fakeCache) setLastSeq(id, seq int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.lastSeq[uint64(id)] = seq
 }
 
 type fakeIDs struct{ next int64 }

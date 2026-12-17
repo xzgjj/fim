@@ -67,6 +67,9 @@ func (s *contractUserServer) GetUser(context.Context, *userpb.GetUserReq) (*user
 func (s *contractUserServer) UpdateUser(context.Context, *userpb.UpdateUserReq) (*userpb.UpdateUserResp, error) {
 	return &userpb.UpdateUserResp{}, s.err
 }
+func (s *contractUserServer) ListFriendIDs(context.Context, *userpb.ListFriendIDsReq) (*userpb.ListFriendIDsResp, error) {
+	return &userpb.ListFriendIDsResp{UserIDs: []int64{}}, s.err
+}
 
 func TestRPCDescriptorRegistrationAndEnvelopes(t *testing.T) {
 	areg := &contractRegistrar{}
@@ -76,7 +79,7 @@ func TestRPCDescriptorRegistrationAndEnvelopes(t *testing.T) {
 	}
 	ureg := &contractRegistrar{}
 	userpb.RegisterUserServer(ureg, &contractUserServer{})
-	if ureg.desc == nil || ureg.desc.ServiceName != "fim.user.User" || len(ureg.desc.Methods) != 3 {
+	if ureg.desc == nil || ureg.desc.ServiceName != "fim.user.User" || len(ureg.desc.Methods) != 4 {
 		t.Fatalf("unexpected user desc: %+v", ureg.desc)
 	}
 	envs := []rpcx.Envelope{

@@ -55,10 +55,12 @@ func (p *Producer) Close() error {
 
 // Message is one consumed record plus the handle needed for manual commit.
 type Message struct {
-	Topic string
-	Key   string
-	Value []byte
-	raw   kafkago.Message
+	Topic     string
+	Key       string
+	Value     []byte
+	Partition int
+	Offset    int64
+	raw       kafkago.Message
 }
 
 // Consumer reads from a Kafka consumer group with manual offset commits.
@@ -88,7 +90,7 @@ func (c *Consumer) Fetch(ctx context.Context) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	return Message{Topic: m.Topic, Key: string(m.Key), Value: m.Value, raw: m}, nil
+	return Message{Topic: m.Topic, Key: string(m.Key), Value: m.Value, Partition: m.Partition, Offset: m.Offset, raw: m}, nil
 }
 
 // Commit marks the record processed.
@@ -97,6 +99,14 @@ func (c *Consumer) Commit(ctx context.Context, m Message) error {
 		return errors.New("kafka: consumer not configured")
 	}
 	return c.reader.CommitMessages(ctx, m.raw)
+}
+
+// CommitOffset commits one consumed offset for a topic/partition.
+func (c *Consumer) CommitOffset(ctx context.Context, topic string, partition int, offset int64) error {
+	if c == nil || c.reader == nil {
+		return errors.New("kafka: consumer not configured")
+	}
+	return c.reader.CommitMessages(ctx, kafkago.Message{Topic: topic, Partition: partition, Offset: offset})
 }
 
 // Close closes the group reader.

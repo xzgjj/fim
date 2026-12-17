@@ -11,6 +11,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	authpb "fim/app/auth/rpc/pb"
+	convpb "fim/app/conversation/rpc/pb"
 	"fim/app/gateway/config"
 	userpb "fim/app/user/rpc/pb"
 	"fim/pkg/ratelimit"
@@ -35,12 +36,40 @@ type UserClient interface {
 	UpdateUser(ctx context.Context, req *userpb.UpdateUserReq) (*userpb.UpdateUserResp, error)
 }
 
+// ConversationClient is the conversation RPC surface consumed by gateway.
+type ConversationClient interface {
+	SendMessage(ctx context.Context, req *convpb.SendMessageReq) (*convpb.SendMessageResp, error)
+	RecallMessage(ctx context.Context, req *convpb.RecallMessageReq) (*convpb.RecallMessageResp, error)
+	MarkRead(ctx context.Context, req *convpb.MarkReadReq) (*convpb.MarkReadResp, error)
+	SyncMessages(ctx context.Context, req *convpb.SyncMessagesReq) (*convpb.SyncMessagesResp, error)
+	ListMessages(ctx context.Context, req *convpb.ListMessagesReq) (*convpb.ListMessagesResp, error)
+	ListConversations(ctx context.Context, req *convpb.ListConversationsReq) (*convpb.ListConversationsResp, error)
+	CreateSingleConversation(ctx context.Context, req *convpb.CreateSingleConversationReq) (*convpb.CreateSingleConversationResp, error)
+	PinConversation(ctx context.Context, req *convpb.PinConversationReq) (*convpb.PinConversationResp, error)
+	DeleteConversation(ctx context.Context, req *convpb.DeleteConversationReq) (*convpb.DeleteConversationResp, error)
+	GetMessage(ctx context.Context, req *convpb.GetMessageReq) (*convpb.GetMessageResp, error)
+}
+
+// PresenceState is the REST presence projection.
+type PresenceState struct {
+	UserID       int64 `json:"userId"`
+	Online       bool  `json:"online"`
+	LastActiveAt int64 `json:"lastActiveAt"`
+}
+
+// PresenceQuerier resolves presence for REST (friend-gated).
+type PresenceQuerier interface {
+	QueryPresence(ctx context.Context, callerID, targetID int64) (PresenceState, error)
+}
+
 // Options carries the dependencies needed to build the gateway app.
 type Options struct {
 	Config    config.Config
 	Redis     redis.Cmdable
 	Auth      AuthClient
 	Users     UserClient
+	Conv      ConversationClient
+	Presence  PresenceQuerier
 	PublicKey *rsa.PublicKey
 	Logger    *slog.Logger
 	Limiter   *ratelimit.Limiter
