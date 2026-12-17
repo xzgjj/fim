@@ -149,12 +149,16 @@ func TestSendMessageBlockedAndGroupPermissions(t *testing.T) {
 	wantCode(t, svcGroupSend(svc, 20, 1, "g1"), errno.MemberMuted)
 	groups.err = errno.New(errno.GroupMuteAll, "")
 	wantCode(t, svcGroupSend(svc, 20, 1, "g2"), errno.GroupMuteAll)
+	groups.err = errno.New(errno.GroupDisbanded, "群已解散或已封禁")
+	disbandedErr := svcGroupSend(svc, 20, 1, "g-disbanded")
+	wantCode(t, disbandedErr, errno.GroupDisbanded)
+	require(t, errno.CodeOf(disbandedErr) == 50003, "GroupDisbanded numeric code=%d", errno.CodeOf(disbandedErr))
 	groups.err = nil
 	if err := svcGroupSend(svc, 20, 1, "g3"); err != nil {
 		t.Fatalf("group send should succeed: %v", err)
 	}
-	if groups.calls != 3 {
-		t.Fatalf("group permission calls=%d want 3", groups.calls)
+	if groups.calls != 4 {
+		t.Fatalf("group permission calls=%d want 4", groups.calls)
 	}
 	// Group messages must not reactivate left members.
 	noGroupSvc, st2, _, clock2 := newService(t, nil)
