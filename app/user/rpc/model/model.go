@@ -24,15 +24,15 @@ const (
 // User is the gorm projection of fim_user.user.
 type User struct {
 	ID           uint64         `gorm:"primaryKey;column:id"`
-	Account      string         `gorm:"column:account"`
-	Nickname     string         `gorm:"column:nickname"`
-	AvatarFileID uint64         `gorm:"column:avatar_file_id"`
-	Signature    string         `gorm:"column:signature"`
-	Gender       int8           `gorm:"column:gender"`
-	Status       int8           `gorm:"column:status"`
-	CreatedAt    time.Time      `gorm:"column:created_at"`
-	UpdatedAt    time.Time      `gorm:"column:updated_at"`
-	DeletedAt    gorm.DeletedAt `gorm:"column:deleted_at;index"`
+	Account      string         `gorm:"column:account;type:varchar(64);not null;uniqueIndex:uk_account"`
+	Nickname     string         `gorm:"column:nickname;type:varchar(64);not null;default:''"`
+	AvatarFileID uint64         `gorm:"column:avatar_file_id;not null;default:0"`
+	Signature    string         `gorm:"column:signature;type:varchar(255);not null;default:''"`
+	Gender       int8           `gorm:"column:gender;not null;default:0"`
+	Status       int8           `gorm:"column:status;not null;default:0;index:idx_status"`
+	CreatedAt    time.Time      `gorm:"column:created_at;type:datetime(3);not null"`
+	UpdatedAt    time.Time      `gorm:"column:updated_at;type:datetime(3);not null"`
+	DeletedAt    gorm.DeletedAt `gorm:"column:deleted_at;type:datetime(3);index"`
 }
 
 // TableName pins the physical table name.
