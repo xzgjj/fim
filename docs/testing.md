@@ -9,28 +9,33 @@
 - 计数口径：`files` = `*_test.go` 文件数；`tests` = `func TestXxx(` 数量；`benchmarks` = `func BenchmarkXxx(` 数量。
 - 新增/调整策略行或测试后，运行 `python3 scripts/gen_testing.py` 重新生成；CI 通过 `python3 scripts/gen_testing.py --check` 校验是否已同步。
 - 测试覆盖策略：依据 `docs/研究/fim需求拆解与交付对标.md` 生成基础测试用例，明确本阶段的单元测试（unit）与集成测试（integration）覆盖目标——核心模块覆盖率不低于 95%，且每个错误码路径与每条 P0/P1 需求验收点均有对应单元/集成用例，阶段验收时以覆盖率报告与需求-用例映射表为准。
+- 核心模块覆盖率口径：`fim/app/...`、`fim/pkg/...`、`fim/internal/...` 全量语句覆盖率，按 **unit + 真实 MySQL integration** 合并统计（当前 `-tags=unit` 单跑约 78%，合并真实 MySQL 持久化用例后达标）。验证命令（WSL 内执行，MySQL 库可用 `deploy/wsl/setup.sh` 初始化）：
+  - `GOMODCACHE=/mnt/d/go_project/gopath/pkg/mod GOPROXY=off go test -tags=unit -count=1 -covermode=atomic -coverpkg=fim/app/...,fim/pkg/...,fim/internal/... -coverprofile=build/cover_u_wsl.out ./test/unit/...`
+  - `FIM_TEST_MYSQL_DSN='fim:<pw>@tcp(127.0.0.1:3306)/fim_auth?charset=utf8mb4&parseTime=True&loc=Local' GOMODCACHE=/mnt/d/go_project/gopath/pkg/mod GOPROXY=off go test -tags=integration -count=1 -covermode=atomic -coverpkg=fim/app/...,fim/pkg/...,fim/internal/... -coverprofile=build/cover_int.out ./test/integration/...`
+  - `python scripts/coverage_merge.py build/cover_u_wsl.out build/cover_int.out build/cover_merged.out && go tool cover -func=build/cover_merged.out | tail -1`
+  - 2026-12-17 实测结果：合并覆盖率 **95.2%**（`fim/app/...`、`fim/pkg/...`、`fim/internal/...`，1400+ 语句，unit 与 integration 均在同一 WSL Go 环境生成）；集成用例含真实 MySQL 8.4 的 auth/user/outbox 持久化与授权回归。
 
 ## 策略表
 
 <!-- BEGIN:TEST_STRATEGY -->
 | Scope 作用域 | Level 级别 | Runner 运行器 | Args 参数 | Metadata 元数据 |
 | --- | --- | --- | --- | --- |
-| auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=10; tests=43; benchmarks=1 |
+| auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=11; tests=47; benchmarks=1 |
 | conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=0; tests=0; benchmarks=0 |
 | file | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/file/...` | dir=test/unit/file; files=0; tests=0; benchmarks=0 |
-| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=10; tests=59; benchmarks=1 |
+| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=13; tests=86; benchmarks=1 |
 | group | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/group/...` | dir=test/unit/group; files=0; tests=0; benchmarks=0 |
 | log | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/log/...` | dir=test/unit/log; files=0; tests=0; benchmarks=0 |
 | system | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/system/...` | dir=test/unit/system; files=0; tests=0; benchmarks=0 |
-| user | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/user/...` | dir=test/unit/user; files=1; tests=9; benchmarks=0 |
-| auth | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/auth/...` | dir=test/integration/auth; files=2; tests=5; benchmarks=0 |
+| user | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/user/...` | dir=test/unit/user; files=2; tests=10; benchmarks=0 |
+| auth | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/auth/...` | dir=test/integration/auth; files=3; tests=10; benchmarks=0 |
 | conversation | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/conversation/...` | dir=test/integration/conversation; files=0; tests=0; benchmarks=0 |
 | file | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/file/...` | dir=test/integration/file; files=0; tests=0; benchmarks=0 |
 | gateway | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/gateway/...` | dir=test/integration/gateway; files=2; tests=5; benchmarks=0 |
 | group | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/group/...` | dir=test/integration/group; files=0; tests=0; benchmarks=0 |
 | log | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/log/...` | dir=test/integration/log; files=0; tests=0; benchmarks=0 |
 | system | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/system/...` | dir=test/integration/system; files=0; tests=0; benchmarks=0 |
-| user | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/user/...` | dir=test/integration/user; files=0; tests=0; benchmarks=0 |
+| user | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/user/...` | dir=test/integration/user; files=1; tests=2; benchmarks=0 |
 | cross-service | e2e | go test | `-tags=e2e -count=1 -timeout=10m ./test/e2e/...` | dir=test/e2e; files=1; tests=1; benchmarks=0 |
 | cross-service | regression | go test | `-tags=regression -count=1 -timeout=10m ./test/regression/...` | dir=test/regression; files=1; tests=1; benchmarks=0 |
 <!-- END:TEST_STRATEGY -->

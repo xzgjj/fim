@@ -133,3 +133,10 @@ func TestMemoryLimiterBoundedWhenFull(t *testing.T) {
 		t.Fatal("expired entries must be evicted to free capacity")
 	}
 }
+
+func TestNewBucketWithNilClock(t *testing.T) {
+	b := ratelimit.NewBucketWithClock(1, 1, nil)
+	if !b.Allow() {
+		t.Fatal("bucket with nil clock should start full")
+	}
+}

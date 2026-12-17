@@ -107,3 +107,12 @@ func TestWSProtoValidate(t *testing.T) {
 		t.Fatal("must encode returned nil")
 	}
 }
+
+func TestMustEncodePanicsOnBadPayload(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("MustEncode should panic on unmarshalable payload")
+		}
+	}()
+	wsproto.MustEncode(wsproto.CmdPong, "r", make(chan int))
+}

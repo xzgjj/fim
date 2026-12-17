@@ -109,3 +109,48 @@ func TestCLIHealth(t *testing.T) {
 		t.Fatalf("bad flag code=%d want usage", code)
 	}
 }
+
+func TestCLIConfigCheckAuthUserLoadErrors(t *testing.T) {
+	for _, svc := range []string{"auth", "user"} {
+		if code, _, _ := runCLI("config", "check", "-f", "nope.yaml", "--service", svc); code != cli.ExitError {
+			t.Fatalf("%s missing file code=%d want error", svc, code)
+		}
+	}
+	badJSON := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("not-json"))
+	}))
+	defer badJSON.Close()
+	if code, _, _ := runCLI("health", "--url", badJSON.URL); code != cli.ExitError {
+		t.Fatalf("bad health body code=%d want error", code)
+	}
+	closed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+	if code, _, _ := runCLI("health", "--url", closedURL, "--timeout", "200ms"); code != cli.ExitError {
+		t.Fatalf("unreachable health code=%d want error", code)
+	}
+}
+
+func TestCLIConfigCheckInvalidConfigs(t *testing.T) {
+	for _, k := range []string{"FIM_DB_DSN", "FIM_REDIS_ADDR", "FIM_GATEWAY_JWT_PUBLIC_KEY", "FIM_AUTH_JWT_PRIVATE_KEY"} {
+		t.Setenv(k, "")
+	}
+	for _, tc := range []struct{ svc, file string }{
+		{"gateway", "configs/gateway.yaml"},
+		{"auth", "configs/auth.yaml"},
+		{"user", "configs/user.yaml"},
+	} {
+		if code, _, _ := runCLI("config", "check", "-f", repoPath(t, tc.file), "--service", tc.svc); code != cli.ExitError {
+			t.Fatalf("%s invalid config code=%d want error", tc.svc, code)
+		}
+	}
+}
+
+func TestCLIExtraUsageBranches(t *testing.T) {
+	if code, _, _ := runCLI("version", "extra"); code != cli.ExitUsage {
+		t.Fatalf("version with extra args code=%d", code)
+	}
+	if code, _, _ := runCLI("config", "check", "--bogus"); code != cli.ExitUsage {
+		t.Fatalf("bad config flag code=%d", code)
+	}
+}
