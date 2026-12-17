@@ -1,0 +1,119 @@
+// Package client is the typed Conversation RPC client used by gateway.
+package client
+
+import (
+	"context"
+	"time"
+
+	"google.golang.org/grpc"
+
+	"fim/app/conversation/rpc/pb"
+	"fim/pkg/rpcx"
+)
+
+// Client calls fim.conversation.Conversation over go-zero zRPC + JSON codec.
+type Client struct {
+	conn *grpc.ClientConn
+}
+
+// New dials the direct endpoints.
+func New(endpoints []string, timeout time.Duration) (*Client, error) {
+	conn, _, err := rpcx.Dial(endpoints, timeout)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{conn: conn}, nil
+}
+
+// Close closes the underlying connection.
+func (c *Client) Close() error { return c.conn.Close() }
+
+// SendMessage persists a message and returns its seq/ack data.
+func (c *Client) SendMessage(ctx context.Context, req *pb.SendMessageReq) (*pb.SendMessageResp, error) {
+	resp := &pb.SendMessageResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodSendMessage, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// RecallMessage recalls a message within the configured window.
+func (c *Client) RecallMessage(ctx context.Context, req *pb.RecallMessageReq) (*pb.RecallMessageResp, error) {
+	resp := &pb.RecallMessageResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodRecallMessage, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// MarkRead advances the read cursor.
+func (c *Client) MarkRead(ctx context.Context, req *pb.MarkReadReq) (*pb.MarkReadResp, error) {
+	resp := &pb.MarkReadResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodMarkRead, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// SyncMessages catches up afterSeq across conversations.
+func (c *Client) SyncMessages(ctx context.Context, req *pb.SyncMessagesReq) (*pb.SyncMessagesResp, error) {
+	resp := &pb.SyncMessagesResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodSyncMessages, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// ListMessages returns reverse-cursor history.
+func (c *Client) ListMessages(ctx context.Context, req *pb.ListMessagesReq) (*pb.ListMessagesResp, error) {
+	resp := &pb.ListMessagesResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodListMessages, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// ListConversations lists the caller's conversation list.
+func (c *Client) ListConversations(ctx context.Context, req *pb.ListConversationsReq) (*pb.ListConversationsResp, error) {
+	resp := &pb.ListConversationsResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodListConversations, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// CreateSingleConversation gets or creates a single chat.
+func (c *Client) CreateSingleConversation(ctx context.Context, req *pb.CreateSingleConversationReq) (*pb.CreateSingleConversationResp, error) {
+	resp := &pb.CreateSingleConversationResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodCreateSingleConversation, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// PinConversation pins or unpins a conversation.
+func (c *Client) PinConversation(ctx context.Context, req *pb.PinConversationReq) (*pb.PinConversationResp, error) {
+	resp := &pb.PinConversationResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodPinConversation, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// DeleteConversation hides a conversation for the caller.
+func (c *Client) DeleteConversation(ctx context.Context, req *pb.DeleteConversationReq) (*pb.DeleteConversationResp, error) {
+	resp := &pb.DeleteConversationResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodDeleteConversation, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// GetMessage fetches one message.
+func (c *Client) GetMessage(ctx context.Context, req *pb.GetMessageReq) (*pb.GetMessageResp, error) {
+	resp := &pb.GetMessageResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodGetMessage, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}

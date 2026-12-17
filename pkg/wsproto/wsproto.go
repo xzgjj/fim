@@ -28,26 +28,29 @@ const (
 	CmdServerReconnect = "server.reconnect"
 	CmdAuthExpired     = "auth.expired"
 
-	CmdMsgSend    = "msg.send"
-	CmdMsgAck     = "msg.ack"
-	CmdMsgPush    = "msg.push"
-	CmdMsgRecall  = "msg.recall"
-	CmdMsgRead    = "msg.read"
-	CmdMsgSync    = "msg.sync"
-	CmdConvPin    = "conv.pin"
-	CmdTyping     = "typing"
-	CmdCallInvite = "call.invite"
-	CmdCallAccept = "call.accept"
-	CmdCallReject = "call.reject"
-	CmdCallCand   = "call.candidate"
-	CmdCallHangup = "call.hangup"
+	CmdMsgSend        = "msg.send"
+	CmdMsgAck         = "msg.ack"
+	CmdMsgPush        = "msg.push"
+	CmdMsgRecall      = "msg.recall"
+	CmdMsgRead        = "msg.read"
+	CmdMsgSync        = "msg.sync"
+	CmdConvPin        = "conv.pin"
+	CmdConvUpdate     = "conv.update"
+	CmdPresenceUpdate = "presence.update"
+	CmdTyping         = "typing"
+	CmdCallInvite     = "call.invite"
+	CmdCallAccept     = "call.accept"
+	CmdCallReject     = "call.reject"
+	CmdCallCand       = "call.candidate"
+	CmdCallHangup     = "call.hangup"
 )
 
 var knownCmds = map[string]struct{}{
 	CmdPing: {}, CmdPong: {}, CmdError: {}, CmdKick: {},
 	CmdServerReconnect: {}, CmdAuthExpired: {},
 	CmdMsgSend: {}, CmdMsgAck: {}, CmdMsgPush: {}, CmdMsgRecall: {},
-	CmdMsgRead: {}, CmdMsgSync: {}, CmdConvPin: {}, CmdTyping: {},
+	CmdMsgRead: {}, CmdMsgSync: {}, CmdConvPin: {}, CmdConvUpdate: {},
+	CmdPresenceUpdate: {}, CmdTyping: {},
 	CmdCallInvite: {}, CmdCallAccept: {}, CmdCallReject: {},
 	CmdCallCand: {}, CmdCallHangup: {},
 }

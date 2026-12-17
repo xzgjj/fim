@@ -1,0 +1,126 @@
+// Package model defines the conversation domain entities and persistence port
+// (docs/fim数据模型与接口设计.md section 2.3).
+package model
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"fim/pkg/outbox"
+)
+
+// Conversation types (conversation.type).
+const (
+	TypeSingle int8 = 1
+	TypeGroup  int8 = 2
+)
+
+// Conversation status values (conversation.status).
+const (
+	ConversationNormal    int8 = 0
+	ConversationDisbanded int8 = 1
+)
+
+// Conversation member status values (conversation_member.status).
+const (
+	MemberActive int8 = 0
+	MemberLeft   int8 = 1
+)
+
+// Message status values (message.status) and msg_type (M2 text + recall tip).
+const (
+	MessageNormal   int8 = 0
+	MessageRecalled int8 = 1
+	MsgTypeText     int8 = 1
+	MsgTypeRecall   int8 = 6
+)
+
+// ErrNotFound is returned when a requested row does not exist.
+var ErrNotFound = errors.New("conversation: not found")
+
+// Conversation maps the conversation table (the seq allocation row).
+type Conversation struct {
+	ID            uint64    `gorm:"primaryKey;column:id"`
+	Type          int8      `gorm:"column:type"`
+	UniqueKey     string    `gorm:"column:unique_key;size:128;uniqueIndex:uk_unique_key"`
+	GroupID       uint64    `gorm:"column:group_id"`
+	LastSeq       int64     `gorm:"column:last_seq"`
+	LastMessageID uint64    `gorm:"column:last_message_id"`
+	LastMessageAt time.Time `gorm:"column:last_message_at;type:datetime(3)"`
+	Status        int8      `gorm:"column:status"`
+	CreatedAt     time.Time `gorm:"column:created_at;type:datetime(3)"`
+	UpdatedAt     time.Time `gorm:"column:updated_at;type:datetime(3)"`
+}
+
+// TableName pins the table name.
+func (Conversation) TableName() string { return "conversation" }
+
+// ConversationMember maps conversation_member (read seq, pin, local hide).
+type ConversationMember struct {
+	ID             uint64     `gorm:"primaryKey;column:id"`
+	ConversationID uint64     `gorm:"column:conversation_id;uniqueIndex:uk_conv_user"`
+	UserID         uint64     `gorm:"column:user_id;uniqueIndex:uk_conv_user"`
+	ReadSeq        int64      `gorm:"column:read_seq"`
+	Pinned         int8       `gorm:"column:pinned"`
+	PinnedAt       *time.Time `gorm:"column:pinned_at;type:datetime(3)"`
+	Status         int8       `gorm:"column:status"`
+	JoinedAt       time.Time  `gorm:"column:joined_at;type:datetime(3)"`
+	UpdatedAt      time.Time  `gorm:"column:updated_at;type:datetime(3)"`
+}
+
+// TableName pins the table name.
+func (ConversationMember) TableName() string { return "conversation_member" }
+
+// Message maps the message table.
+type Message struct {
+	ID             uint64     `gorm:"primaryKey;column:id"`
+	ConversationID uint64     `gorm:"column:conversation_id"`
+	Seq            int64      `gorm:"column:seq"`
+	SenderID       uint64     `gorm:"column:sender_id"`
+	MsgType        int8       `gorm:"column:msg_type"`
+	Content        []byte     `gorm:"column:content;type:json"`
+	ClientMsgID    string     `gorm:"column:client_msg_id;size:64"`
+	ReplyToID      uint64     `gorm:"column:reply_to_id"`
+	Status         int8       `gorm:"column:status"`
+	CreatedAt      time.Time  `gorm:"column:created_at;type:datetime(3)"`
+	UpdatedAt      time.Time  `gorm:"column:updated_at;type:datetime(3)"`
+	RecalledAt     *time.Time `gorm:"column:recalled_at;type:datetime(3)"`
+}
+
+// TableName pins the table name.
+func (Message) TableName() string { return "message" }
+
+// ConversationRow is a member-joined conversation list row.
+type ConversationRow struct {
+	Conversation
+	ReadSeq  int64      `gorm:"column:read_seq"`
+	Pinned   int8       `gorm:"column:pinned"`
+	PinnedAt *time.Time `gorm:"column:pinned_at"`
+}
+
+// Store is the persistence port; Transaction hands the same port bound to a
+// database transaction to fn, so all writes commit or roll back together.
+type Store interface {
+	Transaction(ctx context.Context, fn func(tx Store) error) error
+	LockConversation(ctx context.Context, id uint64) (*Conversation, error)
+	GetConversation(ctx context.Context, id uint64) (*Conversation, error)
+	CreateSingleConversation(ctx context.Context, conv *Conversation, members []*ConversationMember) (*Conversation, error)
+	GetMember(ctx context.Context, convID, userID uint64) (*ConversationMember, error)
+	LockMember(ctx context.Context, convID, userID uint64) (*ConversationMember, error)
+	ActiveMemberIDs(ctx context.Context, convID uint64) ([]uint64, error)
+	UpdateReadSeq(ctx context.Context, convID, userID uint64, readSeq int64, now time.Time) (int64, bool, error)
+	UpdatePin(ctx context.Context, convID, userID uint64, pinned bool, now time.Time) (*ConversationMember, error)
+	SetMemberStatus(ctx context.Context, convID, userID uint64, status int8, now time.Time) (*ConversationMember, error)
+	ReactivateSingleMembers(ctx context.Context, convID uint64, now time.Time) error
+	UpdateConversationTail(ctx context.Context, id uint64, seq int64, msgID uint64, at time.Time) error
+	InsertMessage(ctx context.Context, m *Message) error
+	GetMessage(ctx context.Context, id uint64) (*Message, error)
+	LockMessage(ctx context.Context, id uint64) (*Message, error)
+	FindByClientMsgID(ctx context.Context, senderID uint64, clientMsgID string) (*Message, error)
+	MarkMessageRecalled(ctx context.Context, id uint64, at time.Time) error
+	ListMessagesBefore(ctx context.Context, convID uint64, beforeSeq int64, limit int) ([]Message, error)
+	ListMessagesAfter(ctx context.Context, convID uint64, afterSeq int64, limit int) ([]Message, error)
+	ListConversationRows(ctx context.Context, userID uint64, offset, limit int) ([]ConversationRow, error)
+	EnqueueOutbox(ctx context.Context, ev outbox.Event) error
+}

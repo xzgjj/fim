@@ -1,0 +1,67 @@
+-- FIM 会话与消息核心（spec2-1）schema: fim_conversation
+USE fim_conversation;
+
+CREATE TABLE IF NOT EXISTS conversation (
+  id BIGINT UNSIGNED NOT NULL,
+  type TINYINT NOT NULL COMMENT '1=单聊 2=群聊',
+  unique_key VARCHAR(128) NOT NULL DEFAULT '' COMMENT '单聊 s:<min>:<max>',
+  group_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  last_seq BIGINT NOT NULL DEFAULT 0,
+  last_message_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  last_message_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  status TINYINT NOT NULL DEFAULT 0 COMMENT '0=正常 1=解散',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_unique_key (unique_key),
+  KEY idx_group (group_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS conversation_member (
+  id BIGINT UNSIGNED NOT NULL,
+  conversation_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  read_seq BIGINT NOT NULL DEFAULT 0,
+  pinned TINYINT NOT NULL DEFAULT 0,
+  pinned_at DATETIME(3) NULL DEFAULT NULL,
+  status TINYINT NOT NULL DEFAULT 0 COMMENT '0=正常 1=已删除/已退群',
+  joined_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_conv_user (conversation_id, user_id),
+  KEY idx_user_status (user_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS message (
+  id BIGINT UNSIGNED NOT NULL,
+  conversation_id BIGINT UNSIGNED NOT NULL,
+  seq BIGINT NOT NULL,
+  sender_id BIGINT UNSIGNED NOT NULL,
+  msg_type TINYINT NOT NULL DEFAULT 1,
+  content JSON NOT NULL,
+  client_msg_id VARCHAR(64) NOT NULL DEFAULT '',
+  reply_to_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  status TINYINT NOT NULL DEFAULT 0 COMMENT '0=正常 1=已撤回',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  recalled_at DATETIME(3) NULL DEFAULT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_conv_seq (conversation_id, seq),
+  UNIQUE KEY uk_sender_client (sender_id, client_msg_id),
+  KEY idx_conv_seq (conversation_id, seq)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS outbox_event (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  event_id VARCHAR(36) NOT NULL,
+  topic VARCHAR(128) NOT NULL,
+  msg_key VARCHAR(128) NOT NULL DEFAULT '',
+  payload JSON NOT NULL,
+  status TINYINT NOT NULL DEFAULT 0 COMMENT '0=pending 1=published 2=failed',
+  retry_count INT NOT NULL DEFAULT 0,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  published_at DATETIME(3) NULL DEFAULT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_event_id (event_id),
+  KEY idx_status_created (status, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
