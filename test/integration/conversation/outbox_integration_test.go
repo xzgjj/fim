@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"testing"
+	"time"
 
 	"fim/app/conversation/rpc/logic"
 	"fim/pkg/outbox"
@@ -115,7 +117,7 @@ func TestOutboxRelayMaxRetryMarksFailedAndDeadLetters(t *testing.T) {
 	mustNoErr(t, err, "RelayOnce attempt 2")
 	mustTrue(t, published == 0, "attempt2 published=%d", published)
 	row = loadOutboxRow(t, fx, "message.created", key)
-	mustTrue(t, row.Status == outbox.StatusFailed && row.RetryCount == 2, "failed row=%+v", row)
+	mustTrue(t, row.Status == outbox.StatusDLQSent && row.RetryCount == 2, "failed row=%+v", row)
 	dlq := sender.sentTo("im.event.dlq")
 	mustTrue(t, len(dlq) == 1 && dlq[0].Key == key, "DLQ messages=%+v", dlq)
 	mustTrue(t, bytes.Equal(dlq[0].Value, original.Payload), "DLQ payload differs from outbox payload")
@@ -124,4 +126,89 @@ func TestOutboxRelayMaxRetryMarksFailedAndDeadLetters(t *testing.T) {
 	published, err = relayer.RelayOnce(ctx)
 	mustNoErr(t, err, "RelayOnce after failed")
 	mustTrue(t, published == 0 && len(sender.sentTo("im.event.dlq")) == 1, "failed row was retried")
+}
+
+func TestOutboxRelayGlobalOutageRecoversDLQ(t *testing.T) {
+	fx := newServiceFixture(t, nil)
+	ctx := context.Background()
+	convID := createSingle(t, fx.svc, 1, 2)
+	key := fmt.Sprint(convID)
+	sendText(t, fx.svc, convID, 1, "global-outage", "kafka fully down")
+
+	sender := newFlakySender()
+	sender.setDown(true)
+	relayer := &outbox.Relayer{
+		DB: fx.db, Sender: sender, BatchSize: 10, MaxRetry: 2,
+		DLQTopic: "im.event.dlq", Logger: discardLogger(),
+	}
+	for i := 0; i < 2; i++ {
+		published, err := relayer.RelayOnce(ctx)
+		mustNoErr(t, err, "RelayOnce during global outage")
+		mustTrue(t, published == 0, "published during outage=%d", published)
+	}
+	row := loadOutboxRow(t, fx, "message.created", key)
+	mustTrue(t, row.Status == outbox.StatusFailed && row.RetryCount == 2, "outage exhausted row=%+v", row)
+	mustTrue(t, len(sender.sentTo("im.event.dlq")) == 0, "DLQ sent while kafka down")
+
+	// Kafka recovers: the failed row is forwarded to DLQ, not replayed to the
+	// business topic, and reaches the terminal DLQ-sent state.
+	sender.setDown(false)
+	published, err := relayer.RelayOnce(ctx)
+	mustNoErr(t, err, "RelayOnce DLQ recovery")
+	mustTrue(t, published == 0, "recovered business publish=%d", published)
+	row = loadOutboxRow(t, fx, "message.created", key)
+	mustTrue(t, row.Status == outbox.StatusDLQSent && row.RetryCount == 2, "recovered row=%+v", row)
+	mustTrue(t, len(sender.sentTo(logic.TopicIMMessage)) == 0, "failed row replayed to business topic")
+	dlq := sender.sentTo("im.event.dlq")
+	mustTrue(t, len(dlq) == 1 && dlq[0].Key == key, "recovered DLQ=%+v", dlq)
+
+	published, err = relayer.RelayOnce(ctx)
+	mustNoErr(t, err, "RelayOnce after DLQ sent")
+	mustTrue(t, published == 0 && len(sender.sentTo("im.event.dlq")) == 1, "DLQ redelivered")
+}
+
+func TestOutboxRelayConcurrentRelayersPublishOnce(t *testing.T) {
+	fx := newServiceFixture(t, nil)
+	ctx := context.Background()
+	convID := createSingle(t, fx.svc, 1, 2)
+	for i := 0; i < 4; i++ {
+		sendText(t, fx.svc, convID, 1, fmt.Sprintf("concurrent-%d", i), "concurrent")
+	}
+	sender := newFlakySender()
+	sender.setSleep(40 * time.Millisecond)
+	mkRelayer := func() *outbox.Relayer {
+		return &outbox.Relayer{DB: fx.db, Sender: sender, BatchSize: 2, MaxRetry: 3, Logger: discardLogger()}
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	counts := make([]int, 2)
+	errs := make([]error, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			counts[idx], errs[idx] = mkRelayer().RelayOnce(ctx)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	for i, err := range errs {
+		mustNoErr(t, err, fmt.Sprintf("concurrent relayer %d", i))
+	}
+	mustTrue(t, counts[0]+counts[1] == 4, "concurrent published total=%d (%v)", counts[0]+counts[1], counts)
+	sent := sender.sentTo(logic.TopicIMMessage)
+	mustTrue(t, len(sent) == 4, "concurrent kafka messages=%d", len(sent))
+	seen := map[string]int{}
+	for _, rec := range sent {
+		var env outbox.Envelope
+		mustNoErr(t, json.Unmarshal(rec.Value, &env), "decode concurrent event")
+		seen[env.EventID]++
+	}
+	for eventID, n := range seen {
+		mustTrue(t, n == 1, "duplicate publish for event %s count=%d", eventID, n)
+	}
+	var pending int64
+	mustNoErr(t, fx.db.Model(&outbox.Row{}).Where("status = ?", outbox.StatusPending).Count(&pending).Error, "count pending")
+	mustTrue(t, pending == 0, "pending rows left=%d", pending)
 }

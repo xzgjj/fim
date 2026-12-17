@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS outbox_event (
   topic VARCHAR(128) NOT NULL,
   msg_key VARCHAR(128) NOT NULL DEFAULT '',
   payload JSON NOT NULL,
-  status TINYINT NOT NULL DEFAULT 0 COMMENT '0=pending 1=published 2=failed',
+  status TINYINT NOT NULL DEFAULT 0 COMMENT '0=pending 1=published 2=failed 3=dlq_sent',
   retry_count INT NOT NULL DEFAULT 0,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   published_at DATETIME(3) NULL DEFAULT NULL,
