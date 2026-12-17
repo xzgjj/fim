@@ -20,14 +20,15 @@ import (
 
 // App holds gateway handlers and builds the HTTP handler/route table.
 type App struct {
-	cfg     config.Config
-	rdb     redis.Cmdable
-	auth    AuthClient
-	users   UserClient
-	pubKey  *rsa.PublicKey
-	logger  *slog.Logger
-	limiter *ratelimit.Limiter
-	now     func() time.Time
+	cfg       config.Config
+	rdb       redis.Cmdable
+	auth      AuthClient
+	users     UserClient
+	pubKey    *rsa.PublicKey
+	logger    *slog.Logger
+	limiter   *ratelimit.Limiter
+	now       func() time.Time
+	wsHandler http.Handler
 }
 
 type routeEntry struct {
@@ -54,12 +55,13 @@ func New(opts Options) (*App, error) {
 	return &App{
 		cfg: opts.Config, rdb: opts.Redis, auth: opts.Auth, users: opts.Users,
 		pubKey: opts.PublicKey, logger: opts.Logger, limiter: opts.Limiter, now: opts.Now,
+		wsHandler: opts.WSHandler,
 	}, nil
 }
 
 // Routes returns the M1 REST route table.
 func (a *App) Routes() []routeEntry {
-	return []routeEntry{
+	routes := []routeEntry{
 		{http.MethodGet, "/healthz", false, a.handleHealth},
 		{http.MethodPost, "/api/v1/auth/register", false, a.handleRegister},
 		{http.MethodPost, "/api/v1/auth/login", false, a.handleLogin},
@@ -72,6 +74,10 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodPut, "/api/v1/users/me", true, a.handleUpdateMe},
 		{http.MethodGet, "/api/v1/users/{id}", true, a.handleGetUser},
 	}
+	if a.wsHandler != nil {
+		routes = append(routes, routeEntry{http.MethodGet, "/ws", false, a.wsHandler.ServeHTTP})
+	}
+	return routes
 }
 
 // Handler builds a standard net/http handler (used by tests and embedders).

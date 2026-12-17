@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rsa"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -44,4 +45,5 @@ type Options struct {
 	Logger    *slog.Logger
 	Limiter   *ratelimit.Limiter
 	Now       func() time.Time
+	WSHandler http.Handler // optional GET /ws handler (hub)
 }
