@@ -23,7 +23,7 @@
 | auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=11; tests=47; benchmarks=1 |
 | conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=2; tests=10; benchmarks=0 |
 | file | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/file/...` | dir=test/unit/file; files=0; tests=0; benchmarks=0 |
-| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=16; tests=111; benchmarks=1 |
+| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=16; tests=112; benchmarks=1 |
 | group | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/group/...` | dir=test/unit/group; files=0; tests=0; benchmarks=0 |
 | log | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/log/...` | dir=test/unit/log; files=0; tests=0; benchmarks=0 |
 | system | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/system/...` | dir=test/unit/system; files=0; tests=0; benchmarks=0 |
@@ -39,3 +39,9 @@
 | cross-service | e2e | go test | `-tags=e2e -count=1 -timeout=10m ./test/e2e/...` | dir=test/e2e; files=1; tests=1; benchmarks=0 |
 | cross-service | regression | go test | `-tags=regression -count=1 -timeout=10m ./test/regression/...` | dir=test/regression; files=1; tests=1; benchmarks=0 |
 <!-- END:TEST_STRATEGY -->
+
+## 错误码覆盖
+
+- 50003 `GroupDisbanded`：`test/unit/conversation/message_test.go` 的 `TestSendMessageBlockedAndGroupPermissions` 断言群聊发送权限校验透传 50003 数值码；`test/unit/gateway/errno_test.go` 的 `TestErrorCodes50003And20003` 校验错误码元数据。
+- 20003 `Forbidden`：`test/unit/gateway/errno_test.go` 断言数值码与包装错误保留；`test/unit/gateway/rest_test.go` 断言信封映射 HTTP 403，`test/unit/gateway/coverage_extra_test.go` 覆盖 CORS 拒绝返回 20003。
+- 错误码全表：`test/unit/gateway/errno_test.go` 的 `TestAllCodesRegisteredAndRoundTrip` 校验全部注册码不重复且可往返。

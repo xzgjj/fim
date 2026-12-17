@@ -93,3 +93,24 @@ func TestDefaultMessageUnknownCode(t *testing.T) {
 		t.Fatal("unknown code should still yield a non-empty default message")
 	}
 }
+
+func TestErrorCodes50003And20003(t *testing.T) {
+	if errno.GroupDisbanded != 50003 {
+		t.Fatalf("GroupDisbanded=%d want 50003", errno.GroupDisbanded)
+	}
+	if errno.Forbidden != 20003 {
+		t.Fatalf("Forbidden=%d want 20003", errno.Forbidden)
+	}
+	meta, ok := errno.Lookup(errno.GroupDisbanded)
+	if !ok || meta.Name != "GroupDisbanded" || meta.Message == "" {
+		t.Fatalf("50003 metadata=%+v ok=%v", meta, ok)
+	}
+	meta, ok = errno.Lookup(errno.Forbidden)
+	if !ok || meta.Name != "Forbidden" || meta.Message == "" {
+		t.Fatalf("20003 metadata=%+v ok=%v", meta, ok)
+	}
+	forbidden := errno.New(errno.Forbidden, "")
+	if errno.CodeOf(fmt.Errorf("gateway: %w", forbidden)) != errno.Forbidden {
+		t.Fatalf("wrapped 20003 not preserved")
+	}
+}
