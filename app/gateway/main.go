@@ -37,7 +37,8 @@ func main() {
 	if err := cfg.Check(); err != nil {
 		panic(err)
 	}
-	logger := logging.New(cfg.Log.Level, cfg.Log.Format)
+	logger, logCloser := logging.NewService(cfg.Name, cfg.Log.Level, cfg.Log.Format)
+	defer func() { _ = logCloser.Close() }()
 	logx.Disable()
 
 	app, wsHub, cleanup, err := buildApp(cfg, logger)

@@ -20,7 +20,7 @@
 
 ## Profile / 配置加载机制
 
-CLI 无独立 Profile 文件；各服务 Profile 即 YAML 配置：`configs/gateway.yaml`、`configs/auth.yaml`、`configs/user.yaml`。`-f` 优先于 `FIM_CONFIG`。加载后按环境变量覆盖：`FIM_DB_DSN`、`FIM_REDIS_ADDR`、`FIM_REDIS_PASSWORD`、`FIM_AUTH_JWT_PRIVATE_KEY`、`FIM_USER_RPC_ENDPOINTS`、`FIM_GATEWAY_JWT_PUBLIC_KEY`、`FIM_GATEWAY_WS_INSTANCE_ID`、`FIM_LOG_LEVEL`。敏感信息只经环境变量注入，不入库 YAML。
+CLI 无独立 Profile 文件；各服务 Profile 即 YAML 配置：`configs/gateway.yaml`、`configs/auth.yaml`、`configs/user.yaml`。`-f` 优先于 `FIM_CONFIG`。加载后按环境变量覆盖：`FIM_DB_DSN`、`FIM_REDIS_ADDR`、`FIM_REDIS_PASSWORD`、`FIM_AUTH_JWT_PRIVATE_KEY`、`FIM_USER_RPC_ENDPOINTS`、`FIM_GATEWAY_JWT_PUBLIC_KEY`、`FIM_GATEWAY_WS_INSTANCE_ID`、`FIM_LOG_LEVEL`、`FIM_LOG_DIR`。敏感信息只经环境变量注入，不入库 YAML。
 
 ## 插件管理方式
 
