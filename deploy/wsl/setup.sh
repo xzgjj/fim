@@ -4,7 +4,7 @@
 #
 # 版本锁定策略：Kafka / MinIO 的版本号不凭记忆写死，必须由调用者显式提供
 # KAFKA_VERSION + KAFKA_DOWNLOAD_URL、MINIO_RELEASE + MINIO_DOWNLOAD_URL，
-# 从官方发布页核对后传入。
+# 从官方发布页核对后传入。支持 --group core|full，core 仅安装 MySQL/Redis/etcd 与 FIM 核心服务。
 set -euo pipefail
 
 if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
@@ -14,13 +14,26 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ETC_DIR="${FIM_ETC_DIR:-/etc/fim}"
+GROUP="full"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --group) GROUP="${2:?group required}"; shift 2 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+if [[ "${GROUP}" != "core" && "${GROUP}" != "full" ]]; then
+  echo "--group must be core or full" >&2
+  exit 2
+fi
 : "${FIM_DB_PASSWORD:?FIM_DB_PASSWORD is required (MySQL app user password)}"
-: "${KAFKA_VERSION:?KAFKA_VERSION is required (verified from official release page)}"
-: "${KAFKA_DOWNLOAD_URL:?KAFKA_DOWNLOAD_URL is required}"
-: "${MINIO_RELEASE:?MINIO_RELEASE is required (verified from official release page)}"
-: "${MINIO_DOWNLOAD_URL:?MINIO_DOWNLOAD_URL is required}"
-: "${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}"
-: "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
+if [[ "${GROUP}" == "full" ]]; then
+  : "${KAFKA_VERSION:?KAFKA_VERSION is required (verified from official release page)}"
+  : "${KAFKA_DOWNLOAD_URL:?KAFKA_DOWNLOAD_URL is required}"
+  : "${MINIO_RELEASE:?MINIO_RELEASE is required (verified from official release page)}"
+  : "${MINIO_DOWNLOAD_URL:?MINIO_DOWNLOAD_URL is required}"
+  : "${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}"
+  : "${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}"
+fi
 
 log() { printf '[fim-setup] %s\n' "$*"; }
 
@@ -28,9 +41,11 @@ install_packages() {
   log "installing apt packages"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update
-  apt-get install -y --no-install-recommends \
-    ca-certificates curl openssl mysql-server redis-server etcd-server coturn \
-    openjdk-21-jre-headless
+  local packages=(ca-certificates curl openssl mysql-server redis-server etcd-server)
+  if [[ "${GROUP}" == "full" ]]; then
+    packages+=(coturn openjdk-21-jre-headless)
+  fi
+  apt-get install -y --no-install-recommends "${packages[@]}"
 }
 
 install_kafka_and_minio() {
@@ -49,9 +64,16 @@ render_systemd_units() {
   log "rendering systemd units into /etc/systemd/system"
   mkdir -p "${ETC_DIR}/keys"
   local unit
-  for unit in "${REPO_ROOT}"/deploy/systemd/fim-*.service; do
+  local units
+  if [[ "${GROUP}" == "core" ]]; then
+    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-gateway)
+  else
+    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-gateway fim-kafka fim-minio fim-coturn)
+  fi
+  for name in "${units[@]}"; do
+    unit="${REPO_ROOT}/deploy/systemd/${name}.service"
     sed -e "s|@FIM_ROOT@|${REPO_ROOT}|g" -e "s|@FIM_ETC@|${ETC_DIR}|g" \
-      "${unit}" > "/etc/systemd/system/$(basename "${unit}")"
+      "${unit}" > "/etc/systemd/system/${name}.service"
   done
   systemctl daemon-reload
 }
@@ -73,8 +95,10 @@ write_configs() {
   fi
 
   cp "${REPO_ROOT}/deploy/conf/etcd.yaml" "${ETC_DIR}/etcd.yaml"
-  cp "${REPO_ROOT}/deploy/conf/turnserver.conf" "${ETC_DIR}/turnserver.conf"
-  cp "${REPO_ROOT}/deploy/conf/kafka-server.properties" /opt/fim/kafka/config/server.properties
+  if [[ "${GROUP}" == "full" ]]; then
+    cp "${REPO_ROOT}/deploy/conf/turnserver.conf" "${ETC_DIR}/turnserver.conf"
+    cp "${REPO_ROOT}/deploy/conf/kafka-server.properties" /opt/fim/kafka/config/server.properties
+  fi
 
   umask 077
   cat > "${ETC_DIR}/auth.env" <<EOF
@@ -83,10 +107,12 @@ EOF
   cat > "${ETC_DIR}/user.env" <<EOF
 FIM_DB_DSN=fim:${FIM_DB_PASSWORD}@tcp(127.0.0.1:3306)/fim_user?charset=utf8mb4&parseTime=True&loc=Local
 EOF
-  cat > "${ETC_DIR}/minio.env" <<EOF
+  if [[ "${GROUP}" == "full" ]]; then
+    cat > "${ETC_DIR}/minio.env" <<EOF
 MINIO_ROOT_USER=${MINIO_ROOT_USER}
 MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
 EOF
+  fi
   umask 022
 }
 
@@ -102,6 +128,9 @@ init_mysql() {
   mysql < "${REPO_ROOT}/deploy/sql/20_user.sql"
   mysql <<EOF
 CREATE USER IF NOT EXISTS 'fim'@'127.0.0.1' IDENTIFIED BY '${FIM_DB_PASSWORD}';
+CREATE USER IF NOT EXISTS 'fim'@'localhost' IDENTIFIED BY '${FIM_DB_PASSWORD}';
+ALTER USER 'fim'@'127.0.0.1' IDENTIFIED BY '${FIM_DB_PASSWORD}';
+ALTER USER 'fim'@'localhost' IDENTIFIED BY '${FIM_DB_PASSWORD}';
 GRANT ALL PRIVILEGES ON fim_auth.* TO 'fim'@'127.0.0.1';
 GRANT ALL PRIVILEGES ON fim_user.* TO 'fim'@'127.0.0.1';
 GRANT ALL PRIVILEGES ON fim_conversation.* TO 'fim'@'127.0.0.1';
@@ -109,6 +138,13 @@ GRANT ALL PRIVILEGES ON fim_group.* TO 'fim'@'127.0.0.1';
 GRANT ALL PRIVILEGES ON fim_file.* TO 'fim'@'127.0.0.1';
 GRANT ALL PRIVILEGES ON fim_log.* TO 'fim'@'127.0.0.1';
 GRANT ALL PRIVILEGES ON fim_system.* TO 'fim'@'127.0.0.1';
+GRANT ALL PRIVILEGES ON fim_auth.* TO 'fim'@'localhost';
+GRANT ALL PRIVILEGES ON fim_user.* TO 'fim'@'localhost';
+GRANT ALL PRIVILEGES ON fim_conversation.* TO 'fim'@'localhost';
+GRANT ALL PRIVILEGES ON fim_group.* TO 'fim'@'localhost';
+GRANT ALL PRIVILEGES ON fim_file.* TO 'fim'@'localhost';
+GRANT ALL PRIVILEGES ON fim_log.* TO 'fim'@'localhost';
+GRANT ALL PRIVILEGES ON fim_system.* TO 'fim'@'localhost';
 FLUSH PRIVILEGES;
 EOF
 }
@@ -125,21 +161,30 @@ init_kafka() {
 
 enable_units() {
   log "enabling FIM units"
-  systemctl enable fim-mysql.service fim-redis.service fim-etcd.service \
-    fim-auth.service fim-user.service fim-gateway.service \
-    fim-kafka.service fim-minio.service fim-coturn.service
+  local units=(fim-mysql.service fim-redis.service fim-etcd.service \
+    fim-auth.service fim-user.service fim-gateway.service)
+  if [[ "${GROUP}" == "full" ]]; then
+    units+=(fim-kafka.service fim-minio.service fim-coturn.service)
+  fi
+  systemctl enable "${units[@]}"
 }
 
 main() {
   install_packages
-  install_kafka_and_minio
+  if [[ "${GROUP}" == "full" ]]; then
+    install_kafka_and_minio
+  fi
   write_configs
   render_systemd_units
   init_mysql
-  init_kafka
+  if [[ "${GROUP}" == "full" ]]; then
+    init_kafka
+  fi
   enable_units
   log "setup complete. Next: bash deploy/wsl/start.sh --group core"
-  log "Kafka topics (after starting full group): bash deploy/sql/kafka-topics.sh"
+  if [[ "${GROUP}" == "full" ]]; then
+    log "Kafka topics (after starting full group): bash deploy/sql/kafka-topics.sh"
+  fi
 }
 
 main "$@"
