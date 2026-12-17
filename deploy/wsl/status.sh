@@ -29,7 +29,7 @@ for unit in "${units[@]}"; do
 done
 
 log "listening ports (core subset)"
-ss -ltnp 2>/dev/null | grep -E ':(3306|6379|2379|9090|9091|9092|9093|9094|8888|9000|3478)\b' || true
+ss -ltnp 2>/dev/null | grep -E ':(3306|6379|2379|9090|9091|9092|9093|9094|9095|8888|9000|3478)\b' || true
 
 if command -v curl >/dev/null 2>&1; then
   if curl -fsS --max-time 3 http://127.0.0.1:8888/healthz >/dev/null 2>&1; then

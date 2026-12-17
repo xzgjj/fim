@@ -1,7 +1,7 @@
 # FIM 会话与消息服务配置（本地开发/测试占位；数值待 E3 压测后标定）
 Name: fim-conversation
 NodeID: 3 # Snowflake 节点号，多实例部署必须唯一
-ListenOn: 127.0.0.1:9093
+ListenOn: 127.0.0.1:9095
 Timeout: 3000
 
 Etcd:

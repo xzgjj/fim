@@ -25,7 +25,7 @@ UserRPC:
 
 ConversationRPC:
   Endpoints:
-    - 127.0.0.1:9093
+    - 127.0.0.1:9095
   Timeout: 2s
 
 GatewayRPC:
