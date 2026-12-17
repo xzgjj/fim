@@ -314,6 +314,8 @@ type fakeCache struct {
 	lastSeq map[uint64]int64
 	deleted []uint64
 	failGet bool
+	failSet bool
+	failDel bool
 }
 
 func newFakeCache() *fakeCache { return &fakeCache{lastSeq: map[uint64]int64{}} }
@@ -331,6 +333,9 @@ func (c *fakeCache) GetLastSeq(_ context.Context, id uint64) (int64, bool, error
 func (c *fakeCache) SetLastSeq(_ context.Context, id, seq int64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.failSet {
+		return errors.New("redis set down")
+	}
 	c.lastSeq[uint64(id)] = seq
 	return nil
 }
@@ -338,6 +343,9 @@ func (c *fakeCache) SetLastSeq(_ context.Context, id, seq int64) error {
 func (c *fakeCache) DelLastSeq(_ context.Context, id uint64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.failDel {
+		return errors.New("redis del down")
+	}
 	delete(c.lastSeq, id)
 	c.deleted = append(c.deleted, id)
 	return nil
