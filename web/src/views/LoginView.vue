@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 
 import BaseIcon from "@/components/BaseIcon.vue";
@@ -8,6 +8,7 @@ import { useAuthStore } from "@/stores/auth";
 import { useConnectionStore } from "@/stores/connection";
 import { clearAvatarCache } from "@/avatar/avatarCache";
 import { errorCodeOf, errorMessage } from "@/utils/error";
+import { forgetLogin, readSavedLogins, rememberLogin, type SavedLogin } from "@/utils/loginMemory";
 
 const auth = useAuthStore();
 const connection = useConnectionStore();
@@ -21,6 +22,32 @@ const nickname = ref("");
 const confirmPassword = ref("");
 const submitting = ref(false);
 const error = ref("");
+const savedLogins = ref<SavedLogin[]>([]);
+const remember = ref(true);
+
+onMounted(() => {
+  savedLogins.value = readSavedLogins();
+  const latest = savedLogins.value[0];
+  if (latest) {
+    account.value = latest.account;
+    password.value = latest.password;
+  }
+});
+
+function pickSaved(login: SavedLogin): void {
+  account.value = login.account;
+  password.value = login.password;
+  error.value = "";
+}
+
+function removeSaved(event: Event, login: SavedLogin): void {
+  event.stopPropagation();
+  savedLogins.value = forgetLogin(login.account);
+  if (account.value.trim() === login.account) {
+    account.value = "";
+    password.value = "";
+  }
+}
 
 const notice = computed(() => {
   if (connection.state === "kicked") return connection.kickedMessage || "你已被强制下线";
@@ -82,6 +109,9 @@ async function submit(): Promise<void> {
     } else {
       await auth.login(acc, password.value);
     }
+    if (remember.value) {
+      savedLogins.value = rememberLogin(acc, password.value, auth.user?.nickname);
+    }
     await enterApp();
   } catch (err) {
     const code = errorCodeOf(err);
@@ -135,6 +165,33 @@ async function submit(): Promise<void> {
           {{ mode === "login" ? "欢迎回来，请登录你的账号" : "创建账号后即可添加好友并开始聊天" }}
         </p>
         <div v-if="notice" class="login-notice" data-testid="login-notice">{{ notice }}</div>
+        <div v-if="savedLogins.length > 0 && mode === 'login'" class="saved-logins" data-testid="saved-logins">
+          <span class="saved-logins-title">已记住的账号</span>
+          <div class="saved-logins-list">
+            <div
+              v-for="login in savedLogins"
+              :key="login.account"
+              class="saved-login-chip"
+              :class="{ active: account.trim() === login.account }"
+              role="button"
+              tabindex="0"
+              :data-testid="`saved-login-${login.account}`"
+              @click="pickSaved(login)"
+              @keyup.enter="pickSaved(login)"
+            >
+              <span class="saved-login-name">{{ login.nickname ? `${login.nickname}（${login.account}）` : login.account }}</span>
+              <button
+                type="button"
+                class="saved-login-forget"
+                :data-testid="`forget-login-${login.account}`"
+                aria-label="移除已记住的账号"
+                @click="removeSaved($event, login)"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        </div>
         <form class="login-form" @submit.prevent="submit">
           <label class="login-field">
             <span>账号</span>
@@ -180,6 +237,10 @@ async function submit(): Promise<void> {
               @keyup.enter="submit"
             />
           </label>
+          <label v-if="mode === 'login'" class="remember-login">
+            <input v-model="remember" type="checkbox" data-testid="login-remember" />
+            <span>记住账号和密码，下次自动填入</span>
+          </label>
           <button
             type="submit"
             class="primary-button login-submit"
@@ -204,3 +265,73 @@ async function submit(): Promise<void> {
     </div>
   </div>
 </template>
+
+<style scoped>
+.saved-logins {
+  margin: 4px 0 12px;
+}
+
+.saved-logins-title {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: #8a8a8a;
+}
+
+.saved-logins-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.saved-login-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 10px;
+  border: 1px solid #d9d9d9;
+  border-radius: 16px;
+  background: #fff;
+  font-size: 12px;
+  color: #333;
+  cursor: pointer;
+  user-select: none;
+}
+
+.saved-login-chip:hover,
+.saved-login-chip.active {
+  border-color: var(--accent, #07c160);
+  color: var(--accent, #07c160);
+}
+
+.saved-login-forget {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #999;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.saved-login-forget:hover {
+  background: #f0f0f0;
+  color: #666;
+}
+
+.remember-login {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 4px;
+  font-size: 12px;
+  color: #666;
+  cursor: pointer;
+}
+</style>
