@@ -8,6 +8,7 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -843,15 +844,31 @@ def check_quality(report: Report, policy: dict) -> None:
         report.skip("go.mod missing; go toolchain checks skipped")
         return
     go_bin = shutil.which("go")
-    if go_bin:
-        gofmt = shutil.which("gofmt")
-        if gofmt:
-            proc = subprocess.run(
-                [gofmt, "-l", "."],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
+    wsl_go = "" if os.environ.get("FIM_CI_NATIVE_GO") else find_wsl_go()
+    if go_bin or wsl_go:
+        def run_go_tool(tool: str, args: list[str], local_bin: str | None) -> subprocess.CompletedProcess:
+            if wsl_go and not os.environ.get("FIM_CI_NATIVE_GO"):
+                wsl_root = "/mnt/" + ROOT.drive[0].lower() + ROOT.as_posix()[2:]
+                wsl_go_path = wsl_root.rsplit("/", 1)[0] + "/gopath"
+                cmd = (
+                    f"cd {shlex.quote(wsl_root)} && env "
+                    "PATH=/usr/local/bin:/usr/bin:/bin "
+                    f"GOPATH={shlex.quote(wsl_go_path)} "
+                    f"GOMODCACHE={shlex.quote(wsl_go_path + '/pkg/mod')} "
+                    f"GOFLAGS=-mod=mod {tool} {shlex.join(args)}"
+                )
+                return subprocess.run(
+                    ["wsl.exe", "bash", "-c", cmd],
+                    cwd=ROOT, capture_output=True, text=True,
+                )
+            return subprocess.run(
+                [local_bin or tool, *args],
+                cwd=ROOT, capture_output=True, text=True,
             )
+
+        gofmt = "gofmt" if wsl_go else shutil.which("gofmt")
+        if gofmt:
+            proc = run_go_tool("gofmt", ["-l", "."], gofmt)
             unformatted = [
                 line
                 for line in proc.stdout.splitlines()
@@ -862,12 +879,10 @@ def check_quality(report: Report, policy: dict) -> None:
             else:
                 report.info("gofmt passed")
         for label, args in (
-            ("go build", [go_bin, "build", "./..."]),
-            ("go vet", [go_bin, "vet", "./..."]),
+            ("go build", ["build", "./..."]),
+            ("go vet", ["vet", "./..."]),
         ):
-            proc = subprocess.run(
-                args, cwd=ROOT, capture_output=True, text=True
-            )
+            proc = run_go_tool("go", args, go_bin)
             if proc.returncode != 0:
                 report.fail(f"{label} failed: {proc.stderr.strip()[:300]}")
             else:
@@ -880,9 +895,7 @@ def check_quality(report: Report, policy: dict) -> None:
             ]
             commands = go_tests.get("commands") or [go_tests.get("args", default_args)]
             for test_args in commands:
-                proc = subprocess.run(
-                    [go_bin, "test", *test_args], cwd=ROOT, capture_output=True, text=True
-                )
+                proc = run_go_tool("go", ["test", *test_args], go_bin)
                 if proc.returncode != 0:
                     output = (proc.stdout + proc.stderr).strip()
                     report.fail(f"go tests failed ({' '.join(test_args)}): {output[-800:]}")
@@ -892,23 +905,78 @@ def check_quality(report: Report, policy: dict) -> None:
         report.skip("Go toolchain not installed locally; build/vet skipped")
 
     lint_bin = shutil.which("golangci-lint")
-    if lint_bin:
-        proc = subprocess.run(
-            [lint_bin, "run", "--config", ".golangci.yml", "./..."],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-        )
+    wsl_lint = ""
+    if not lint_bin and sys.platform == "win32" and shutil.which("wsl.exe"):
+        wsl_lint = find_wsl_golangci_lint()
+    if lint_bin or wsl_lint:
+        if wsl_lint:
+            wsl_root = "/mnt/" + ROOT.drive[0].lower() + ROOT.as_posix()[2:]
+            wsl_go_path = wsl_root.rsplit("/", 1)[0] + "/gopath"
+            wsl_bin_dir = wsl_lint.rsplit("/", 1)[0]
+            lint_cmd = (
+                f"cd {shlex.quote(wsl_root)} && env "
+                f"PATH=/usr/local/bin:/usr/bin:/bin:{shlex.quote(wsl_bin_dir)} "
+                f"GOPATH={shlex.quote(wsl_go_path)} "
+                f"GOMODCACHE={shlex.quote(wsl_go_path + '/pkg/mod')} "
+                f"GOFLAGS=-mod=mod {shlex.quote(wsl_lint)} "
+                "run --config .golangci.yml ./..."
+            )
+            proc = subprocess.run(
+                ["wsl.exe", "bash", "-c", lint_cmd],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            lint_label = "golangci-lint (WSL)"
+        else:
+            proc = subprocess.run(
+                [lint_bin, "run", "--config", ".golangci.yml", "./..."],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            lint_label = "golangci-lint"
         if proc.returncode != 0:
             report.fail(
-                "golangci-lint failed: " + (proc.stdout + proc.stderr).strip()[:500]
+                f"{lint_label} failed: " + (proc.stdout + proc.stderr).strip()[:500]
             )
         else:
-            report.info("golangci-lint passed (typecheck/lint/unused)")
+            report.info(f"{lint_label} passed (typecheck/lint/unused)")
     elif os.environ.get("CI"):
         report.fail("golangci-lint is required in CI when go.mod exists")
     else:
         report.skip("golangci-lint not installed locally; CI installs it")
+
+
+def find_wsl_go() -> str:
+    """Returns the WSL go binary path on Windows when available, else ''."""
+    if sys.platform != "win32" or not shutil.which("wsl.exe"):
+        return ""
+    proc = subprocess.run(
+        ["wsl.exe", "bash", "-c", "command -v go"],
+        capture_output=True, text=True,
+    )
+    return proc.stdout.strip()
+
+
+def find_wsl_golangci_lint() -> str:
+    """Returns the golangci-lint path inside the default WSL distro, or ''."""
+    drive = ROOT.drive[0].lower()
+    candidates = [
+        f"/mnt/{drive}/devtools/go/bin/golangci-lint",
+        "golangci-lint",
+    ]
+    probe = " || ".join(
+        f"[ -x {shlex.quote(c)} ]" if c.startswith("/") else f"command -v {shlex.quote(c)} >/dev/null"
+        for c in candidates
+    )
+    proc = subprocess.run(
+        ["wsl.exe", "bash", "-c", f"if {probe}; then "
+         f"[ -x {candidates[0]} ] && echo {candidates[0]} || echo {candidates[1]}; fi"],
+        capture_output=True,
+        text=True,
+    )
+    return proc.stdout.strip()
 
 
 def find_web_stray_js() -> list[str]:
