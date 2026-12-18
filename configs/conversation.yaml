@@ -37,7 +37,7 @@ UserRPC:
 
 GroupRPC:
   Endpoints:
-    - 127.0.0.1:9094
+    - 127.0.0.1:9097
   Timeout: 2s
 
 Conv:
