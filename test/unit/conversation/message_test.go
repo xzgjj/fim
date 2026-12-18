@@ -286,7 +286,7 @@ func TestMarkReadClampAndMonotonic(t *testing.T) {
 	svc, st, _, clock := newService(t, nil)
 	seedSingle(st, 10, 1, 2, 5, clock.Now())
 	st.members[memberKey2(10, 1)].ReadSeq = 1
-	seedSingle(st, 11, 1, 3, 0, clock.Now())
+	seedSingle(st, 11, 1, 2, 0, clock.Now())
 
 	resp, err := svc.MarkRead(ctx, &convpb.MarkReadReq{UserID: 1, ConversationID: 10, ReadSeq: 99})
 	if err != nil || resp.ReadSeq != 5 {
@@ -451,4 +451,25 @@ func TestListConversationsCreateSingleAndPeer(t *testing.T) {
 	svcBlocked, _, _, _ := newService(t, func(o *logic.Options) { o.Blocks = blockedBlocks })
 	_, err = svcBlocked.CreateSingleConversation(ctx, &convpb.CreateSingleConversationReq{UserID: 5, PeerUserID: 1})
 	wantCode(t, err, errno.BlockedRelation)
+}
+
+func TestClientMsgIDScopedToConversationAndTrimmed(t *testing.T) {
+	svc, st, _, clock := newService(t, nil)
+	seedSingle(st, 10, 1, 2, 0, clock.Now())
+	seedSingle(st, 11, 1, 2, 0, clock.Now())
+	r1, err := svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 10, SenderID: 1, ClientMsgID: "same", MsgType: 1, Content: textContent("a")})
+	noErr(t, err, "send conv 10")
+	r2, err := svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 11, SenderID: 1, ClientMsgID: "same", MsgType: 1, Content: textContent("b")})
+	noErr(t, err, "same clientMsgId in another conversation must not collide")
+	ckTrue(t, r2.MessageID != r1.MessageID, "cross-conversation reused message id: %d", r1.MessageID)
+	replay, err := svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 10, SenderID: 1, ClientMsgID: "same", MsgType: 1, Content: textContent("a")})
+	noErr(t, err, "replay in same conversation")
+	ckTrue(t, replay.MessageID == r1.MessageID, "replay id=%d want %d", replay.MessageID, r1.MessageID)
+	_, err = svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 10, SenderID: 1, ClientMsgID: "   ", MsgType: 1, Content: textContent("x")})
+	wantCode(t, err, errno.InvalidParam)
+	trimmed, err := svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 10, SenderID: 1, ClientMsgID: " t1 ", MsgType: 1, Content: textContent("x")})
+	noErr(t, err, "send trimmed id")
+	msg, err := st.FindByClientMsgID(ctx, 10, 1, "t1")
+	noErr(t, err, "find trimmed id")
+	ckTrue(t, msg.ID == uint64(trimmed.MessageID), "trimmed stored id=%d want %d", msg.ID, trimmed.MessageID)
 }

@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -94,10 +95,21 @@ func (s *GormStore) CreateSessionWithEvent(ctx context.Context, sess *Session, e
 			return ErrSessionActive
 		}
 		if err := tx.Create(sess).Error; err != nil {
+			if IsActiveDeviceConflict(err) {
+				return ErrSessionActive
+			}
 			return err
 		}
 		return outbox.Enqueue(tx, ev)
 	}))
+}
+
+// IsActiveDeviceConflict reports whether err is the MySQL duplicate-key error
+// raised by the active-session unique constraint uk_active_device.
+func IsActiveDeviceConflict(err error) bool {
+	var mysqlErr *mysqldriver.MySQLError
+	return errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 &&
+		strings.Contains(mysqlErr.Message, "uk_active_device")
 }
 
 // RotateSession swaps the refresh hash only when the presented old hash is still

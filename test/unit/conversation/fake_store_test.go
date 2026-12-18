@@ -264,7 +264,7 @@ func (s *memStore) InsertMessage(_ context.Context, m *model.Message) error {
 		if other.ConversationID == m.ConversationID && other.Seq == m.Seq {
 			return model.ErrDuplicate
 		}
-		if other.SenderID == m.SenderID && other.ClientMsgID == m.ClientMsgID && m.ClientMsgID != "" {
+		if other.ConversationID == m.ConversationID && other.SenderID == m.SenderID && other.ClientMsgID == m.ClientMsgID && m.ClientMsgID != "" {
 			return model.ErrDuplicate
 		}
 	}
@@ -288,9 +288,9 @@ func (s *memStore) LockMessage(ctx context.Context, id uint64) (*model.Message, 
 	return s.GetMessage(ctx, id)
 }
 
-func (s *memStore) FindByClientMsgID(_ context.Context, senderID uint64, clientMsgID string) (*model.Message, error) {
+func (s *memStore) FindByClientMsgID(_ context.Context, conversationID, senderID uint64, clientMsgID string) (*model.Message, error) {
 	for _, m := range s.msgs {
-		if m.SenderID == senderID && m.ClientMsgID == clientMsgID {
+		if m.ConversationID == conversationID && m.SenderID == senderID && m.ClientMsgID == clientMsgID {
 			cp := *m
 			cp.Content = append([]byte(nil), m.Content...)
 			return &cp, nil

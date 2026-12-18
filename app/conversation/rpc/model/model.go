@@ -87,12 +87,12 @@ func (ConversationMember) TableName() string { return "conversation_member" }
 // Message maps the message table.
 type Message struct {
 	ID             uint64     `gorm:"primaryKey;column:id"`
-	ConversationID uint64     `gorm:"column:conversation_id;uniqueIndex:uk_conv_seq;index:idx_conv_seq,priority:1"`
+	ConversationID uint64     `gorm:"column:conversation_id;uniqueIndex:uk_conv_seq;uniqueIndex:uk_conv_sender_client,priority:1"`
 	Seq            int64      `gorm:"column:seq;uniqueIndex:uk_conv_seq;index:idx_conv_seq,priority:2"`
-	SenderID       uint64     `gorm:"column:sender_id;uniqueIndex:uk_sender_client"`
+	SenderID       uint64     `gorm:"column:sender_id;uniqueIndex:uk_conv_sender_client,priority:2"`
 	MsgType        int8       `gorm:"column:msg_type"`
 	Content        []byte     `gorm:"column:content;type:json"`
-	ClientMsgID    string     `gorm:"column:client_msg_id;size:64;uniqueIndex:uk_sender_client"`
+	ClientMsgID    string     `gorm:"column:client_msg_id;size:64;uniqueIndex:uk_conv_sender_client,priority:3"`
 	ReplyToID      uint64     `gorm:"column:reply_to_id"`
 	Status         int8       `gorm:"column:status"`
 	CreatedAt      time.Time  `gorm:"column:created_at;type:datetime(3)"`
@@ -149,7 +149,7 @@ type Store interface {
 	InsertMessage(ctx context.Context, m *Message) error
 	GetMessage(ctx context.Context, id uint64) (*Message, error)
 	LockMessage(ctx context.Context, id uint64) (*Message, error)
-	FindByClientMsgID(ctx context.Context, senderID uint64, clientMsgID string) (*Message, error)
+	FindByClientMsgID(ctx context.Context, conversationID, senderID uint64, clientMsgID string) (*Message, error)
 	MarkMessageRecalled(ctx context.Context, id uint64, at time.Time) error
 	ListMessagesBefore(ctx context.Context, convID uint64, beforeSeq int64, limit int) ([]Message, error)
 	ListMessagesAfter(ctx context.Context, convID uint64, afterSeq int64, limit int) ([]Message, error)

@@ -97,7 +97,7 @@ func TestAppendCallRecordIdempotent(t *testing.T) {
 	resp, err := svc.AppendCallRecord(ctx, req)
 	noErr(t, err, "append call record")
 	ckTrue(t, resp.MessageID != 0 && resp.Seq == 1 && resp.ConversationID != 0, "resp: %+v", resp)
-	msg, err := st.FindByClientMsgID(ctx, 1, "call:call-abc")
+	msg, err := st.FindByClientMsgID(ctx, uint64(resp.ConversationID), 1, "call:call-abc")
 	noErr(t, err, "find call record")
 	ckTrue(t, msg != nil && msg.MsgType == model.MsgTypeCallRecord, "stored: %+v", msg)
 	var content map[string]any

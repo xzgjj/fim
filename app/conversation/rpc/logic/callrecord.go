@@ -56,7 +56,7 @@ func (s *Service) AppendCallRecord(ctx context.Context, req *pb.AppendCallRecord
 	})
 	if err != nil {
 		if errors.Is(err, errDuplicateMessage) {
-			existing, qErr := s.o.Store.FindByClientMsgID(ctx, senderID, msgReq.ClientMsgID)
+			existing, qErr := s.o.Store.FindByClientMsgID(ctx, convID, senderID, msgReq.ClientMsgID)
 			if qErr == nil {
 				return callRecordResp(existing), nil
 			}

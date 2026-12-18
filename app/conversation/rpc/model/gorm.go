@@ -286,10 +286,11 @@ func (s *GormStore) LockMessage(ctx context.Context, id uint64) (*Message, error
 	return &m, nil
 }
 
-// FindByClientMsgID looks up the idempotency key (sender_id, client_msg_id).
-func (s *GormStore) FindByClientMsgID(ctx context.Context, senderID uint64, clientMsgID string) (*Message, error) {
+// FindByClientMsgID looks up the idempotency key
+// (conversation_id, sender_id, client_msg_id).
+func (s *GormStore) FindByClientMsgID(ctx context.Context, conversationID, senderID uint64, clientMsgID string) (*Message, error) {
 	var m Message
-	err := s.db.WithContext(ctx).Where("sender_id = ? AND client_msg_id = ?", senderID, clientMsgID).First(&m).Error
+	err := s.db.WithContext(ctx).Where("conversation_id = ? AND sender_id = ? AND client_msg_id = ?", conversationID, senderID, clientMsgID).First(&m).Error
 	if err != nil {
 		return nil, translate(err)
 	}

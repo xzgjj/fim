@@ -130,10 +130,10 @@ func assertStoreMessageQueries(t *testing.T, store *model.GormStore, now time.Ti
 	}
 	mustErrIs(t, store.InsertMessage(ctx, dupSeq), model.ErrDuplicate)
 
-	found, err := store.FindByClientMsgID(ctx, 120, "c2")
+	found, err := store.FindByClientMsgID(ctx, 220, 120, "c2")
 	mustNoErr(t, err, "FindByClientMsgID")
 	mustTrue(t, found.ID == 422 && found.Seq == 2, "found message=%+v", found)
-	_, err = store.FindByClientMsgID(ctx, 120, "missing")
+	_, err = store.FindByClientMsgID(ctx, 220, 120, "missing")
 	mustErrIs(t, err, model.ErrNotFound)
 
 	before, err := store.ListMessagesBefore(ctx, 220, 0, 2)

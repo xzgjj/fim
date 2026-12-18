@@ -143,11 +143,11 @@ func (h *hookStore) LockMessage(ctx context.Context, id uint64) (*model.Message,
 	}
 	return h.memStore.LockMessage(ctx, id)
 }
-func (h *hookStore) FindByClientMsgID(ctx context.Context, senderID uint64, clientMsgID string) (*model.Message, error) {
+func (h *hookStore) FindByClientMsgID(ctx context.Context, conversationID, senderID uint64, clientMsgID string) (*model.Message, error) {
 	if err := h.fail("FindByClientMsgID"); err != nil {
 		return nil, err
 	}
-	return h.memStore.FindByClientMsgID(ctx, senderID, clientMsgID)
+	return h.memStore.FindByClientMsgID(ctx, conversationID, senderID, clientMsgID)
 }
 func (h *hookStore) MarkMessageRecalled(ctx context.Context, id uint64, at time.Time) error {
 	if err := h.fail("MarkMessageRecalled"); err != nil {

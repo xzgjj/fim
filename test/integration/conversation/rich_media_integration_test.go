@@ -66,7 +66,7 @@ func TestIntegrationRichMediaFileAccessAndCallRecord(t *testing.T) {
 	rec2, err := fx.svc.AppendCallRecord(ctx, req)
 	mustNoErr(t, err, "append duplicate call record")
 	mustTrue(t, rec1.MessageID != 0 && rec1.MessageID == rec2.MessageID && rec1.Seq == rec2.Seq, "duplicate close: %+v vs %+v", rec1, rec2)
-	msg, err := fx.store.FindByClientMsgID(ctx, 1, "call:call-int-1")
+	msg, err := fx.store.FindByClientMsgID(ctx, uint64(rec1.ConversationID), 1, "call:call-int-1")
 	mustNoErr(t, err, "find call record")
 	mustTrue(t, msg.MsgType == 8 && msg.ConversationID == uint64(rec1.ConversationID), "stored call record: %+v", msg)
 	var content map[string]any

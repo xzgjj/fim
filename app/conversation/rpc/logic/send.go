@@ -45,7 +45,7 @@ func (s *Service) SendMessage(ctx context.Context, req *pb.SendMessageReq) (*pb.
 	})
 	if err != nil {
 		if errors.Is(err, errDuplicateMessage) {
-			existing, qErr := s.o.Store.FindByClientMsgID(ctx, senderID, req.ClientMsgID)
+			existing, qErr := s.o.Store.FindByClientMsgID(ctx, convID, senderID, req.ClientMsgID)
 			if qErr == nil {
 				return existingResp(existing), nil
 			}
@@ -98,7 +98,7 @@ func (s *Service) sendInTx(ctx context.Context, tx model.Store, req *pb.SendMess
 	if err := s.checkReplyTo(ctx, tx, convID, req.ReplyToID); err != nil {
 		return nil, false, err
 	}
-	if resp, found, err := s.findIdempotent(ctx, tx, senderID, req.ClientMsgID); found || err != nil {
+	if resp, found, err := s.findIdempotent(ctx, tx, convID, senderID, req.ClientMsgID); found || err != nil {
 		return resp, false, err
 	}
 	msg := s.buildMessage(req, conv, senderID, content)
@@ -118,6 +118,7 @@ func validateSendBasic(req *pb.SendMessageReq) error {
 	if req == nil || req.ConversationID <= 0 || req.SenderID <= 0 {
 		return errno.New(errno.InvalidParam, "会话或发送者无效")
 	}
+	req.ClientMsgID = strings.TrimSpace(req.ClientMsgID)
 	if req.ClientMsgID == "" || len(req.ClientMsgID) > 64 {
 		return errno.New(errno.InvalidParam, "clientMsgId 缺失或超长")
 	}
@@ -337,8 +338,8 @@ func (s *Service) checkReplyTo(ctx context.Context, tx model.Store, convID uint6
 	return nil
 }
 
-func (s *Service) findIdempotent(ctx context.Context, tx model.Store, senderID uint64, clientMsgID string) (*pb.SendMessageResp, bool, error) {
-	existing, err := tx.FindByClientMsgID(ctx, senderID, clientMsgID)
+func (s *Service) findIdempotent(ctx context.Context, tx model.Store, convID, senderID uint64, clientMsgID string) (*pb.SendMessageResp, bool, error) {
+	existing, err := tx.FindByClientMsgID(ctx, convID, senderID, clientMsgID)
 	if err == nil {
 		return existingResp(existing), true, nil
 	}
