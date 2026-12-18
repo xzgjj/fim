@@ -110,6 +110,9 @@ func (c *Config) checkLimits() []string {
 		g.NoticeMaxLen <= 0 || g.NameMaxLen <= 0 || g.SearchMax <= 0 || g.PageMax <= 0 {
 		problems = append(problems, "group limits must be positive")
 	}
+	if g.MuteMaxMinutes > 7*24*60 {
+		problems = append(problems, "muteMaxMinutes must not exceed 7 days (10080)")
+	}
 	if c.Outbox.RelayInterval <= 0 || c.Outbox.RelayBatch <= 0 || c.Outbox.MaxRetry <= 0 {
 		problems = append(problems, "outbox relay interval/batch/maxRetry must be positive")
 	}

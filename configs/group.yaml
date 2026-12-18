@@ -23,7 +23,7 @@ Kafka:
 
 Group:
   MaxMember: 500
-  MuteMaxMinutes: 43200
+  MuteMaxMinutes: 10080
   BroadcastThreshold: 200
   NoticeMaxLen: 500
   NameMaxLen: 30

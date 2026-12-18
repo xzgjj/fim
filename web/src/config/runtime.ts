@@ -116,9 +116,9 @@ const DEFAULTS: RuntimeConfig = {
   },
   group: {
     maxMember: 500, // [需实测/查询硬件手册后填写]
-    muteMaxMinutes: 43200, // [需实测/查询硬件手册后填写]
-    noticeMaxLen: 1000, // [需实测/查询硬件手册后填写]
-    nameMaxLen: 64, // [需实测/查询硬件手册后填写]
+    muteMaxMinutes: 10080, // [需实测/查询硬件手册后填写]
+    noticeMaxLen: 500, // [需实测/查询硬件手册后填写]
+    nameMaxLen: 30, // [需实测/查询硬件手册后填写]
     broadcastThreshold: 200 // [需实测/查询硬件手册后填写]
   }
 };
