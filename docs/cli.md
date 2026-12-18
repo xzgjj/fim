@@ -17,7 +17,7 @@
 
 - `fim version`：打印元数据；多余参数返回 2。
 - `fim config check -f configs/group.yaml --service group`：执行 `Load → ApplyEnv → Check`。文件缺失、YAML 非法或校验失败返回 1（错误写 stderr，不打印密钥）；缺少路径或 `--service` 非法返回 2；不连数据库/Redis。
-- `fim health --url http://127.0.0.1:8888 --timeout 3s`：GET `/healthz`，HTTP 200 且 `code=0` 或 `status="ok"` 返回 0；网络错误、响应非 JSON、非 200 或业务码异常返回 1；非法 flag 返回 2。
+- `fim health --url http://127.0.0.1:8888 --timeout 3s`：GET `/healthz`，HTTP 200 且 `code=0`，且 `status` 为空或为 `ok` 时返回 0；网络错误、响应非 JSON、非 200 或业务码异常返回 1；非法 flag 返回 2。
 - `fim help` 输出用法；未知命令或无参数返回 2。
 - `python scripts/ci.py web`：依次执行 `typecheck`（检查 `web/src` 无残留 `.js`）、`test:unit`、`build`、`check:budget`、`test:e2e`；`all` 另含 Go 质量与全部测试、文档预算/同步、diff 预算与治理。
 
