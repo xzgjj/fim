@@ -64,7 +64,7 @@ async register(account: string, password: string, nickname: string): Promise<voi
 
 - 联系人页三栏：左 rail + 中栏（**顶部搜索框 + “+”添加朋友 + “新的朋友”入口（带未处理申请角标）** + 好友/新的朋友/搜索用户 tabs，好友行包含头像、在线点、备注与操作按钮）+ 右栏联系人资料卡（大头像、昵称、账号、签名、在线状态、发消息/删除/拉黑）。搜索框按昵称/备注/账号即时过滤好友并给出空结果提示；“添加朋友”弹窗支持按账号或昵称搜索、展示已是好友/已申请状态、填写验证信息并发送申请。
 - 群组页三栏：左 rail + 中栏（群搜索、建群按钮、我创建的群/我加入的群 tabs、群行角色标签与进入/管理按钮）+ 右栏群资料卡（群头像、群名、群号、人数、角色、公告入口、进入群聊）。保留 `group-search-input`、`group-item`、`manage-group`、`create-group*`、`apply-join-group` 等全部既有 testid；支持 `/groups?create=1` 打开建群弹窗。
-- 真实环境补齐 `fim-group` systemd 服务与二进制，并把群组 RPC 端口从与 Kafka controller 冲突的 9093 调整为 9094（`configs/group.yaml`、`gateway.yaml`、`conversation.yaml`、README 同步）。
+- 真实环境补齐 `fim-group` systemd 服务与二进制，并把群组 RPC 端口从与 Kafka controller 冲突的 9093 调整为 9094，第三轮再因 gateway PushRPC 占用 9094 统一调整为 9097（`configs/group.yaml`、`gateway.yaml`、`conversation.yaml` 同步）。
 
 ### 视频通话：先授权、再拨号、接通前不显示画面
 
@@ -141,7 +141,7 @@ GroupsView onMounted: route.query.create === "1" → 打开 createDialog
 | 项 | 说明 |
 | --- | --- |
 | 前端开发代理 | `FIM_DEV_BACKEND=http://127.0.0.1:8888`，Vite 监听 `127.0.0.1:5173` |
-| 真实服务 | `fim-auth`(9090)、`fim-user`(9091)、`fim-group`(**9094**)、`fim-conversation`(9095)、`fim-file`(9096)、`fim-gateway`(8888)，MinIO 9000、coturn 3478、Kafka 9092/9093 |
+| 真实服务 | `fim-auth`(9090)、`fim-user`(9091)、`fim-group`(**9097**)、`fim-conversation`(9095)、`fim-file`(9096)、`fim-gateway`(8888)，MinIO 9000、coturn 3478、Kafka 9092/9093 |
 | 头像文件约束 | 图片 PNG/JPEG/WebP，单文件 ≤5MB（`runtime.ts`/网关上传限制），`category=1` |
 | 构建 | 仅保留 `build/` 目录；前端产物 `build/web/` |
 

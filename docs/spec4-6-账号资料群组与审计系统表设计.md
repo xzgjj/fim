@@ -57,7 +57,7 @@
 | `fim_group.group_join_request` | `group_id`、`user_id`、`inviter_id`、`message`、`status`、`active_key uk_pending`、`handled_by` | 保持；`active_key` 终态置 NULL 保证可重新申请且保留历史 |
 | `fim_group.group_notice` | `group_id`、`publisher_id`、`content`、`created_at` | 保持；`idx_group_created` 支持公告倒序 |
 
-**群聊链路数据一致性**：建群由 `fim-group` 写入 `group_info` + `group_member` + outbox，并调用 `conversation.CreateGroupConversation` 创建 `fim_conversation.conversation(type=2, group_id)` 与全体初始成员 `conversation_member`；`conversation.last_message_at` 必须写非零时间（本轮真实建群失败根因与回归测试见 spec4-5 D-04）。实际部署将 `fim-group` zRPC 端口改为 9094，避免与 Kafka controller 9093 冲突。
+**群聊链路数据一致性**：建群由 `fim-group` 写入 `group_info` + `group_member` + outbox，并调用 `conversation.CreateGroupConversation` 创建 `fim_conversation.conversation(type=2, group_id)` 与全体初始成员 `conversation_member`；`conversation.last_message_at` 必须写非零时间（本轮真实建群失败根因与回归测试见 spec4-5 D-04）。实际部署将 `fim-group` zRPC 端口先改为 9094 避免与 Kafka controller 9093 冲突，后因 9094 被 fim-gateway PushRPC 占用再统一改为 9097。
 
 ### 日志、审计与系统表（补建 `60_log_system.sql`）
 
@@ -168,7 +168,7 @@ fim_system.sys_admin/sys_config/sys_announcement/stat_daily ◄── spec5-2 �
 | --- | --- |
 | 头像目录复用 | 复用文件服务 `category=1`（现有 file 校验允许 1–5，网关只接受 1 作为头像） |
 | 头像大小上限 | 5MB（前端预校验 + 网关/文件服务限制） |
-| 群组 RPC 端口 | `127.0.0.1:9094`（`configs/group.yaml`；gateway/conversation 客户端同步） |
+| 群组 RPC 端口 | `127.0.0.1:9097`（`configs/group.yaml`；gateway/conversation 客户端同步；gateway PushRPC 仍占用 9094） |
 | 日志保留 | 由 `log.retention_days` 控制（spec5-1 配置项） |
 | 统计查询跨度 | 由 `stat.query_max_days` 控制（spec5-2 配置项） |
 | 容量估算 | `log_event` 按天增量与保留天数归档；`operation_audit` 与敏感操作数同阶；`stat_daily` 每日 1 行/日，容量可忽略；实际存储量 `[需实测]` 后回填 |
@@ -179,7 +179,7 @@ fim_system.sys_admin/sys_config/sys_announcement/stat_daily ◄── spec5-2 �
 | --- | --- | --- |
 | T-01 | 账号/资料/头像表可导入且接口链路完整 | 隔离库导入成功（见 spec4-5 D-01）；真实 E2E `realAuthGroup.spec.ts` 注册→改资料→上传头像→刷新后头像可见（passed） |
 | T-02 | 头像访问归属与分类校验 | `test/unit/gateway/media_files_test.go: TestGatewayGetUserAvatar` 覆盖正常/无头像/上传者不符/分类不符/非法 ID/文件服务为空 |
-| T-03 | 群组表索引与群聊真实可用 | 基线新增 `idx_group_role_joined` 导入通过；`fim-group` systemd 运行（9094）；真实 E2E 建群→进群→群聊双向送达（passed） |
+| T-03 | 群组表索引与群聊真实可用 | 基线新增 `idx_group_role_joined` 导入通过；`fim-group` systemd 运行（9097）；真实 E2E 建群→进群→群聊双向送达（passed） |
 | T-04 | 群会话时间字段严格模式兼容 | `test/unit/conversation/group_test.go` 回归断言通过；真实建群成功 |
 | T-05 | `fim_log`/`fim_system` 空 schema 补齐 | 隔离库导入后 `fim_verify_log=2` 表、`fim_verify_system=4` 表；`SHOW TABLES` 与 spec5-1/5-2 字段清单一致 |
 | T-06 | 重放/重复路径正确返回 | 注册重复账号返回业务错误；群申请/群号/outbox 唯一约束由既有单测与集成测试覆盖 |
