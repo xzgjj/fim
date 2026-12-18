@@ -12,6 +12,7 @@ import (
 
 	"fim/app/group/rpc/model"
 	groupb "fim/app/group/rpc/pb"
+	"fim/pkg/adminauth"
 	"fim/pkg/errno"
 	"fim/pkg/middleware"
 	"fim/pkg/outbox"
@@ -73,19 +74,21 @@ type Limits struct {
 
 // Options wires Group Service dependencies.
 type Options struct {
-	Store    model.Store
-	Users    UserClient
-	Conv     ConversationClient
-	IDs      func() int64
-	Now      func() time.Time
-	Limits   Limits
-	Producer string
-	Logger   *slog.Logger
+	Store      model.Store
+	Users      UserClient
+	Conv       ConversationClient
+	IDs        func() int64
+	Now        func() time.Time
+	Limits     Limits
+	Producer   string
+	AdminToken string
+	Logger     *slog.Logger
 }
 
 // Service implements groupb.GroupServer.
 type Service struct {
-	o Options
+	o     Options
+	admin adminauth.Authorizer
 }
 
 // New validates options and builds a Service.
@@ -111,7 +114,7 @@ func New(o Options) (*Service, error) {
 	if err := checkLimits(o.Limits); err != nil {
 		return nil, err
 	}
-	return &Service{o: o}, nil
+	return &Service{o: o, admin: adminauth.New(o.AdminToken)}, nil
 }
 
 func checkLimits(l Limits) error {

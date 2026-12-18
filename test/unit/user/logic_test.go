@@ -25,6 +25,7 @@ func newHarness(t *testing.T) *harness {
 	now := time.Unix(1700000000, 0)
 	svc, err := logic.New(logic.Options{
 		Store:        store,
+		AdminToken:   "test-admin-token",
 		NicknameMin:  1,
 		NicknameMax:  20,
 		SignatureMax: 100,
@@ -230,5 +231,10 @@ func TestUserConfig(t *testing.T) {
 	bad.ListenOn = ""
 	if err := bad.Check(); err == nil {
 		t.Fatal("empty listenOn must fail")
+	}
+	noAdmin := cfg
+	noAdmin.Admin.Token = ""
+	if err := noAdmin.Check(); err == nil {
+		t.Fatal("empty admin token must fail")
 	}
 }

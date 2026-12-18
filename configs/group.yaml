@@ -45,3 +45,6 @@ Outbox:
   RelayInterval: 500ms
   RelayBatch: 50
   MaxRetry: 5
+
+Admin:
+  Token: "fim-dev-admin-token" # dev 占位，生产通过 FIM_ADMIN_TOKEN 注入

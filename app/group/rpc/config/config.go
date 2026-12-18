@@ -25,6 +25,7 @@ type Config struct {
 	UserRPC  RPCEndpoint
 	ConvRPC  RPCEndpoint
 	Outbox   OutboxOptions
+	Admin    AdminConfig
 }
 
 // Shared config fragments.
@@ -34,6 +35,7 @@ type (
 	MySQLConfig   = configx.MySQLConfig
 	RPCEndpoint   = configx.RPCConfig
 	OutboxOptions = configx.OutboxOptions
+	AdminConfig   = configx.AdminConfig
 )
 
 // KafkaConfig holds broker and DLQ settings for the outbox relay.
@@ -69,6 +71,7 @@ func (c *Config) ApplyEnv(lookup func(string) string) {
 	configx.Env(lookup, "FIM_GROUP_DB_DSN", &c.MySQL.DataSource)
 	configx.Env(lookup, "FIM_DB_DSN", &c.MySQL.DataSource)
 	configx.EnvList(lookup, "FIM_KAFKA_BROKERS", &c.Kafka.Brokers)
+	configx.Env(lookup, "FIM_ADMIN_TOKEN", &c.Admin.Token)
 	configx.Env(lookup, "FIM_LOG_LEVEL", &c.Log.Level)
 }
 
@@ -115,6 +118,9 @@ func (c *Config) checkLimits() []string {
 	}
 	if c.Outbox.RelayInterval <= 0 || c.Outbox.RelayBatch <= 0 || c.Outbox.MaxRetry <= 0 {
 		problems = append(problems, "outbox relay interval/batch/maxRetry must be positive")
+	}
+	if strings.TrimSpace(c.Admin.Token) == "" {
+		problems = append(problems, "admin token is required (FIM_ADMIN_TOKEN)")
 	}
 	return problems
 }

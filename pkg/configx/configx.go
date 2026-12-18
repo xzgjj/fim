@@ -37,6 +37,11 @@ type RPCConfig struct {
 	Timeout   time.Duration
 }
 
+// AdminConfig carries the shared internal admin RPC token.
+type AdminConfig struct {
+	Token string
+}
+
 // OutboxOptions controls an outbox relay loop.
 type OutboxOptions struct {
 	RelayInterval time.Duration

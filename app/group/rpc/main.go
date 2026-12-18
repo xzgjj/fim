@@ -137,7 +137,7 @@ func buildService(cfg groupcfg.Config, logger *slog.Logger) (*logic.Service, *ou
 			NameMaxLen: cfg.Group.NameMaxLen, ApplyMessageMax: cfg.Group.ApplyMessageMax,
 			SearchMax: cfg.Group.SearchMax, PageMax: cfg.Group.PageMax,
 		},
-		Producer: "group", Logger: logger,
+		Producer: "group", AdminToken: cfg.Admin.Token, Logger: logger,
 	})
 	if err != nil {
 		_ = producer.Close()

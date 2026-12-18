@@ -10,6 +10,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"fim/app/user/rpc/model"
+	"fim/pkg/adminauth"
 )
 
 // Options configures a Service.
@@ -27,6 +28,7 @@ type Options struct {
 	FriendRequestTTL time.Duration
 	ConsumedDedupTTL time.Duration
 	Producer         string
+	AdminToken       string
 	IDs              func() int64
 	Now              func() time.Time
 	Logger           *slog.Logger
@@ -35,6 +37,7 @@ type Options struct {
 // Service implements userpb.UserServer.
 type Service struct {
 	opts  Options
+	admin adminauth.Authorizer
 	now   func() time.Time
 	idSeq atomic.Int64
 }
@@ -62,7 +65,7 @@ func New(opts Options) (*Service, error) {
 		}
 	}
 	applySocialDefaults(&opts)
-	svc := &Service{opts: opts, now: opts.Now}
+	svc := &Service{opts: opts, admin: adminauth.New(opts.AdminToken), now: opts.Now}
 	svc.idSeq.Store(opts.Now().UnixMilli() << 20)
 	return svc, nil
 }

@@ -108,22 +108,25 @@ write_configs() {
   if [[ "${FIM_DB_REQUIRE_TLS:-0}" == "1" ]]; then
     tls_suffix="&tls=preferred"
   fi
-  local auth_pw user_pw conv_pw group_pw file_pw
+  local auth_pw user_pw conv_pw group_pw file_pw admin_token
   auth_pw="${FIM_AUTH_DB_PASSWORD:-${FIM_DB_PASSWORD}-auth}"
   user_pw="${FIM_USER_DB_PASSWORD:-${FIM_DB_PASSWORD}-user}"
   conv_pw="${FIM_CONVERSATION_DB_PASSWORD:-${FIM_DB_PASSWORD}-conversation}"
   group_pw="${FIM_GROUP_DB_PASSWORD:-${FIM_DB_PASSWORD}-group}"
   file_pw="${FIM_FILE_DB_PASSWORD:-${FIM_DB_PASSWORD}-file}"
+  admin_token="${FIM_ADMIN_TOKEN:-fim-admin-${FIM_DB_PASSWORD}}"
   cat > "${ETC_DIR}/auth.env" <<EOF
 FIM_DB_DSN=fim_auth:${auth_pw}@tcp(127.0.0.1:3306)/fim_auth?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
 FIM_KAFKA_BROKERS=127.0.0.1:9092
 EOF
   cat > "${ETC_DIR}/user.env" <<EOF
 FIM_DB_DSN=fim_user:${user_pw}@tcp(127.0.0.1:3306)/fim_user?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
+FIM_ADMIN_TOKEN=${admin_token}
 EOF
   cat > "${ETC_DIR}/group.env" <<EOF
 FIM_GROUP_DB_DSN=fim_group:${group_pw}@tcp(127.0.0.1:3306)/fim_group?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
 FIM_KAFKA_BROKERS=127.0.0.1:9092
+FIM_ADMIN_TOKEN=${admin_token}
 EOF
   cat > "${ETC_DIR}/conversation.env" <<EOF
 FIM_DB_DSN=fim_conversation:${conv_pw}@tcp(127.0.0.1:3306)/fim_conversation?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}

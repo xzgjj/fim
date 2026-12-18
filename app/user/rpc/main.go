@@ -106,6 +106,7 @@ func buildService(cfg usercfg.Config, logger *slog.Logger) (*logic.Service, *out
 		FriendRequestTTL: cfg.Friend.RequestTTL,
 		ConsumedDedupTTL: cfg.Kafka.DedupTTL,
 		Producer:         "user",
+		AdminToken:       cfg.Admin.Token,
 		IDs:              idgen.NextID,
 		Logger:           logger,
 	})

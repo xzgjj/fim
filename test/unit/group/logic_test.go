@@ -13,6 +13,7 @@ import (
 	"fim/app/group/rpc/logic"
 	"fim/app/group/rpc/model"
 	groupb "fim/app/group/rpc/pb"
+	"fim/pkg/adminauth"
 	"fim/pkg/errno"
 	"fim/pkg/outbox"
 )
@@ -541,7 +542,7 @@ func newHarness(t *testing.T) *harness {
 	h := &harness{store: st, users: users, conv: conv, now: time.Unix(1700000000, 0)}
 	h.seq = 100
 	svc, err := logic.New(logic.Options{
-		Store: st, Users: users, Conv: conv,
+		Store: st, Users: users, Conv: conv, AdminToken: "test-admin-token",
 		IDs: func() int64 { h.seq++; return h.seq },
 		Now: func() time.Time { return h.now },
 		Limits: logic.Limits{
@@ -936,26 +937,36 @@ func TestNoticesAdminAndEventThreshold(t *testing.T) {
 	gAssert(t, len(list.Items) == 1, "notices=%+v", list)
 	_, err = h.svc.ListNotices(t.Context(), &groupb.ListNoticesReq{ViewerID: 5, GroupID: gid})
 	gWantCode(t, err, errno.NotGroupMember, "outsider notice list")
-	_, err = h.svc.AdminSetGroupStatus(t.Context(), &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: 9})
+	adminCtx := adminauth.WithIncoming(t.Context(), "test-admin-token", 7, adminauth.RoleAdmin)
+	_, err = h.svc.AdminSetGroupStatus(adminCtx, &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: 9})
 	gWantCode(t, err, errno.InvalidParam, "bad status")
-	_, err = h.svc.AdminSetGroupStatus(t.Context(), &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupBanned), Reason: "spam"})
+	_, err = h.svc.AdminSetGroupStatus(adminCtx, &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupBanned), Reason: "spam"})
 	gFine(t, err, "ban")
 	gAssert(t, h.lastEvent().EventType == logic.EventBanned, "ban event=%s", h.lastEvent().EventType)
 	_, err = h.svc.CheckSendPermission(t.Context(), &groupb.CheckSendPermissionReq{GroupID: gid, UserID: 1})
 	gWantCode(t, err, errno.GroupDisbanded, "banned group send")
-	_, err = h.svc.AdminSetGroupStatus(t.Context(), &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupActive)})
+	_, err = h.svc.AdminSetGroupStatus(adminCtx, &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupActive)})
 	gFine(t, err, "unban")
 	gAssert(t, h.lastEvent().EventType == logic.EventUnbanned, "unban event missing")
 	ban := int32(model.GroupBanned)
-	adminList, err := h.svc.AdminListGroups(t.Context(), &groupb.AdminListGroupsReq{Keyword: "群", Status: &ban})
+	adminList, err := h.svc.AdminListGroups(adminCtx, &groupb.AdminListGroupsReq{Keyword: "群", Status: &ban})
 	gFine(t, err, "admin list banned")
 	gAssert(t, len(adminList.Items) == 0, "admin list=%+v", adminList)
 	gAssert(t, adminList.Total == 0, "admin list=%+v", adminList)
-	all, err := h.svc.AdminListGroups(t.Context(), &groupb.AdminListGroupsReq{Page: 1, PageSize: 1})
+	all, err := h.svc.AdminListGroups(adminCtx, &groupb.AdminListGroupsReq{Page: 1, PageSize: 1})
 	gFine(t, err, "admin all")
 	gAssert(t, len(all.Items) == 1, "admin all=%+v", all)
 	gAssert(t, all.Total == 1, "admin all=%+v", all)
 	gAssert(t, !all.HasMore, "admin all=%+v", all)
+	// Missing credentials must be rejected before handler logic runs.
+	_, err = h.svc.AdminListGroups(t.Context(), &groupb.AdminListGroupsReq{})
+	gWantCode(t, err, errno.Unauthorized, "missing admin identity")
+	_, err = h.svc.AdminSetGroupStatus(t.Context(), &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupBanned)})
+	gWantCode(t, err, errno.Unauthorized, "missing admin identity on mutation")
+	_, err = h.svc.AdminSetGroupStatus(adminauth.WithIncoming(t.Context(), "test-admin-token", 7, "user"), &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupBanned)})
+	gWantCode(t, err, errno.Forbidden, "non-admin role")
+	_, err = h.svc.AdminSetGroupStatus(adminauth.WithIncoming(t.Context(), "wrong-token", 7, adminauth.RoleAdmin), &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupBanned)})
+	gWantCode(t, err, errno.Unauthorized, "bad admin token")
 }
 
 func TestPageDefaultsAndMemberKeywordFilter(t *testing.T) {

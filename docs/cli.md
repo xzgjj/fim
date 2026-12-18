@@ -11,11 +11,11 @@
 | fim | `health` | 探测 `/healthz`：`--url`（默认 127.0.0.1:8888）、`--timeout 3s` |
 | web | `pnpm dev/build/preview` | 开发 5173、构建 `build/web`；`FIM_DEV_BACKEND` 覆盖代理 |
 | web | `pnpm typecheck/test:unit/test:e2e/check:budget` | 类型检查、Vitest、Playwright、预算 |
-| ci | `python scripts/ci.py <cmd>` | `all` 或 `web\|quality\|tests\|budget\|docs\|sync\|sql\|governance\|memory` 等；`--base <ref>` |
+| ci | `python scripts/ci.py <cmd>` | `all` 或 `web\|quality\|tests\|budget\|docs\|sync\|sql\|governance\|memory`；`--base <ref>` |
 
 ## 子命令语法
 
-- `fim config check -f configs/file.yaml --service file`：`Load→ApplyEnv→Check`；失败返回 1（stderr 不含密钥），缺路径或非法 `--service` 返回 2。
+- `fim config check -f configs/file.yaml --service file`：`Load→ApplyEnv→Check`；失败返 1（stderr 无密钥），缺路径或非法 `--service` 返回 2。
 - `fim health --url http://127.0.0.1:8888 --timeout 3s`：HTTP 200 且 `code=0`、`status` 空/`ok` 返回 0，否则 1。
 - `ci.py web`：`typecheck`、`test:unit`、`build`、`check:budget`、`test:e2e`；`all` 另含 Go、文档与 diff 治理。
 - `ci.py sql`：`deploy/sql/00~60` 重定向到临时 `fim_verify_ci_<pid>_*` 逐文件导入并核对表清单，最后删临时库；CI 用 `FIM_SQL_MYSQL_*`，本地回退 WSL `mysql -uroot`。
@@ -23,17 +23,17 @@
 
 ## Profile 与配置加载
 
-- Profile：`configs/{gateway,auth,user,conversation,file,group}.yaml`，`-f > FIM_CONFIG > 默认值`，敏感值仅走环境变量。
-- 环境变量（`FIM_` 前缀）：`DB_DSN`、`FILE_DB_DSN`、`GROUP_DB_DSN`、`REDIS_ADDR/PASSWORD`、`KAFKA_BROKERS`、`AUTH_JWT_PRIVATE_KEY`、`GATEWAY_JWT_PUBLIC_KEY`、`{USER,CONVERSATION,FILE,GROUP}_RPC_ENDPOINTS`、`OSS_ENDPOINT/ACCESS_KEY/SECRET_KEY`、`CALL_TURN_SECRET`、`GATEWAY_WS_INSTANCE_ID`、`LOG_LEVEL`；`TEST_MYSQL_DSN` 仅集成测试。
+- Profile：`configs/*.yaml`，`-f > FIM_CONFIG > 默认值`，敏感值仅走环境变量。
+- 环境变量（`FIM_` 前缀）：`DB_DSN`、`FILE_DB_DSN`、`GROUP_DB_DSN`、`ADMIN_TOKEN`、`REDIS_ADDR/PASSWORD`、`KAFKA_BROKERS`、`AUTH_JWT_PRIVATE_KEY`、`GATEWAY_JWT_PUBLIC_KEY`、`{USER,CONVERSATION,FILE,GROUP}_RPC_ENDPOINTS`、`OSS_ENDPOINT/ACCESS_KEY/SECRET_KEY`、`CALL_TURN_SECRET`、`GATEWAY_WS_INSTANCE_ID`、`LOG_LEVEL`；`TEST_MYSQL_DSN` 仅集成测试。
 - 前端数值唯一出口 `web/src/config/runtime.ts`：`默认值<VITE_*</config.json<window.__FIM_CONFIG__`。
 
 ## 插件管理
 
-无 CLI 插件。服务为 Go 二进制 + systemd（`deploy/systemd/fim-*.service`），前端 SPA；SQL 基线 00～60 由 `setup.sh` 导入；新增插件须同步本文件并附单测。
+无 CLI 插件；服务为 Go+systemd；SQL 基线 00～60 由 `setup.sh` 导入；新增插件须同步本文件并附单测。
 
 ## 权限控制
 
-`fim` 仅用调用者权限；令牌只存 `localStorage`（`fim.session`/`fim.accounts`/`fim.prefs.<userId>`），禁打印；前端需 Node 22 + pnpm 10；未经同意不安装/升级软件。
+令牌只存 `localStorage`（`fim.*`），禁打印；管理面 RPC 须带 gRPC metadata `x-fim-admin-token`、`x-fim-actor-id`、`x-fim-actor-role=admin`（`FIM_ADMIN_TOKEN`），缺失/错误拒 20001、非管理员 20003；`fim` 用调用者权限；前端 Node 22+pnpm 10，不擅装/升。
 
 ## 典型示例
 

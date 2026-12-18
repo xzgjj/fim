@@ -28,6 +28,7 @@ type Config struct {
 	Page     PageOptions
 	Friend   FriendOptions
 	Outbox   OutboxOptions
+	Admin    AdminConfig
 }
 
 // Shared config fragments.
@@ -37,6 +38,7 @@ type (
 	MySQLConfig   = configx.MySQLConfig
 	RedisConfig   = configx.RedisConfig
 	OutboxOptions = configx.OutboxOptions
+	AdminConfig   = configx.AdminConfig
 )
 
 // KafkaConfig holds broker list, DLQ and auth-event consumer settings.
@@ -90,6 +92,7 @@ func (c *Config) ApplyEnv(lookup func(string) string) {
 	configx.Env(lookup, "FIM_REDIS_ADDR", &c.Redis.Addr)
 	configx.Env(lookup, "FIM_REDIS_PASSWORD", &c.Redis.Password)
 	configx.EnvList(lookup, "FIM_KAFKA_BROKERS", &c.Kafka.Brokers)
+	configx.Env(lookup, "FIM_ADMIN_TOKEN", &c.Admin.Token)
 	configx.Env(lookup, "FIM_LOG_LEVEL", &c.Log.Level)
 }
 
@@ -137,6 +140,9 @@ func (c *Config) checkSocial() []string {
 	}
 	if c.Kafka.Group == "" || c.Kafka.AuthTopic == "" || c.Kafka.DedupTTL <= 0 {
 		problems = append(problems, "kafka group/authTopic/dedupTtl are required")
+	}
+	if strings.TrimSpace(c.Admin.Token) == "" {
+		problems = append(problems, "admin token is required (FIM_ADMIN_TOKEN)")
 	}
 	return problems
 }

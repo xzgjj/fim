@@ -11,6 +11,7 @@ import (
 	"fim/app/user/rpc/logic"
 	"fim/app/user/rpc/model"
 	userpb "fim/app/user/rpc/pb"
+	"fim/pkg/adminauth"
 	"fim/pkg/errno"
 	"fim/pkg/outbox"
 	"fim/test/helpers/fakes"
@@ -368,7 +369,7 @@ func newSocialHarness(t *testing.T) *socialHarness {
 		_ = h.store.Create(context.Background(), &model.User{ID: uint64(id), Account: account, Nickname: account, Status: model.StatusNormal})
 	}
 	svc, err := logic.New(logic.Options{
-		Store: h.store, Social: h.social, NicknameMin: 1, NicknameMax: 20, SignatureMax: 100,
+		Store: h.store, Social: h.social, AdminToken: "test-admin-token", NicknameMin: 1, NicknameMax: 20, SignatureMax: 100,
 		SearchMax: 2, PageMax: 2, FriendMessageMax: 5,
 		Now:              func() time.Time { return h.now },
 		IDs:              func() int64 { h.seq++; return h.seq },
@@ -570,20 +571,29 @@ func TestDeleteBlockSearchAndAdmin(t *testing.T) {
 	batch, err := h.svc.GetUsers(t.Context(), &userpb.GetUsersReq{UserIDs: []int64{1, 2}})
 	uFine(t, err, "batch")
 	uAssert(t, len(batch.Users) == 2, "batch=%+v", batch)
-	_, err = h.svc.AdminSetUserStatus(t.Context(), &userpb.AdminSetUserStatusReq{UserID: 3, Status: 9})
+	adminCtx := adminauth.WithIncoming(t.Context(), "test-admin-token", 11, adminauth.RoleAdmin)
+	_, err = h.svc.AdminSetUserStatus(adminCtx, &userpb.AdminSetUserStatusReq{UserID: 3, Status: 9})
 	uWantCode(t, err, errno.InvalidParam, "bad status")
-	upd, err := h.svc.AdminSetUserStatus(t.Context(), &userpb.AdminSetUserStatusReq{UserID: 3, Status: int32(model.StatusBanned)})
+	upd, err := h.svc.AdminSetUserStatus(adminCtx, &userpb.AdminSetUserStatusReq{UserID: 3, Status: int32(model.StatusBanned)})
 	uFine(t, err, "ban")
 	uAssert(t, upd.User != nil, "ban=%+v", upd)
-	_, err = h.svc.AdminSetUserStatus(t.Context(), &userpb.AdminSetUserStatusReq{UserID: 99, Status: 0})
+	_, err = h.svc.AdminSetUserStatus(adminCtx, &userpb.AdminSetUserStatusReq{UserID: 99, Status: 0})
 	uWantCode(t, err, errno.UserNotFound, "ban unknown")
-	_, err = h.svc.AdminListUsers(t.Context(), &userpb.AdminListUsersReq{Status: ptr(int32(9))})
+	_, err = h.svc.AdminListUsers(adminCtx, &userpb.AdminListUsersReq{Status: ptr(int32(9))})
 	uWantCode(t, err, errno.InvalidParam, "bad list filter")
-	list, err := h.svc.AdminListUsers(t.Context(), &userpb.AdminListUsersReq{Status: ptr(int32(model.StatusBanned))})
+	list, err := h.svc.AdminListUsers(adminCtx, &userpb.AdminListUsersReq{Status: ptr(int32(model.StatusBanned))})
 	uFine(t, err, "admin list")
 	uAssert(t, len(list.Items) == 1, "admin list=%+v", list)
 	uAssert(t, list.Total == 1, "admin list=%+v", list)
 	uAssert(t, !list.HasMore, "admin list=%+v", list)
+	_, err = h.svc.AdminListUsers(t.Context(), &userpb.AdminListUsersReq{})
+	uWantCode(t, err, errno.Unauthorized, "missing admin identity")
+	_, err = h.svc.AdminSetUserStatus(t.Context(), &userpb.AdminSetUserStatusReq{UserID: 3, Status: int32(model.StatusBanned)})
+	uWantCode(t, err, errno.Unauthorized, "missing identity mutation")
+	_, err = h.svc.AdminSetUserStatus(adminauth.WithIncoming(t.Context(), "test-admin-token", 11, "user"), &userpb.AdminSetUserStatusReq{UserID: 3, Status: int32(model.StatusBanned)})
+	uWantCode(t, err, errno.Forbidden, "non-admin role")
+	_, err = h.svc.AdminListUsers(adminauth.WithIncoming(t.Context(), "wrong-token", 11, adminauth.RoleAdmin), &userpb.AdminListUsersReq{})
+	uWantCode(t, err, errno.Unauthorized, "bad token")
 	_, err = h.svc.ExpireFriendRequests(t.Context())
 	uFine(t, err, "expire")
 }
