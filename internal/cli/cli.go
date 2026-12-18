@@ -14,6 +14,7 @@ import (
 
 	authcfg "fim/app/auth/rpc/config"
 	convcfg "fim/app/conversation/rpc/config"
+	filecfg "fim/app/file/rpc/config"
 	gwcfg "fim/app/gateway/config"
 	groupcfg "fim/app/group/rpc/config"
 	usercfg "fim/app/user/rpc/config"
@@ -36,7 +37,7 @@ const (
 const usageText = `usage: fim <command> [flags]
 commands:
   version                              print version metadata
-  config check -f <file> --service <gateway|auth|user|conversation|group>
+  config check -f <file> --service <gateway|auth|user|conversation|file|group>
   health --url <base-url> [--timeout 3s]
 `
 
@@ -78,7 +79,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("config check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	path := fs.String("f", os.Getenv("FIM_CONFIG"), "config yaml path")
-	service := fs.String("service", "", "service name: gateway|auth|user|conversation|group")
+	service := fs.String("service", "", "service name: gateway|auth|user|conversation|file|group")
 	if err := fs.Parse(args[1:]); err != nil {
 		return ExitUsage
 	}
@@ -96,10 +97,12 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 		err = checkUser(*path)
 	case "conversation":
 		err = checkConversation(*path)
+	case "file":
+		err = checkFile(*path)
 	case "group":
 		err = checkGroup(*path)
 	default:
-		_, _ = fmt.Fprintln(stderr, "config check: --service must be gateway, auth, user, conversation or group")
+		_, _ = fmt.Fprintln(stderr, "config check: --service must be gateway, auth, user, conversation, file or group")
 		return ExitUsage
 	}
 	if err != nil {
@@ -141,6 +144,9 @@ func checkUser(path string) error { return checkConfig[usercfg.Config](path, use
 
 // checkConversation validates the conversation service configuration.
 func checkConversation(path string) error { return checkConfig[convcfg.Config](path, convcfg.Load) }
+
+// checkFile validates the file service configuration.
+func checkFile(path string) error { return checkConfig[filecfg.Config](path, filecfg.Load) }
 
 // checkGroup validates the group service configuration.
 func checkGroup(path string) error { return checkConfig[groupcfg.Config](path, groupcfg.Load) }
