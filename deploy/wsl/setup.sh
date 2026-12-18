@@ -106,6 +106,7 @@ write_configs() {
   umask 077
   cat > "${ETC_DIR}/auth.env" <<EOF
 FIM_DB_DSN=fim:${FIM_DB_PASSWORD}@tcp(127.0.0.1:3306)/fim_auth?charset=utf8mb4&parseTime=True&loc=Local
+FIM_KAFKA_BROKERS=127.0.0.1:9092
 EOF
   cat > "${ETC_DIR}/user.env" <<EOF
 FIM_DB_DSN=fim:${FIM_DB_PASSWORD}@tcp(127.0.0.1:3306)/fim_user?charset=utf8mb4&parseTime=True&loc=Local

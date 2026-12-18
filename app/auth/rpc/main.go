@@ -19,8 +19,10 @@ import (
 	userclient "fim/app/user/rpc/client"
 	"fim/pkg/idgen"
 	"fim/pkg/jwtx"
+	"fim/pkg/kafka"
 	"fim/pkg/lifecycle"
 	"fim/pkg/logging"
+	"fim/pkg/outbox"
 	"fim/pkg/rpcboot"
 	"fim/pkg/validate"
 )
@@ -43,7 +45,7 @@ func main() {
 	defer func() { _ = logCloser.Close() }()
 	logx.Disable()
 
-	svc, cleanup, err := buildService(cfg, logger)
+	svc, relayer, cleanup, err := buildService(cfg, logger)
 	if err != nil {
 		logger.Error("auth init failed", slog.Any("error", err))
 		os.Exit(1)
@@ -53,6 +55,14 @@ func main() {
 	bg := lifecycle.New(context.Background(), logger)
 	defer bg.Stop(5 * time.Second)
 	bg.Go("auth cleanup", func(ctx context.Context) { cleanupLoop(ctx, svc, cfg.Auth.CleanupInterval, logger) })
+	bg.Go("auth outbox relay", func(ctx context.Context) {
+		outbox.RunRelay(ctx, relayer, cfg.Outbox.RelayInterval, logger)
+	})
+	bg.Go("auth outbox monitor", func(ctx context.Context) {
+		outbox.RunMonitor(ctx, relayer.DB, cfg.Auth.CleanupInterval, outbox.Thresholds{
+			MaxPending: cfg.Outbox.AlertPending, MaxOldestAge: cfg.Outbox.AlertOldest,
+		}, logger)
+	})
 
 	srv, err := rpcboot.NewServer(rpcboot.ServerConfig{
 		Name: cfg.Name, ListenOn: cfg.ListenOn, Timeout: cfg.Timeout,
@@ -68,32 +78,33 @@ func main() {
 	srv.Start()
 }
 
-func buildService(cfg authcfg.Config, logger *slog.Logger) (*logic.Service, func(), error) {
+func buildService(cfg authcfg.Config, logger *slog.Logger) (*logic.Service, *outbox.Relayer, func(), error) {
 	if err := idgen.InitDefault(cfg.NodeID); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	privateKey, err := jwtx.LoadPrivateKeyPEM(cfg.JWT.PrivateKeyPath)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	db, sqlDB, err := rpcboot.OpenMySQL(cfg.MySQL.DataSource)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB})
 	users, err := userclient.New(cfg.UserRPC.Endpoints, cfg.UserRPC.Timeout)
 	if err != nil {
 		_ = rdb.Close()
 		_ = sqlDB.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	validator, err := validate.New(cfg.Rules())
 	if err != nil {
 		_ = users.Close()
 		_ = rdb.Close()
 		_ = sqlDB.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	producer := kafka.NewProducer(cfg.Kafka.Brokers)
 	svc, err := logic.New(logic.Options{
 		Store:           model.NewGormStore(db),
 		Cache:           &logic.RedisCache{RDB: rdb},
@@ -112,17 +123,24 @@ func buildService(cfg authcfg.Config, logger *slog.Logger) (*logic.Service, func
 		Logger:          logger,
 	})
 	if err != nil {
+		_ = producer.Close()
 		_ = users.Close()
 		_ = rdb.Close()
 		_ = sqlDB.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	relayer := &outbox.Relayer{
+		DB: db, Sender: producer, BatchSize: cfg.Outbox.RelayBatch,
+		MaxRetry: cfg.Outbox.MaxRetry, DLQTopic: cfg.Kafka.DLQTopic,
+		Logger: logger, Now: time.Now,
 	}
 	cleanup := func() {
+		_ = producer.Close()
 		_ = users.Close()
 		_ = rdb.Close()
 		_ = sqlDB.Close()
 	}
-	return svc, cleanup, nil
+	return svc, relayer, cleanup, nil
 }
 
 func cleanupLoop(ctx context.Context, svc *logic.Service, interval time.Duration, logger *slog.Logger) {
