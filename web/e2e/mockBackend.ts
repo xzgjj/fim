@@ -627,12 +627,13 @@ export class MockBackend {
 
   private restHandleFriendRequest(id: number, actionName: string, body: Json, userId: number): { status: number; body: string } {
     const req = this.friendRequests.find((r) => r.requestId === id);
-    if (!req || req.toUserId !== userId || req.status !== 0) return envelopeErr(30007, "好友申请不存在");
+    if (!req || req.status !== 0) return envelopeErr(30007, "好友申请不存在");
     if (actionName === "cancel") {
       if (req.fromUserId !== userId) return envelopeErr(30007, "好友申请不存在");
       req.status = 3;
       return envelopeOk({});
     }
+    if (req.toUserId !== userId) return envelopeErr(30007, "好友申请不存在");
     const accept = body.action === "accept";
     req.status = accept ? 1 : 2;
     if (accept) {

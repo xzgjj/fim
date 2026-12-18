@@ -165,7 +165,7 @@ onMounted(() => {
       return;
     }
     try {
-      await Promise.all([contact.fetchFriends(), contact.fetchRequests("received")]);
+      await Promise.all([contact.fetchFriends(), contact.fetchRequests("received"), contact.fetchRequests("sent")]);
     } catch (err) {
       pageError.value = errorMessage(-1, err instanceof Error ? err.message : "");
     }
@@ -220,6 +220,10 @@ onMounted(() => {
       <ElTabPane label="新的朋友" name="requests">
         <div class="social-section">
           <FriendRequestList :requests="contact.requestsReceived" mode="received" />
+        </div>
+        <div class="social-section" data-testid="sent-requests-section">
+          <h4>我发出的申请</h4>
+          <FriendRequestList :requests="contact.requestsSent" mode="sent" />
         </div>
       </ElTabPane>
       <ElTabPane label="搜索用户" name="search">

@@ -71,6 +71,7 @@ async function cancel(req: FriendRequestDTO): Promise<void> {
           v-if="mode === 'sent' && req.status === FRIEND_REQUEST_PENDING"
           size="small"
           text
+          data-testid="cancel-request"
           @click="cancel(req)"
         >
           撤回
