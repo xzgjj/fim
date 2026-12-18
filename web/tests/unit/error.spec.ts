@@ -11,6 +11,11 @@ describe("error mapping", () => {
     expect(errorMessage(ErrorCode.JOIN_REQUEST_NOT_FOUND)).toBe("入群申请不存在或已处理");
   });
 
+  it("同账号同设备重复登录有专属文案", () => {
+    expect(ErrorCode.SESSION_ALREADY_ACTIVE).toBe(30009);
+    expect(errorMessage(30009)).toBe("该账号已在本设备登录，请先退出登录");
+  });
+
   it("uses fallback then generic text for unknown codes", () => {
     expect(errorMessage(99999, "服务器说不行")).toBe("服务器说不行");
     expect(errorMessage(99999)).toBe("操作失败");

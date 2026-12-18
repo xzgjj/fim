@@ -26,6 +26,9 @@ const (
 	AlreadyFriends        Code = 30006
 	FriendRequestNotFound Code = 30007
 	BlockedRelation       Code = 30008
+	// SessionAlreadyActive rejects a second login of the same account on the
+	// same device while its session is still active.
+	SessionAlreadyActive Code = 30009
 
 	ConversationNotFound  Code = 40001
 	NotConversationMember Code = 40002
@@ -80,6 +83,7 @@ var definitions = []Meta{
 	{AlreadyFriends, "AlreadyFriends", "已是好友"},
 	{FriendRequestNotFound, "FriendRequestNotFound", "申请不存在或已处理"},
 	{BlockedRelation, "BlockedRelation", "已拉黑或被拉黑，无法操作"},
+	{SessionAlreadyActive, "SessionAlreadyActive", "该账号已在本设备登录，请先退出登录"},
 	{ConversationNotFound, "ConversationNotFound", "会话不存在"},
 	{NotConversationMember, "NotConversationMember", "非会话成员"},
 	{MessageNotFound, "MessageNotFound", "消息不存在"},

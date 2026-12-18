@@ -13,6 +13,9 @@ import (
 var (
 	ErrNotFound  = errors.New("model: not found")
 	ErrDuplicate = errors.New("model: duplicate")
+	// ErrSessionActive means the user already holds an active, unexpired
+	// session on the same device; a second login must be rejected.
+	ErrSessionActive = errors.New("model: session already active on device")
 )
 
 // Account status values stored in auth_account.status.
