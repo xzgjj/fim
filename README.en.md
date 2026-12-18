@@ -2,10 +2,14 @@
 
 English | [中文](README.md)
 
+
+
 ## Introduction
 
-- An instant messaging microservice project. The goal is to build a complete IM system on a Go microservice stack, organize Go concurrency and project structure along the way, and get hands-on with middleware usage.
+- An instant messaging microservice project. The goal is to build an instant messaging system on a Go microservice stack, organize Go concurrency and the project structure along the way, and get hands-on with middleware usage.
 - The core is on the backend, not the frontend.
+
+
 
 ## Core Features
 
@@ -25,7 +29,9 @@ English | [中文](README.md)
 
 **CLI (fim)**: `version`, `config check`, `health`, covering config validation and service health probing.
 
-- IM services covering account authentication, direct and group chat, friend relationships, online push, and WebSocket real-time communication.
+
+
+- IM services covering account authentication, direct and group chat, friend relationships, online push, and WebSocket real-time communication
 
 | Service | Responsibility |
 | --- | --- |
@@ -38,30 +44,49 @@ English | [中文](README.md)
 | system | Admin backend and operational statistics |
 | gateway | API gateway, WebSocket access and routing |
 
+
+
+
+
 ## Tech Stack
 
 - Backend: go-zero, gorm, Redis, MySQL, Kafka, WSL2 (Ubuntu-26.04) native systemd deployment (no Docker)
-- Frontend: Vue 3 / TypeScript, Element Plus, WebSocket, WebRTC
 
-Details:
+  Frontend: Vue 3 / TypeScript, Element Plus, WebSocket, WebRTC
+
+
 
 - Languages & frameworks: Go 1.26, go-zero (`rest` / `zrpc`), gorm, gorilla/websocket
-- Middleware: MySQL 8.4, Redis 8, Kafka (single-node KRaft), etcd
-- Auth & security: RS256 JWT, refresh token rotation, Redis session validation, one-time WS tickets, bcrypt
-- Reliability: transactional Outbox to Kafka, consumer-side local retry + exponential backoff + DLQ (`im.event.dlq`), dedup key written after success (at-least-once)
-- Frontend tooling: Vite, Pinia, Vue Router, axios, dayjs, ulid; tests with Vitest and Playwright; pnpm and Node 22
-- Toolchain: Python 3 (`scripts/ci.py` unified gate), GitHub Actions
+
+Middleware: MySQL 8.4, Redis 8, Kafka (single-node KRaft), etcd
+
+Auth & security: RS256 JWT, refresh token rotation, Redis session validation, one-time WS tickets, bcrypt
+
+Reliability: transactional Outbox to Kafka, consumer-side local retry + exponential backoff + DLQ (`im.event.dlq`), dedup key written after success (at-least-once)
+
+Frontend tooling: Vite, Pinia, Vue Router, axios, dayjs, ulid; tests with Vitest and Playwright; pnpm and Node 22
+
+Toolchain: Python 3 (`scripts/ci.py` unified gate), GitHub Actions
+
+
 
 ## Quick Start
+
+
 
 ### Requirements
 
 - WSL2 distro `Ubuntu-26.04` (systemd enabled)
-- Go 1.26 (backend build; cross-compile with `GOOS=linux`)
-- Node 22 + pnpm 10 (frontend)
-- Python 3 (CI gate scripts)
 
-### 1. Initialize and start middleware and services on WSL2
+Go 1.26 (backend build; cross-compile with `GOOS=linux`)
+
+Node 22 + pnpm 10 (frontend)
+
+Python 3 (CI gate scripts)
+
+
+
+- Initialize and start middleware and services on WSL2
 
 ```bash
 # Run inside WSL2 (--group core installs only mysql/redis/etcd; full adds kafka/minio/coturn)
@@ -77,9 +102,11 @@ bash deploy/wsl/status.sh --group full
 bash deploy/sql/kafka-topics.sh
 ```
 
-### 2. Start the frontend
 
-- On Windows, start the dev server in the `web` directory, then open the browser:
+
+- **Start the frontend**
+
+- On Windows, start the dev server directly in the `web` directory, then open the browser:
 
 ```
 cd D:\go_project\fim\web
@@ -88,7 +115,9 @@ pnpm dev
 
 Open **http://localhost:5173**. `pnpm dev` starts the Vite dev server, which proxies `/api` and `/ws` requests to the running gateway.
 
-### 3. CLI self-check
+
+
+-  CLI self-check
 
 ```powershell
 go build -o bin\fim.exe .\cmd\fim
@@ -96,6 +125,8 @@ go build -o bin\fim.exe .\cmd\fim
 .\bin\fim.exe config check -f configs\gateway.yaml --service gateway
 .\bin\fim.exe health --url http://127.0.0.1:8888 --timeout 3s
 ```
+
+
 
 ## Directory Layout
 
@@ -124,7 +155,11 @@ go build -o bin\fim.exe .\cmd\fim
 - Other files under `docs/` and other root-level docs are gitignored, including future additions.
 - Build outputs go to `build/` and runtime logs go to `logs/`; neither nor temporary files are tracked by Git.
 
+
+
 ## How to Run
+
+
 
 - Service ports
 
@@ -137,6 +172,8 @@ go build -o bin\fim.exe .\cmd\fim
 | group | `127.0.0.1:9093` | zRPC |
 | conversation | `127.0.0.1:9095` | zRPC |
 | MySQL / Redis / etcd / Kafka | `3306` / `6379` / `2379` / `9092` | Running inside WSL2 |
+
+
 
 - Test commands
 
@@ -165,7 +202,11 @@ pnpm check:budget
 pnpm test:e2e
 ```
 
+
+
 ## Usage
+
+
 
 - **CLI commands**
 
@@ -177,6 +218,8 @@ Entry point: `fim` (`cmd/fim`). Exit codes: `0` success, `1` execution failure, 
 | `fim config check` | Validate service config (`Load → ApplyEnv → Check`, no DB connection) | `.\bin\fim.exe config check -f configs\group.yaml --service group` |
 | `fim health` | Probe `/healthz` | `.\bin\fim.exe health --url http://127.0.0.1:8888 --timeout 3s` |
 | `fim help` | Print usage | `.\bin\fim.exe help` |
+
+
 
 - **Frontend scripts (web/)**
 
@@ -190,6 +233,10 @@ Entry point: `fim` (`cmd/fim`). Exit codes: `0` success, `1` execution failure, 
 | `pnpm test:e2e` | Playwright end-to-end tests |
 | `pnpm check:budget` | First-screen gzip bundle budget check |
 
+
+
+
+
 ## Deployment
 
 The project uses **native systemd deployment on WSL2 (Ubuntu-26.04)**; no Dockerfile or docker-compose is provided. Windows only acts as the access/browser host.
@@ -198,11 +245,16 @@ The project uses **native systemd deployment on WSL2 (Ubuntu-26.04)**; no Docker
 - **Backend release**: `deploy/wsl/start.sh` cross-compiles `GOOS=linux GOARCH=amd64` binaries into `build/bin`, then runs `systemctl start` on each unit in dependency order (mysql → redis → etcd → user → auth → group → conversation → gateway; the full group adds kafka / minio / coturn).
 - **Lifecycle**: `deploy/wsl/stop.sh --group full` stops units in reverse order; services shut down gracefully (background loops `cancel → wait → cleanup`; the gateway sends a WebSocket `server.reconnect` frame and waits for connections to drain).
 - **Database**: schema scripts live in `deploy/sql/` (`00_schemas.sql`, `10_auth.sql`, `20_user.sql`, `30_conversation.sql`, `40_group.sql`); `90_demo_cheese_family.sql` is local demo data and not part of the deliverable.
+
+
+
 - **Kafka**: after the first full-group startup, run `bash deploy/sql/kafka-topics.sh` to create all topics (including `im.event.dlq`).
 - **Frontend release**: `cd web && pnpm build` outputs to `build/web/`, served by any static server; use `pnpm dev` (5173) or `pnpm preview` for development and integration.
 - **Access & reverse proxy**: listens on `127.0.0.1` by default; Windows accesses it via WSL localhost forwarding. For production, adjust `AllowOrigins`, `Host` / `Port`, `JWT.PublicKeyPath` and other settings in `configs/gateway.yaml` to match your domain.
 - **Benchmarks & baselines**: `deploy/bench/` holds the `m2load` load-test tool plus M1 / M2 stress baselines, security scans, and environment self-check reports.
 - **Pre-deploy checks**: run `fim config check` to validate config and `fim health` to confirm the gateway is up; changes involving database migrations must be reviewed separately before execution.
+
+
 
 ## License
 

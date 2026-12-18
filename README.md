@@ -51,16 +51,22 @@
 ## 技术栈
 
 - 后端：go-zero、gorm、Redis、MySQL、Kafka、WSL2（Ubuntu-26.04）原生 systemd 部署（不使用 Docker）
-- 前端：Vue 3 / TypeScript、Element Plus、WebSocket、WebRTC
+
+  前端：Vue 3 / TypeScript、Element Plus、WebSocket、WebRTC
 
 
 
 - 语言与框架：Go 1.26、go-zero（`rest` / `zrpc`）、gorm、gorilla/websocket
-- 中间件：MySQL 8.4、Redis 8、Kafka（KRaft 单节点）、etcd
-- 鉴权与安全：RS256 JWT、refresh token 轮换、Redis 会话校验、WS 一次性票据、bcrypt
-- 可靠性：事务 Outbox 投递 Kafka、消费端本地重试 + 指数退避 + DLQ（`im.event.dlq`）、成功后写入去重键（at-least-once）
-- 前端工程：Vite、Pinia、Vue Router、axios、dayjs、ulid；测试使用 Vitest、Playwright；包管理 pnpm、Node 22
-- 工具链：Python 3（`scripts/ci.py` 统一门禁）、GitHub Actions
+
+中间件：MySQL 8.4、Redis 8、Kafka（KRaft 单节点）、etcd
+
+鉴权与安全：RS256 JWT、refresh token 轮换、Redis 会话校验、WS 一次性票据、bcrypt
+
+可靠性：事务 Outbox 投递 Kafka、消费端本地重试 + 指数退避 + DLQ（`im.event.dlq`）、成功后写入去重键（at-least-once）
+
+前端工程：Vite、Pinia、Vue Router、axios、dayjs、ulid；测试使用 Vitest、Playwright；包管理 pnpm、Node 22
+
+工具链：Python 3（`scripts/ci.py` 统一门禁）、GitHub Actions
 
 
 
@@ -71,9 +77,12 @@
 ### 环境要求
 
 - WSL2 发行版 `Ubuntu-26.04`（已启用 systemd）
-- Go 1.26（后端构建，可交叉编译 `GOOS=linux`）
-- Node 22 + pnpm 10（前端）
-- Python 3（CI 门禁脚本）
+
+Go 1.26（后端构建，可交叉编译 `GOOS=linux`）
+
+Node 22 + pnpm 10（前端）
+
+Python 3（CI 门禁脚本）
 
 
 
@@ -105,6 +114,8 @@ pnpm dev
 ```
 
 浏览器访问 **http://localhost:5173**。`pnpm dev` 启动 Vite 开发服务器把 `/api` 和 `/ws` 请求代理到已运行的网关
+
+
 
 -  CLI 自检
 
@@ -234,6 +245,9 @@ pnpm test:e2e
 - **后端发布**：`deploy/wsl/start.sh` 会交叉编译 `GOOS=linux GOARCH=amd64` 的二进制到 `build/bin`，再按依赖顺序 `systemctl start` 各单元（mysql → redis → etcd → user → auth → group → conversation → gateway，full 组追加 kafka / minio / coturn）。
 - **生命周期**：`deploy/wsl/stop.sh --group full` 逆序停止；服务内置优雅退出（后台循环 `cancel → wait → cleanup`，网关 WebSocket 下发 `server.reconnect` 后等待连接排空）。
 - **数据库**：建表脚本位于 `deploy/sql/`（`00_schemas.sql`、`10_auth.sql`、`20_user.sql`、`30_conversation.sql`、`40_group.sql`）；`90_demo_cheese_family.sql` 为本地演示数据，不属于正式交付物。
+
+
+
 - **Kafka**：首次部署在 full 组启动后执行 `bash deploy/sql/kafka-topics.sh` 预创建全部 topic（含 `im.event.dlq`）。
 - **前端发布**：`cd web && pnpm build` 产物输出到 `build/web/`，由静态服务器托管；开发与联调使用 `pnpm dev`（5173）或 `pnpm preview`。
 - **访问与反向代理**：默认监听 `127.0.0.1`，Windows 通过 WSL localhost 转发访问；生产部署需按实际域名修改 `configs/gateway.yaml` 的 `AllowOrigins`、`Host` / `Port` 及 `JWT.PublicKeyPath` 等配置。
