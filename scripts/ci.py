@@ -391,12 +391,14 @@ def check_docs(report: Report, policy: dict) -> None:
                 f"doc budget exceeded: {rel} has {len(text)} chars > {limit} "
                 f"({kind})"
             )
-        for block in re.split(r"\n\s*\n", text):
+        # Fenced code blocks are intentionally identical across translations
+        # (commands, snippets); compare prose only for duplicate detection.
+        stripped = re.sub(r"```.*?```", "", text, flags=re.S)
+        for block in re.split(r"\n\s*\n", stripped):
             normalized = " ".join(block.split())
             if len(normalized) < min_chars:
                 continue
             paragraph_map.setdefault(normalized, []).append(rel)
-        stripped = re.sub(r"```.*?```", "", text, flags=re.S)
         for match in LINK_RE.finditer(stripped):
             target = match.group(1).strip()
             if target.startswith(("http://", "https://", "mailto:", "#")):
