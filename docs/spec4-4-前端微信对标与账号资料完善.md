@@ -12,9 +12,9 @@
 
 | 区域 | 宽度/位置 | 职责与微信对标点 |
 | --- | --- | --- |
-| 左侧 rail（`AppNav.vue`） | 固定 64px 深色栏 | 顶部个人头像（点击打开资料弹窗）；聊天/通讯录/群组三个图标入口，底部设置；未读与好友申请角标；当前路由高亮。 |
-| 中栏列表（会话列表/联系人列表/群列表） | 300px 浅灰面板 | 顶部搜索与“+”（发起群聊）；头像、名称、时间/摘要/未读/置顶；“好友 / 新的朋友 / 搜索用户”与“我创建的群 / 我加入的群”使用横向 tabs。 |
-| 右栏主内容 | 自适应 | 聊天主界面、联系人资料卡、群资料卡；无选中时显示带图标插画的空状态。 |
+| 左侧 rail（`AppNav.vue`） | 固定 60px 深色栏 | 顶部个人头像（点击打开资料弹窗）；聊天/通讯录/群组/聊天文件/收藏五个入口，底部设置（打开 `SettingsDialog`）；未读与好友申请角标；当前路由高亮。 |
+| 中栏列表（会话列表/联系人列表/群列表） | `clamp(248px, 20.5vw, 320px)` 浅灰面板 | 顶部搜索与“+”（发起群聊）；头像、名称、时间/摘要/未读/置顶；“好友 / 新的朋友 / 搜索用户”与“我创建的群 / 我加入的群”使用横向 tabs。 |
+| 右栏主内容 | 自适应 | 聊天主界面、联系人资料卡、群资料卡；无选中时显示带图标插画的空状态；聊天文件/收藏页使用 `.shell-layout.shell-2col` 两列满宽布局。 |
 
 ```text
 ┌──────┬──────────────────┬─────────────────────────────────────────┐
@@ -37,6 +37,8 @@
 - 注册字段：账号（6–32 位 `[A-Za-z0-9_.%@-]`）、昵称（1–20 字符）、密码（8–64 位）、确认密码；前端校验失败直接展示在 `login-error`，不发起请求。
 - 注册成功后使用同一 `deviceId` 自动登录并进入聊天页，会话持久化到 localStorage；重复账号显示后端错误码映射文案（如“该账号已被注册”）。
 - 保留既有 E2E 契约：`login-account` / `login-password` / `login-submit` / `login-error` 与 placeholder `请输入账号` / `请输入密码`。
+- 记住账号密码（`utils/loginMemory.ts`）：登录/注册成功且勾选“记住账号和密码”（默认勾选）时写入 `localStorage` 键 `fim.loginMemory`，逐项校验、损坏回退、重复账号置顶、最多 10 条；登录页显示已记住账号 chips，可一键填入或删除，下次打开自动预填最近一条。
+- 多端与多账号：同账号同设备重复登录由服务端拒绝并返回 `30009 SessionAlreadyActive`，不同设备允许同时在线；本机账号列表持久化在 `fim.accounts` / `fim.activeAccount`，设置窗口可切换账号并查看/下线设备会话。
 
 ```ts
 // src/stores/auth.ts（节选）
@@ -57,6 +59,10 @@ async register(account: string, password: string, nickname: string): Promise<voi
 - 会话列表显示头像、名称（单聊昵称/账号，群聊群名，缺失时才回退“会话 {id}”）、时间、预览、未读数、置顶图标与“置顶”标签；顶部搜索按名称与预览过滤；`+` 跳转 `/groups?create=1` 自动打开建群弹窗。
 - 聊天标题栏：标题 + 语音通话/视频通话/置顶/群管理图标按钮（均保留原有 `data-testid`，置顶按钮以动态 `aria-label` 表达“置顶会话/取消置顶”）；群聊标题由 `groupStore.allGroups` 按 `conversationId` 补全真实群名，页面刷新后也会补拉群列表。
 - 消息区：左侧对方白色气泡 + 头像，右侧自己绿色气泡 + 头像；群聊在气泡上方显示发送者昵称（`senderMap`）；保留引用条、已读、回复、撤回、失败重发、富媒体与通话记录组件契约。服务端撤回会插入 `msgType=6` 的撤回提示消息，前端按“你/某某撤回了一条消息”居中小字展示，不再落到“暂不支持的消息类型”。
+- 气泡宽度：`.message-content` 统一约束 `max-width: min(560px, 62%)`，`.message-bubble` 仅 `max-width: 100%`，避免父级收缩宽度下百分比形成循环约束，导致自己发送的短消息（如 `hi`）被压成一字一行。
+- 消息列表：自己新发消息、内容高度变化或收到对方新消息时自动贴底；上滑查看历史时不强制滚底；会话切换复位；首挂默认滚到底部。
+- 窄屏与缩放：`@media (max-width: 900px)` 下只有“rail + 内容”两子项页面折叠成 `56px minmax(0,1fr)`；聊天页含 `.conversation-pane` 时仍保持三列 `56px minmax(170px,220px) minmax(0,1fr)`，配合 `composables/uiScale.ts` 视口自适应缩放（0.85–1.25）及浏览器放大/缩小，消息区不折叠、不压缩。
+- 聊天详情：单聊右侧为 `ChatDetailDrawer.vue`（资料卡、通话、备注、免打扰/置顶、聊天文件）；群聊右侧为独立的 `GroupDetailDrawer.vue`（群头像位于群聊名称下方，仅群主/管理员可改群名与群头像；成员搜索/网格、公告、备注、开关、清空、退出/解散），两者按 `isGroupChat` 切换、互不混用（详见 spec4-7）。
 - 输入区（`Composer.vue`）：顶部工具条与微信桌面端一致，顺序为 **表情 → 文件 → 图片 → 语音 → 视频通话**，每个按钮带悬停放大、按下缩放与气泡 tooltip；表情面板为网格选择；下方为回复条、无边框 textarea、字数/错误提示与右下角图标+“发送”按钮；所有 `composer-*` testid 不变。
 - 视频文件不再占用独立按钮：选择本地视频统一走“文件”入口，前端按 `file.type` 识别 `video/*` 后仍生成视频气泡（`msgType=5`），保留既有的封面 + 播放能力。
 
@@ -86,13 +92,18 @@ web/src
 ├─ api/{auth,user,...}.ts          统一 JSON 信封、错误码抛 ApiError
 ├─ stores/auth.ts                  登录/注册/自动登录/资料持久化
 ├─ avatar/avatarCache.ts           头像签名 URL 缓存（单飞、过期、失效）
-├─ composables/profileDialog.ts    资料弹窗全局开关
+├─ composables/{profileDialog,uiScale}.ts 资料弹窗开关 / 视口自适应缩放
 ├─ components/
-│  ├─ BaseIcon.vue  UserAvatar.vue  ProfileDialog.vue
-│  ├─ AppNav.vue     ConversationList.vue
+│  ├─ BaseIcon.vue  UserAvatar.vue  GroupAvatar.vue  ProfileDialog.vue
+│  ├─ AppNav.vue     ConversationList.vue  StatusBanner.vue
 │  ├─ MessageList.vue MessageItem.vue  Composer.vue
+│  ├─ settings/SettingsDialog.vue  微信式七分区设置窗口
+│  ├─ chat/{ChatDetailDrawer,GroupDetailDrawer}.vue  单聊/群聊详情分离
 │  └─ （媒体/通话/群管理组件保持原边界）
-└─ views/{LoginView,ChatView,ContactsView,GroupsView}.vue
+├─ stores/{auth,preferences,conversation,group,contact,message,connection}.ts
+├─ avatar/{avatarCache,groupAvatarCache}.ts  头像签名 URL 缓存
+├─ utils/loginMemory.ts  登录页记住账号密码（fim.loginMemory）
+└─ views/{LoginView,ChatView,ContactsView,GroupsView,FilesView,FavoritesView}.vue
 ```
 
 模块边界：API 层只做 HTTP 与类型转换；store 只维护会话/领域状态；视图通过 store 与组件 props/emits 交互；头像访问统一收口到 `avatarCache`，组件不直接拼 URL；错误统一由 `utils/error.ts` 将错误码映射为中文文案，页面只展示不重复判断协议细节。
@@ -132,7 +143,7 @@ GroupsView onMounted: route.query.create === "1" → 打开 createDialog
 ### 1.5 红线
 
 - 不引入假按钮：所有 rail 图标、头像入口、工具条图标、群管理操作均连接到真实交互；禁用态明确置灰。
-- 不使用明文密码/令牌落日志；不把签名头像 URL 持久化到 localStorage。
+- 不使用明文密码/令牌落日志；记住账号密码仅在用户勾选后写入本机 `localStorage` 的 `fim.loginMemory`，不随日志或签名 URL 外泄；不把签名头像 URL 持久化到 localStorage。
 - 既有 E2E 依赖的 testid、placeholder、tabs 文案与关键动作路径保持兼容；视觉样式调整不得吞掉可访问名称。
 - 背景中性色与既有页面基础色保持一致，只做布局与组件细化。
 
@@ -140,8 +151,9 @@ GroupsView onMounted: route.query.create === "1" → 打开 createDialog
 
 | 项 | 说明 |
 | --- | --- |
-| 前端开发代理 | `FIM_DEV_BACKEND=http://127.0.0.1:8888`，Vite 监听 `127.0.0.1:5173` |
-| 真实服务 | `fim-auth`(9090)、`fim-user`(9091)、`fim-group`(**9097**)、`fim-conversation`(9095)、`fim-file`(9096)、`fim-gateway`(8888)，MinIO 9000、coturn 3478、Kafka 9092/9093 |
+| 前端开发代理 | `FIM_DEV_BACKEND=http://<后端地址>:8888`，Vite 监听 `0.0.0.0:5173` |
+| 本地存储键 | `fim.session` / `fim.accounts` / `fim.activeAccount` / `fim.deviceId` / `fim.loginMemory` / `fim.prefs.<userId>` |
+| 真实服务 | `fim-auth`(9090)、`fim-user`(9091)、`fim-group`(**9097**)、`fim-conversation`(9095)、`fim-file`(9096)、`fim-gateway`(8888)，MinIO 9000、coturn 3478、Kafka 9092/9093；网关 `AllowOrigins` 需包含前端实际访问来源 |
 | 头像文件约束 | 图片 PNG/JPEG/WebP，单文件 ≤5MB（`runtime.ts`/网关上传限制），`category=1` |
 | 构建 | 仅保留 `build/` 目录；前端产物 `build/web/` |
 
@@ -160,5 +172,8 @@ GroupsView onMounted: route.query.create === "1" → 打开 createDialog
 | A-09 | 输入区“视频通话”只拨号不选文件；拨号阶段无本地/远端画面；接听后才有画面 | `web/tests/unit/callOverlay.spec.ts`（3 例）、`web/tests/unit/composerMedia.spec.ts`（video-call 与 videoCallEnabled 关闭）、`web/e2e/richMedia.spec.ts`（含新增“输入区视频按钮直接发起通话”并对 filechooser 断言未触发） |
 | A-10 | 语音气泡波形/播放动效/时长宽度、录制 HUD、文件卡片类型图标/整卡下载/loading | `web/tests/unit/richComponents.spec.ts`（12 例，含宽度 104/220、卡片点击下载、未知大小）、`web/tests/unit/composerMedia.spec.ts`（录制与取消） |
 | A-11 | 服务端撤回提示 `msgType=6` 不再显示“暂不支持的消息类型” | `web/tests/unit/richComponents.spec.ts: renders server recall tips (msgType 6)` |
+| A-12 | 登录页记住账号密码：逐项校验、损坏回退、去重置顶、10 条上限、一键填入与忘记 | `web/tests/unit/loginMemory.spec.ts`（5 例） |
+| A-13 | 群聊/单聊详情分离、群头像位于群名下方且仅群主/管理员可改、同账号同设备重复登录 30009、发送后自动贴底 | `web/e2e/groupDetailAndSession.spec.ts`（4 例）、`web/tests/unit/groupDetailDrawer.spec.ts`、`chatDetailDrawer.spec.ts`、`messageList.spec.ts` |
+| A-14 | 窄视口 825px 与缩放等效 660/550px 下聊天区保持三列、自己短消息 `hi` 单行显示、通讯录面板宽度正常 | `web/e2e/groupDetailAndSession.spec.ts` 窄视口与缩放回归用例 |
 
 错误路径说明：注册页参数校验展示中文错误；接口错误经 `errorMessage(code,msg)` 映射；头像接口对无权限/非头像文件统一按 `FileNotFound` 返回；头像上传/保存失败在资料弹窗内展示 `profile-error` 且不关闭弹窗；群列表加载失败在页面显示统一错误横幅并提供重试入口；添加朋友搜索失败弹出“搜索用户失败”并保留弹窗；通话权限被拒绝时提示“请在浏览器设置中允许使用麦克风/摄像头”，环境不支持 `getUserMedia` 时统一提示“当前环境不支持音视频通话”（不向用户暴露英文 `Not supported`）；文件/语音加载失败分别提示“文件加载失败，请重试”“语音加载失败”。

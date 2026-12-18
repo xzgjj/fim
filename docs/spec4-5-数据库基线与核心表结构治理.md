@@ -45,6 +45,7 @@
 - `fim_conversation.conversation`：`unique_key` 唯一键；`last_seq/last_message_id/last_message_at/status/created_at/updated_at` 均 `NOT NULL` 且带默认值（`last_message_at` 默认 `CURRENT_TIMESTAMP(3)`），避免 Go 零值 `time.Time{}` 写入 `0000-00-00` 在 MySQL 严格模式被拒绝（本轮真实建群 E2E 已复现并修复）。
 - `fim_conversation.conversation_member`：`uk_conv_user(conversation_id,user_id)` + `idx_user_status(user_id,status)`；入群/更新时间默认 `CURRENT_TIMESTAMP(3)`。
 - `fim_conversation.message`：保留 `uk_conv_seq(conversation_id, seq)` 与 `uk_sender_client(sender_id, client_msg_id)`；删除与唯一索引完全重复的 `idx_conv_seq`；新增存储生成列 `file_ref_id` 及 `idx_file_ref(file_ref_id)`（见下）。
+- `fim_conversation.user_favorite`（spec4-7 新增）：`id` 主键、`user_id/message_id/conversation_id/sender_id/msg_type/content JSON/created_at`，`uk_user_message(user_id,message_id)` 保证收藏幂等、`idx_user_created(user_id,created_at)` 支持按收藏时间倒序；保存消息快照，原消息撤回后仍可读。聊天文件不另建表，直接按会话消息 `msg_type 2–5` 查询。
 - `fim_group.group_member`：新增 `idx_group_role_joined(group_id, role, joined_at)`，服务群主/管理员筛选、成员列表按入群时间排序。
 - `fim_group.group_info` / `group_join_request` / `group_notice`：保持 `uk_group_no`、`uk_group_user`、`uk_pending(active_key)` 等既有唯一约束，作为群组幂等与权限判断基础。
 - `fim_auth.auth_account` 增 `idx_status_created(status, created_at)`；`auth_session` 增 `idx_user_status_expires(user_id,status,expires_at)` 服务过期会话清理与设备会话查询。
@@ -69,7 +70,7 @@ deploy/sql
 ├─ 00_schemas.sql        7 个业务 schema
 ├─ 10_auth.sql           auth_account / auth_session / outbox
 ├─ 20_user.sql           user / friend_request / user_friend / user_block / outbox
-├─ 30_conversation.sql   conversation / conversation_member / message / outbox
+├─ 30_conversation.sql   conversation / conversation_member / message / user_favorite / outbox
 ├─ 40_group.sql          group_info / group_member / group_join_request / group_notice / outbox
 ├─ 50_file.sql           file_object / outbox
 ├─ 60_log_system.sql     spec4-6：fim_log.log_event、operation_audit、fim_system.*、stat_daily

@@ -59,6 +59,13 @@
 
 **群聊链路数据一致性**：建群由 `fim-group` 写入 `group_info` + `group_member` + outbox，并调用 `conversation.CreateGroupConversation` 创建 `fim_conversation.conversation(type=2, group_id)` 与全体初始成员 `conversation_member`；`conversation.last_message_at` 必须写非零时间（本轮真实建群失败根因与回归测试见 spec4-5 D-04）。实际部署将 `fim-group` zRPC 端口先改为 9094 避免与 Kafka controller 9093 冲突，后因 9094 被 fim-gateway PushRPC 占用再统一改为 9097。
 
+### 收藏与聊天文件（spec4-7 新增，无需新库）
+
+| 表 | 关键字段/约束 | 说明 |
+| --- | --- | --- |
+| `fim_conversation.user_favorite` | `id`、`user_id`、`message_id`、`conversation_id`、`sender_id`、`msg_type`、`content JSON`、`created_at`；`uk_user_message(user_id,message_id)`、`idx_user_created(user_id,created_at)` | 按用户与消息幂等收藏并保存发送时快照，原消息撤回后仍可读；配合多端登录跨设备同步 |
+| 聊天文件列表 | 复用 `fim_conversation.message`（`msg_type 2–5`、`conversation_member` 成员校验） | 不新增 `chat_file` 表；按会话/类型/游标分页由 conversation 服务查询 |
+
 ### 日志、审计与系统表（补建 `60_log_system.sql`）
 
 以下表为审查报告指出的空 schema 补齐，字段与 spec5-1/5-2 对齐，本轮只落基线 DDL（不启动 log/system 服务）：
