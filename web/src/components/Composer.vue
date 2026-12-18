@@ -8,15 +8,20 @@ import { validateLocalFile } from "@/media/uploader";
 
 export type ComposerMediaKind = "image" | "file" | "video";
 
-const props = defineProps<{
-  disabled: boolean;
-  replyTo?: { label: string } | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    disabled: boolean;
+    replyTo?: { label: string } | null;
+    videoCallEnabled?: boolean;
+  }>(),
+  { replyTo: null, videoCallEnabled: true }
+);
 
 const emit = defineEmits<{
   (e: "send", text: string): void;
   (e: "media", payload: { kind: ComposerMediaKind; file: File }): void;
   (e: "voice", payload: { blob: Blob; filename: string; duration: number }): void;
+  (e: "video-call"): void;
   (e: "cancel-reply"): void;
 }>();
 
@@ -26,7 +31,6 @@ const text = ref("");
 const localError = ref("");
 const imageInput = ref<HTMLInputElement | null>(null);
 const fileInput = ref<HTMLInputElement | null>(null);
-const videoInput = ref<HTMLInputElement | null>(null);
 const voiceOpen = ref(false);
 const emojiOpen = ref(false);
 
@@ -56,15 +60,15 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-function pick(kind: ComposerMediaKind): void {
+function pick(kind: "image" | "file"): void {
   if (props.disabled) return;
   localError.value = "";
   emojiOpen.value = false;
-  const input = kind === "image" ? imageInput.value : kind === "video" ? videoInput.value : fileInput.value;
+  const input = kind === "image" ? imageInput.value : fileInput.value;
   input?.click();
 }
 
-function onFileChange(kind: ComposerMediaKind, event: Event): void {
+function onFileChange(kind: "image" | "file", event: Event): void {
   const input = event.target as HTMLInputElement | null;
   const file = input?.files?.[0];
   if (input) input.value = "";
@@ -75,7 +79,17 @@ function onFileChange(kind: ComposerMediaKind, event: Event): void {
     return;
   }
   localError.value = "";
-  emit("media", { kind, file });
+  // WeChat exposes one "文件" entry; video clips picked there keep the video bubble.
+  const resolved: ComposerMediaKind = kind === "file" && file.type.startsWith("video/") ? "video" : kind;
+  emit("media", { kind: resolved, file });
+}
+
+function startVideoCall(): void {
+  if (props.disabled || props.videoCallEnabled === false) return;
+  localError.value = "";
+  emojiOpen.value = false;
+  voiceOpen.value = false;
+  emit("video-call");
 }
 
 function openVoice(): void {
@@ -114,12 +128,13 @@ function onVoiceVisible(value: boolean): void {
         <BaseIcon name="close" :size="13" />
       </button>
     </div>
-    <div class="composer-toolbar">
+    <div class="composer-toolbar" role="toolbar" aria-label="消息工具栏">
       <button
         type="button"
         class="composer-tool"
         :class="{ active: emojiOpen }"
         :disabled="disabled"
+        data-tip="表情"
         title="表情"
         aria-label="表情"
         @click="toggleEmoji"
@@ -129,19 +144,9 @@ function onVoiceVisible(value: boolean): void {
       <button
         type="button"
         class="composer-tool"
-        data-testid="composer-image"
-        :disabled="disabled"
-        title="图片"
-        aria-label="图片"
-        @click="pick('image')"
-      >
-        <BaseIcon name="image" :size="21" />
-      </button>
-      <button
-        type="button"
-        class="composer-tool"
         data-testid="composer-file"
         :disabled="disabled"
+        data-tip="文件"
         title="文件"
         aria-label="文件"
         @click="pick('file')"
@@ -151,8 +156,22 @@ function onVoiceVisible(value: boolean): void {
       <button
         type="button"
         class="composer-tool"
+        data-testid="composer-image"
+        :disabled="disabled"
+        data-tip="图片"
+        title="图片"
+        aria-label="图片"
+        @click="pick('image')"
+      >
+        <BaseIcon name="image" :size="21" />
+      </button>
+      <button
+        type="button"
+        class="composer-tool"
+        :class="{ active: voiceOpen }"
         data-testid="composer-voice"
         :disabled="disabled"
+        data-tip="语音"
         title="语音"
         aria-label="语音"
         @click="openVoice"
@@ -163,12 +182,13 @@ function onVoiceVisible(value: boolean): void {
         type="button"
         class="composer-tool"
         data-testid="composer-video"
-        :disabled="disabled"
-        title="视频"
-        aria-label="视频"
-        @click="pick('video')"
+        :disabled="disabled || videoCallEnabled === false"
+        data-tip="视频通话"
+        title="视频通话"
+        aria-label="视频通话"
+        @click="startVideoCall"
       >
-        <BaseIcon name="video" :size="21" />
+        <BaseIcon name="video-call" :size="21" />
       </button>
     </div>
     <div v-if="emojiOpen" class="emoji-panel" data-testid="emoji-panel">
@@ -220,14 +240,6 @@ function onVoiceVisible(value: boolean): void {
       type="file"
       data-testid="composer-file-input"
       @change="onFileChange('file', $event)"
-    />
-    <input
-      ref="videoInput"
-      class="hidden-input"
-      type="file"
-      accept="video/*"
-      data-testid="composer-video-input"
-      @change="onFileChange('video', $event)"
     />
     <VoiceRecordDialog v-model="voiceOpen" @send="onVoiceSend" @update:model-value="onVoiceVisible" />
   </div>

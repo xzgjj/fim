@@ -114,3 +114,50 @@ test("contacts rail shows avatar/detail card and chat rail keeps layout", async 
   await expect(page.getByTestId("composer-send")).toBeVisible();
   await context.close();
 });
+
+test("contacts search filters friends and the add-friend entry sends a real request", async ({ browser }) => {
+  const backend = new MockBackend();
+  const context = await browser.newContext();
+  await backend.install(context);
+  backend.users.push({
+    userId: 501,
+    account: "carol501",
+    password: "Passw0rd123",
+    nickname: "Carol",
+    avatarFileId: 0,
+    signature: "新朋友",
+    gender: 0
+  });
+  const page = await context.newPage();
+  await loginAs(page, "alice");
+  await page.getByTestId("nav-contacts").click();
+  await expect(page.getByTestId("contacts-view")).toBeVisible();
+
+  // Header search filters the friend list and shows an empty hint when nothing matches.
+  await page.getByTestId("friend-search-input").fill("zzz-not-exist");
+  await expect(page.getByTestId("friend-search-empty")).toBeVisible();
+  await page.getByTestId("friend-search-input").fill("Bob");
+  await expect(page.getByTestId("friend-item")).toHaveCount(1);
+  await expect(page.getByTestId("friend-item").first()).toContainText("Bob");
+
+  // The "+" entry opens 添加朋友, searches an account and sends an application.
+  await page.getByTestId("add-friend-entry").click();
+  await expect(page.getByRole("dialog", { name: "添加朋友" })).toBeVisible();
+  await page.getByTestId("add-friend-search-input").fill("carol501");
+  const result = page.getByTestId("add-friend-item").filter({ hasText: "Carol" });
+  await expect(result).toBeVisible();
+  await result.click();
+  await expect(page.getByTestId("add-friend-message-input")).toBeVisible();
+  await page.getByTestId("add-friend-message-input").fill("来自通讯录的申请");
+  await page.getByTestId("add-friend-submit").click();
+  await expect(page.getByText("已发送好友申请")).toBeVisible();
+  expect(backend.friendRequests.some((r) => r.toUserId === 501 && r.message === "来自通讯录的申请")).toBeTruthy();
+
+  await page.getByRole("button", { name: "关闭" }).click();
+  await expect(page.getByRole("dialog", { name: "添加朋友" })).toBeHidden();
+
+  // The 新的朋友 entry switches to the requests tab.
+  await page.getByTestId("new-friends-entry").click();
+  await expect(page.getByTestId("sent-requests-section")).toBeVisible();
+  await context.close();
+});

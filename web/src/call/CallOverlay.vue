@@ -2,12 +2,16 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 import { callReasonText } from "@/call/CallManager";
+import BaseIcon from "@/components/BaseIcon.vue";
+import UserAvatar from "@/components/UserAvatar.vue";
 import type { CallState } from "@/types";
+import type { ChatUserBrief } from "@/types/social";
 import { formatDuration } from "@/utils/format";
 
 const props = defineProps<{
   state: CallState;
   peerName: string;
+  peerUser?: ChatUserBrief | null;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
   muted: boolean;
@@ -30,15 +34,20 @@ let timer: ReturnType<typeof setInterval> | undefined;
 const active = computed(() => props.state.name !== "idle");
 const media = computed(() => (props.state.name === "idle" ? "audio" : props.state.media));
 const peerUserId = computed(() => (props.state.name === "idle" ? 0 : props.state.peerUserId));
+/** Video frames are rendered only after the call is answered. */
+const connected = computed(() => props.state.name === "connected");
+const ended = computed(() => props.state.name === "ended");
 
 const statusText = computed(() => {
   const st = props.state;
-  if (st.name === "calling") return "正在呼叫…";
+  if (st.name === "calling") return "正在等待对方接受邀请…";
   if (st.name === "ringing") return "等待接听…";
   if (st.name === "connected") return "通话中";
   if (st.name === "ended") return callReasonText(st.reason) || "通话已结束";
   return "";
 });
+
+const mediaLabel = computed(() => (media.value === "video" ? "视频通话" : "语音通话"));
 
 function stopTimer(): void {
   if (timer !== undefined) clearInterval(timer);
@@ -52,7 +61,7 @@ function bindStreams(): void {
 }
 
 watch(
-  () => [props.remoteStream, props.localStream, props.state.name],
+  () => [props.remoteStream, props.localStream, props.state.name, props.cameraEnabled],
   () => {
     bindStreams();
   },
@@ -84,55 +93,99 @@ onBeforeUnmount(() => {
 <template>
   <div v-if="active" class="call-mask" data-testid="call-overlay" :data-call-state="state.name">
     <div class="call-panel" :data-media="media" :data-peer-id="peerUserId">
-      <div class="call-peer">{{ peerName }}</div>
-      <div class="call-status" data-testid="call-status">
-        {{ statusText }}
-        <span v-if="state.name === 'connected'" data-testid="call-elapsed"> {{ formatDuration(elapsed) }}</span>
+      <div class="call-topbar">
+        <span class="call-media-label">
+          <BaseIcon :name="media === 'video' ? 'video-call' : 'phone'" :size="14" />
+          {{ mediaLabel }}
+        </span>
+        <span v-if="connected" class="call-elapsed" data-testid="call-elapsed">{{ formatDuration(elapsed) }}</span>
       </div>
 
-      <div v-if="state.name !== 'ended'" class="call-stage">
-        <video
-          v-if="media === 'video'"
-          ref="remoteVideo"
-          class="remote-video"
-          data-testid="remote-video"
-          autoplay
-          playsinline
-        />
-        <audio v-else ref="remoteAudio" data-testid="remote-audio" autoplay />
-        <video
-          v-if="media === 'video'"
-          ref="localVideo"
-          class="local-video"
-          data-testid="local-video"
-          autoplay
-          muted
-          playsinline
-        />
+      <div class="call-status" data-testid="call-status">{{ statusText }}</div>
+
+      <div v-if="!connected && !ended" class="call-waiting" data-testid="call-waiting">
+        <div class="call-avatar-ring">
+          <UserAvatar
+            :user-id="peerUser?.userId ?? peerUserId"
+            :avatar-file-id="peerUser?.avatarFileId"
+            :name="peerName"
+            :size="96"
+          />
+        </div>
+        <div class="call-peer">{{ peerName }}</div>
+        <div class="call-hint">
+          {{ media === "video" ? "对方接听后才会显示画面，接通前不显示任何本地或对方画面" : "对方接听后开始计时" }}
+        </div>
       </div>
 
-      <div v-if="state.name === 'ended'" class="call-ended-actions">
-        <button type="button" data-testid="call-dismiss" @click="emit('dismiss')">关闭</button>
+      <div v-else-if="connected" class="call-stage" :class="{ 'audio-stage': media === 'audio' }">
+        <template v-if="media === 'video'">
+          <video
+            ref="remoteVideo"
+            class="remote-video"
+            data-testid="remote-video"
+            autoplay
+            playsinline
+          />
+          <video
+            v-if="cameraEnabled"
+            ref="localVideo"
+            class="local-video"
+            data-testid="local-video"
+            autoplay
+            muted
+            playsinline
+          />
+        </template>
+        <template v-else>
+          <div class="call-audio-card">
+            <div class="call-avatar-ring small">
+              <UserAvatar
+                :user-id="peerUser?.userId ?? peerUserId"
+                :avatar-file-id="peerUser?.avatarFileId"
+                :name="peerName"
+                :size="72"
+              />
+            </div>
+            <div class="call-peer">{{ peerName }}</div>
+          </div>
+        </template>
+        <audio ref="remoteAudio" data-testid="call-remote-audio" autoplay />
+      </div>
+
+      <div v-if="ended" class="call-ended-actions">
+        <button type="button" class="call-round-button neutral" data-testid="call-dismiss" @click="emit('dismiss')">
+          <BaseIcon name="close" :size="18" />
+          <span>关闭</span>
+        </button>
       </div>
       <div v-else class="call-actions">
         <button
+          v-if="connected"
           type="button"
+          class="call-round-button"
           :class="{ active: muted }"
           data-testid="call-toggle-mute"
           @click="emit('toggle-mute')"
         >
-          {{ muted ? "取消静音" : "静音" }}
+          <BaseIcon name="mic" :size="18" />
+          <span>{{ muted ? "取消静音" : "静音" }}</span>
         </button>
         <button
-          v-if="media === 'video'"
+          v-if="connected && media === 'video'"
           type="button"
+          class="call-round-button"
           :class="{ active: !cameraEnabled }"
           data-testid="call-toggle-camera"
           @click="emit('toggle-camera')"
         >
-          {{ cameraEnabled ? "关闭摄像头" : "开启摄像头" }}
+          <BaseIcon name="camera" :size="18" />
+          <span>{{ cameraEnabled ? "关闭摄像头" : "开启摄像头" }}</span>
         </button>
-        <button type="button" class="call-hangup" data-testid="call-hangup" @click="emit('hangup')">挂断</button>
+        <button type="button" class="call-round-button danger" data-testid="call-hangup" @click="emit('hangup')">
+          <BaseIcon name="phone" :size="18" />
+          <span>{{ state.name === "calling" ? "取消" : "挂断" }}</span>
+        </button>
       </div>
     </div>
   </div>

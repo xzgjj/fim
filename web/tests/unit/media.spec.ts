@@ -262,6 +262,7 @@ describe("voice recorder", () => {
     expect(mapMediaError({ name: "NotAllowedError" })).toBe("请在浏览器设置中允许使用麦克风/摄像头");
     expect(mapMediaError({ name: "NotFoundError" })).toBe("未检测到可用的麦克风或摄像头");
     expect(mapMediaError({ name: "NotReadableError" })).toBe("麦克风或摄像头被其他程序占用");
+    expect(mapMediaError({ name: "NotSupportedError" })).toBe("当前环境不支持音视频通话");
     expect(mapMediaError(new Error("boom"))).toBe("boom");
     expect(mapMediaError({})).toBe("无法访问麦克风或摄像头");
   });

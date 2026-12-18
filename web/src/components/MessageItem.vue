@@ -15,6 +15,7 @@ import {
   MSG_TYPE_CALL_RECORD,
   MSG_TYPE_FILE,
   MSG_TYPE_IMAGE,
+  MSG_TYPE_RECALL,
   MSG_TYPE_SYSTEM,
   MSG_TYPE_TEXT,
   MSG_TYPE_VIDEO,
@@ -95,6 +96,12 @@ const callRecord = computed<CallRecordContent>(() => ({
 
 const isRecalled = computed(() => props.message.status === MSG_STATUS_RECALLED);
 const isSystem = computed(() => props.message.msgType === MSG_TYPE_SYSTEM);
+const isRecallTip = computed(() => props.message.msgType === MSG_TYPE_RECALL);
+const recallTipText = computed(() => {
+  const operatorId = numberField("operatorId");
+  if (operatorId === props.selfId) return "你撤回了一条消息";
+  return `${avatarName.value}撤回了一条消息`;
+});
 const isText = computed(() => props.message.msgType === MSG_TYPE_TEXT);
 const read = computed(() => isSelf.value && props.peerReadSeq >= props.message.seq && props.message.seq > 0);
 const timeLabel = computed(() => formatMessageTime(props.message.createdAt));
@@ -122,6 +129,9 @@ const canReply = computed(
   </div>
   <div v-else-if="isSystem" class="message-row" data-testid="message-system">
     <div class="system-tip">{{ text }}</div>
+  </div>
+  <div v-else-if="isRecallTip" class="message-row" data-testid="message-recall-tip">
+    <div class="system-tip">{{ recallTipText }}</div>
   </div>
   <div v-else :class="['message-row', { self: isSelf }]" data-testid="message-row">
     <UserAvatar
@@ -173,7 +183,10 @@ const canReply = computed(
         <div v-else-if="message.msgType === MSG_TYPE_CALL_RECORD" class="message-bubble" data-testid="message-call-bubble">
           <MessageCallRecord :content="callRecord" />
         </div>
-        <div v-else class="message-bubble" data-testid="message-other">[暂不支持的消息类型]</div>
+        <div v-else class="message-bubble unsupported-bubble" data-testid="message-other">
+          <BaseIcon name="file" :size="15" />
+          该消息类型暂不支持查看，请升级客户端
+        </div>
       </div>
       <div class="message-meta">
         <span v-if="timeLabel" class="message-time">{{ timeLabel }}</span>

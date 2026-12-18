@@ -55,7 +55,7 @@ afterEach(() => {
 });
 
 describe("Composer media entry points", () => {
-  it("renders image/file/voice/video buttons and emits picked files", async () => {
+  it("renders image/file/voice/video buttons, sends files and dials video instead of picking a local video", async () => {
     const wrapper = mount(Composer, { props: { disabled: false } });
     expect(wrapper.find('[data-testid="composer-image"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="composer-file"]').exists()).toBe(true);
@@ -72,9 +72,24 @@ describe("Composer media entry points", () => {
     await fileInputEvent(wrapper, "composer-image-input", image);
     expect((wrapper.emitted("media")?.[1]?.[0] as { kind: string }).kind).toBe("image");
 
+    // Video clips go through the file entry and keep the video bubble.
     const video = new File(["vid"], "v.mp4", { type: "video/mp4" });
-    await fileInputEvent(wrapper, "composer-video-input", video);
+    await fileInputEvent(wrapper, "composer-file-input", video);
     expect((wrapper.emitted("media")?.[2]?.[0] as { kind: string }).kind).toBe("video");
+
+    // The video tool is a call entry: it never opens a file picker.
+    expect(wrapper.find('[data-testid="composer-video-input"]').exists()).toBe(false);
+    await wrapper.find('[data-testid="composer-video"]').trigger("click");
+    expect(wrapper.emitted("video-call")).toHaveLength(1);
+    expect(wrapper.emitted("media")).toHaveLength(3);
+  });
+
+  it("disables the video call tool when the conversation cannot start a 1v1 call", async () => {
+    const wrapper = mount(Composer, { props: { disabled: false, videoCallEnabled: false } });
+    const button = wrapper.find('[data-testid="composer-video"]');
+    expect(button.attributes("disabled")).toBeDefined();
+    await button.trigger("click");
+    expect(wrapper.emitted("video-call")).toBeUndefined();
   });
 
   it("rejects oversized files locally before emitting", async () => {

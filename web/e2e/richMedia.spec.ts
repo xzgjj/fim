@@ -136,7 +136,11 @@ test("一对一视频通话出口链路：来电接听、静音切换、挂断�
   try {
     await alice.getByTestId("call-video-button").click();
     await expect(alice.getByTestId("call-overlay")).toBeVisible();
-    await expect(alice.getByTestId("call-overlay").getByTestId("call-status")).toContainText("正在呼叫");
+    await expect(alice.getByTestId("call-overlay").getByTestId("call-status")).toContainText("正在等待对方接受邀请");
+    // 拨号阶段只显示等待卡片，不接受方接听前不展示任何本地/远端画面。
+    await expect(alice.getByTestId("call-waiting")).toBeVisible();
+    await expect(alice.getByTestId("local-video")).toBeHidden();
+    await expect(alice.getByTestId("remote-video")).toBeHidden();
 
     const incoming = bob.getByTestId("incoming-call-dialog");
     await expect(incoming).toBeVisible();
@@ -164,6 +168,25 @@ test("一对一视频通话出口链路：来电接听、静音切换、挂断�
       await expect(record).toContainText("视频通话");
       await expect(record).toContainText("已结束");
     }
+  } finally {
+    await close();
+  }
+});
+
+test("输入区视频按钮直接发起通话，不再弹出本地文件选择", async ({ browser }) => {
+  const { alice, close } = await createLoggedPages(browser);
+  try {
+    let fileChooserOpened = false;
+    alice.on("filechooser", () => {
+      fileChooserOpened = true;
+    });
+    await alice.getByTestId("composer-video").click();
+    await expect(alice.getByTestId("call-overlay")).toBeVisible();
+    await expect(alice.getByTestId("call-waiting")).toBeVisible();
+    await expect(alice.getByTestId("call-status")).toContainText("正在等待对方接受邀请");
+    expect(fileChooserOpened).toBe(false);
+    await alice.getByTestId("call-hangup").click();
+    await expect(alice.getByTestId("call-overlay")).toBeHidden();
   } finally {
     await close();
   }

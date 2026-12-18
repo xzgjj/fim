@@ -90,6 +90,13 @@ describe("rich media components", () => {
     expect(fileApi.getAccess).toHaveBeenCalledWith(8);
     expect(clicks).toEqual([{ href: "https://oss.test/8", download: "report.pdf" }]);
 
+    // The whole card is clickable like WeChat's file bubble.
+    const card = wrapper.find('[data-testid="message-file"]');
+    expect(card.attributes("role")).toBe("button");
+    await card.trigger("click");
+    await flushPromises();
+    expect(clicks).toHaveLength(2);
+
     vi.mocked(fileApi.getAccess).mockRejectedValueOnce(new Error("gone"));
     const broken = mount(MessageFile, { props: { fileId: 9, name: "x.bin" } });
     await broken.find('[data-testid="file-download"]').trigger("click");
@@ -122,6 +129,25 @@ describe("rich media components", () => {
     await flushPromises();
     expect(play).toHaveBeenCalled();
     expect(vi.mocked(fileApi.getAccess).mock.calls.length).toBe(callsBefore + 1);
+  });
+
+  it("MessageFile shows a typed file card and disables the button while resolving", async () => {
+    const wrapper = mount(MessageFile, { props: { fileId: 8, name: "季度报告.pdf", size: 2048 } });
+    expect(wrapper.find(".file-type-icon").text()).toBe("PDF");
+    expect(wrapper.find(".file-type-icon").attributes("data-ext")).toBe("PDF");
+    expect(wrapper.find('[data-testid="file-size"]').text()).toBe("2 KB");
+    const unknown = mount(MessageFile, { props: { fileId: 9, name: "package.7z" } });
+    expect(unknown.find(".file-type-icon").text()).toBe("7Z");
+    expect(unknown.find('[data-testid="file-size"]').text()).toBe("未知大小");
+  });
+
+  it("MessageVoice renders a waveform bubble scaled by duration", async () => {
+    const short = mount(MessageVoice, { props: { fileId: 14, duration: 1 } });
+    const long = mount(MessageVoice, { props: { fileId: 15, duration: 60 } });
+    await flushPromises();
+    expect(short.find(".voice-wave").findAll("i")).toHaveLength(12);
+    expect(short.find('[data-testid="message-voice"]').attributes("style")).toContain("width: 104px");
+    expect(long.find('[data-testid="message-voice"]').attributes("style")).toContain("width: 220px");
   });
 
   it("MessageVideo shows poster then swaps to a video player", async () => {
@@ -240,6 +266,25 @@ describe("MessageItem rich dispatch and upload bubble", () => {
       props: { ...base, message: localMessage({ msgType: 99, content: {} }) }
     });
     expect(other.find('[data-testid="message-other"]').exists()).toBe(true);
+    expect(other.find('[data-testid="message-other"]').text()).toContain("该消息类型暂不支持查看");
+  });
+
+  it("renders server recall tips (msgType 6) instead of falling back to unsupported", () => {
+    const mine = mount(MessageItem, {
+      props: { selfId: 1, peerReadSeq: 0, message: localMessage({ msgType: 6, content: { operatorId: 1, recalledMessageId: 5 } }) }
+    });
+    expect(mine.find('[data-testid="message-recall-tip"]').text()).toBe("你撤回了一条消息");
+    expect(mine.find('[data-testid="message-other"]').exists()).toBe(false);
+
+    const peer = mount(MessageItem, {
+      props: {
+        selfId: 1,
+        peerReadSeq: 0,
+        sender: { userId: 2, nickname: "Alice" },
+        message: localMessage({ msgType: 6, senderId: 2, content: { operatorId: 2, recalledMessageId: 6 } })
+      }
+    });
+    expect(peer.find('[data-testid="message-recall-tip"]').text()).toBe("Alice撤回了一条消息");
   });
 
   it("renders quoted preview and emits reply intent from message items", async () => {

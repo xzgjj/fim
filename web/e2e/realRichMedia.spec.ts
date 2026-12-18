@@ -212,7 +212,10 @@ test.describe("real backend rich media and calls", () => {
     const { pageA, pageB, close } = await openPair(browser, request);
     try {
       await pageA.getByTestId("call-video-button").click();
-      await expect(pageA.getByTestId("call-overlay").getByTestId("call-status")).toContainText("正在呼叫");
+      await expect(pageA.getByTestId("call-overlay").getByTestId("call-status")).toContainText("正在等待对方接受邀请");
+      await expect(pageA.getByTestId("call-waiting")).toBeVisible();
+      await expect(pageA.getByTestId("local-video")).toBeHidden();
+      await expect(pageA.getByTestId("remote-video")).toBeHidden();
       await expect(pageB.getByTestId("incoming-call-dialog")).toBeVisible({ timeout: 10_000 });
       await pageB.getByTestId("incoming-accept").click();
       await expect(pageA.getByTestId("call-overlay").getByTestId("call-status")).toContainText("通话中", {

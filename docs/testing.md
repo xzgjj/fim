@@ -40,8 +40,8 @@
 | user | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/user/...` | dir=test/integration/user; files=2; tests=6; benchmarks=0 |
 | cross-service | e2e | go test | `-tags=e2e -count=1 -timeout=10m ./test/e2e/...` | dir=test/e2e; files=1; tests=1; benchmarks=0 |
 | cross-service | regression | go test | `-tags=regression -count=1 -timeout=10m ./test/regression/...` | dir=test/regression; files=1; tests=1; benchmarks=0 |
-| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=14; tests=132; benchmarks=0 |
-| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=10; tests=27; benchmarks=0 |
+| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=15; tests=139; benchmarks=0 |
+| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=10; tests=29; benchmarks=0 |
 <!-- END:TEST_STRATEGY -->
 
 ## 错误码覆盖
@@ -72,11 +72,12 @@
 ## M4 微信对标与数据库治理测试（spec4-4 / spec4-5 / spec4-6）
 
 - 前端单测：`web/tests/unit/authProfile.spec.ts`（6 例）覆盖 auth store 注册自动登录与资料持久化、头像缓存单飞/空头像缓存回退/失效重取、`UserAvatar` 首字占位→签名 URL 渲染与群头像占位不请求接口；`web/e2e/mockBackend.ts` 增加 `/auth/register` 与 `/users/{id}/avatar`（无头像返回空视图、有头像返回 mock 签名 URL）。
-- 前端 E2E（mock 后端）：`web/e2e/authProfile.spec.ts`（3 例）覆盖注册校验/重复账号/自动登录、资料弹窗改昵称签名性别、上传头像后重开弹窗显示 `<img>`、退出登录回登录页、通讯录资料卡与“发消息”回到聊天布局；既有 `socialFlows`/`social`/`realtime`/`richMedia` 用例同步适配图标按钮（置顶状态改用 `aria-label` 断言）后保持通过。
+- 前端 E2E（mock 后端）：`web/e2e/authProfile.spec.ts`（4 例）覆盖注册校验/重复账号/自动登录、资料弹窗改昵称签名性别、上传头像后重开弹窗显示 `<img>`、退出登录回登录页、通讯录资料卡与“发消息”回到聊天布局，以及通讯录顶部搜索过滤好友、空结果提示、“新的朋友”入口与“添加朋友”弹窗按昵称搜索并发送申请；既有 `socialFlows`/`social`/`realtime`/`richMedia` 用例同步适配图标按钮（置顶状态改用 `aria-label` 断言）后保持通过。
 - 前端 E2E（真实后端）：`web/e2e/realAuthGroup.spec.ts`（设置 `FIM_E2E_REAL=1`）2 例，2026-12-18 实测 2 passed：① UI 注册新账号→自动登录 WS 已连接→修改昵称/签名→上传真实 PNG 头像→刷新后经 `GET /users/{id}/avatar`（真实 gateway+file+MinIO）显示头像；② REST 注册双账号并由真实 `fim-group` 建群，前端群列表出现真实群名（修复 ChatView/ConversationList 用 `groupStore.allGroups` 按 `conversationId` 补全标题），进入群聊后消息经真实网关/Kafka/conversation 双向送达。
 - 后端单测：`test/unit/gateway/media_files_test.go: TestGatewayGetUserAvatar` 覆盖头像接口正常返回、文件上传者不符/分类不符统一 `FileNotFound`、无头像跳过文件 RPC、非法用户 ID、文件服务未接入错误；`test/unit/conversation/group_test.go` 增加群会话 `LastMessageAt` 非零回归断言（修复真实 MySQL 严格模式拒绝 `0000-00-00` 导致建群内部错误）。
 - 数据库基线核验：`deploy/sql/10_auth.sql`～`50_file.sql` 修复 outbox 尾逗号并统一五库 outbox 结构与 `idx_claim/idx_published`；新增 `60_log_system.sql`（`log_event`、`operation_audit`、`sys_admin`、`sys_config`、`sys_announcement`、`stat_daily`）；`message` 新增 `file_ref_id` STORED 生成列与 `idx_file_ref`，`group_member` 新增 `idx_group_role_joined`。2026-12-18 将基线替换 schema 为 `fim_verify_*` 在隔离 MySQL 8.4 完整导入验证通过（7 个临时库共 25 张表）后删除，未改动在线业务库。
-- 真实环境配置：`fim-group` 二进制已构建并由 systemd 托管，zRPC 端口由与 Kafka controller 冲突的 9093 调整为 9094（`configs/group.yaml`、`configs/gateway.yaml`、`configs/conversation.yaml`、README 同步），`/etc/fim/group.yaml`、`/etc/fim/group.env` 已部署；真实前端代理 `FIM_DEV_BACKEND=http://127.0.0.1:8888` 下完成 1366×850 截图核验（`build/ui-check/01-login.png`～`07-profile.png`，浏览器控制台无 error）。
+- 真实环境配置：`fim-group` 二进制已构建并由 systemd 托管，zRPC 端口由与 Kafka controller 冲突的 9093 调整为 9094（`configs/group.yaml`、`configs/gateway.yaml`、`configs/conversation.yaml`、README 同步），`/etc/fim/group.yaml`、`/etc/fim/group.env` 已部署；真实前端代理 `FIM_DEV_BACKEND=http://127.0.0.1:8888` 下完成 1366×850 截图核验（`build/ui-check/01-login.png`～`09-call-waiting.png`，浏览器控制台无 error）。
+- 第二轮微信对标修复（2026-12-18，同一分支）：通讯录新增顶部搜索（昵称/备注/账号即时过滤与空结果）、`+` 添加朋友弹窗（复用 `userApi.search` 与 `contact.applyFriend`，提示“已是好友/已申请”）、“新的朋友”入口与未处理角标；输入区工具条改为「表情→文件→图片→语音→视频通话」，视频按钮只触发权限申请与 `call.invite`，不再选择本地文件；`CallOverlay` 拨号态只显示头像呼吸环与“正在等待对方接受邀请…”，`connected` 后才渲染并绑定本地/远端视频，等待态仅保留“取消”；语音气泡改为可点击波形播放、录制 HUD 与文件类型卡片重做；修正服务端撤回提示 `msgType=6` 的渲染。证据：`web/tests/unit/callOverlay.spec.ts`（3 例）、`composerMedia.spec.ts`（7 例）、`richComponents.spec.ts`（12 例）、前端单测合计 147 passed、mock E2E 26 例（21 passed / 5 skipped real-only）；真实后端 `e2e/realRichMedia.spec.ts -g "video call signaling"` 1 passed（等待态无 `local-video`/`remote-video`）；`python scripts/ci.py quality/web/docs` 全部通过；新增截图 `build/ui-check/08-add-friend.png`、`09-call-waiting.png`、`10-voice-record.png`。
 - 文档产出：`docs/spec4-4-前端微信对标与账号资料完善.md`、`docs/spec4-5-数据库基线与核心表结构治理.md`、`docs/spec4-6-账号资料群组与审计系统表设计.md`（均为 `git add -f` 跟踪，因为 `.gitignore` 忽略 `/docs/*`）。
 
 ## M2 压力测试与真实后端验证
@@ -84,4 +85,4 @@
 - 压测记录与参数回填：`deploy/bench/m2-stress.md`（REST 8 并发 145.19 msg/s、32 并发 55.84 msg/s；WS 握手 p95 2.555ms、ping/pong p95 0.473ms、`msg.send` ACK p50 7.884ms、推送延迟 p95 503.498ms；outbox、跨节点 PushRPC、presence 防抖/多实例、Redis 故障均有实测或集成/单测证据）。
 - 压测工具：`scripts/m2_stress.py`（REST 并发发送与 outbox 状态）和 `deploy/bench/m2load/main.go`（公开 REST + WS 握手/帧/推送延迟，`go run ./deploy/bench/m2load --help` 查看参数）。
 - 真实后端双浏览器 E2E：位于 `02-前端实时聊天` 分支 `web/e2e/realBackend.spec.ts`，设置 `FIM_DEV_BACKEND=http://<WSL_IP>:8888` 与 `FIM_E2E_REAL=1` 后通过 Vite 代理连真实 systemd 栈，覆盖发送→实时送达→已读→撤回→置顶（按成员隔离）→断线重连补拉；2026-12-18 实测 1 passed（约 5.5s）。
-- 依赖安全扫描：`deploy/bench/security-scan.md`。`go mod verify` 通过；OSV 模块级扫描发现 `otel v1.46.0` 可达告警（修复版 v1.47.0，待用户批准升级，未擅自升级），`amqp091-go`/`goldmark` 不在主模块依赖链；`pnpm audit --registry https://registry.npmjs.org` 为 5 条 moderate 且全部位于开发/测试依赖链 `@vue/test-utils > js-beautify`，无 high/critical。环境缺少 `govulncheck`/`golangci-lint`，按不擅自安装约束仅记录，需在具备工具与审批能力的环境复跑。
+- 依赖安全扫描：`deploy/bench/security-scan.md`。`go mod verify` 通过；OSV 模块级扫描发现 `otel v1.46.0` 可达告警（修复版 v1.47.0，待用户批准升级，未擅自升级），`amqp091-go`/`goldmark` 不在主模块依赖链；`pnpm audit --registry https://registry.npmjs.org` 为 5 条 moderate 且全部位于开发/测试依赖链 `@vue/test-utils > js-beautify`，无 high/critical。`golangci-lint` 已安装并纳入 `python scripts/ci.py quality`（2026-12-18 实测 typecheck/lint/unused 通过）；`govulncheck` 仍缺失，按不擅自安装约束仅记录，需在具备工具与审批能力的环境复跑。

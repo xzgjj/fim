@@ -56,14 +56,28 @@ async register(account: string, password: string, nickname: string): Promise<voi
 
 - 会话列表显示头像、名称（单聊昵称/账号，群聊群名，缺失时才回退“会话 {id}”）、时间、预览、未读数、置顶图标与“置顶”标签；顶部搜索按名称与预览过滤；`+` 跳转 `/groups?create=1` 自动打开建群弹窗。
 - 聊天标题栏：标题 + 语音通话/视频通话/置顶/群管理图标按钮（均保留原有 `data-testid`，置顶按钮以动态 `aria-label` 表达“置顶会话/取消置顶”）；群聊标题由 `groupStore.allGroups` 按 `conversationId` 补全真实群名，页面刷新后也会补拉群列表。
-- 消息区：左侧对方白色气泡 + 头像，右侧自己绿色气泡 + 头像；群聊在气泡上方显示发送者昵称（`senderMap`）；保留引用条、已读、回复、撤回、失败重发、富媒体与通话记录组件契约。
-- 输入区（`Composer.vue`）：顶部为 SVG 图标工具条（表情、图片、文件、语音、视频），选中态高亮并带 hover/active 动效；表情面板为网格选择；下方为回复条、无边框 textarea、字数/错误提示与右下角图标+“发送”按钮；所有 `composer-*` testid 不变。
+- 消息区：左侧对方白色气泡 + 头像，右侧自己绿色气泡 + 头像；群聊在气泡上方显示发送者昵称（`senderMap`）；保留引用条、已读、回复、撤回、失败重发、富媒体与通话记录组件契约。服务端撤回会插入 `msgType=6` 的撤回提示消息，前端按“你/某某撤回了一条消息”居中小字展示，不再落到“暂不支持的消息类型”。
+- 输入区（`Composer.vue`）：顶部工具条与微信桌面端一致，顺序为 **表情 → 文件 → 图片 → 语音 → 视频通话**，每个按钮带悬停放大、按下缩放与气泡 tooltip；表情面板为网格选择；下方为回复条、无边框 textarea、字数/错误提示与右下角图标+“发送”按钮；所有 `composer-*` testid 不变。
+- 视频文件不再占用独立按钮：选择本地视频统一走“文件”入口，前端按 `file.type` 识别 `video/*` 后仍生成视频气泡（`msgType=5`），保留既有的封面 + 播放能力。
 
 ### 联系人与群组
 
-- 联系人页三栏：左 rail + 中栏（好友/新的朋友/搜索用户 tabs，好友行包含头像、在线点、备注与操作按钮）+ 右栏联系人资料卡（大头像、昵称、账号、签名、在线状态、发消息/删除/拉黑）。保留旧测试依赖的 dropdown 文案与 tabs 角色。
+- 联系人页三栏：左 rail + 中栏（**顶部搜索框 + “+”添加朋友 + “新的朋友”入口（带未处理申请角标）** + 好友/新的朋友/搜索用户 tabs，好友行包含头像、在线点、备注与操作按钮）+ 右栏联系人资料卡（大头像、昵称、账号、签名、在线状态、发消息/删除/拉黑）。搜索框按昵称/备注/账号即时过滤好友并给出空结果提示；“添加朋友”弹窗支持按账号或昵称搜索、展示已是好友/已申请状态、填写验证信息并发送申请。
 - 群组页三栏：左 rail + 中栏（群搜索、建群按钮、我创建的群/我加入的群 tabs、群行角色标签与进入/管理按钮）+ 右栏群资料卡（群头像、群名、群号、人数、角色、公告入口、进入群聊）。保留 `group-search-input`、`group-item`、`manage-group`、`create-group*`、`apply-join-group` 等全部既有 testid；支持 `/groups?create=1` 打开建群弹窗。
 - 真实环境补齐 `fim-group` systemd 服务与二进制，并把群组 RPC 端口从与 Kafka controller 冲突的 9093 调整为 9094（`configs/group.yaml`、`gateway.yaml`、`conversation.yaml`、README 同步）。
+
+### 视频通话：先授权、再拨号、接通前不显示画面
+
+- 输入区“视频通话”按钮与聊天标题栏“视频通话”按钮都只做一件事：申请摄像头/麦克风权限（浏览器 `getUserMedia` 提示）并发出 `call.invite`，不再弹出本地文件选择框。
+- 拨号阶段的浮层只展示对方头像呼吸环、昵称、“正在等待对方接受邀请…”与“取消”按钮；`CallOverlay` 仅在 `connected` 状态渲染 `remote-video` / `local-video`，`ChatView` 也只在 `connected` 时把 `localStream`/`remoteStream` 传入浮层，避免接通前把本地画面渲染甚至误传。
+- 对方收到 `IncomingCallDialog`（含铃声）后可接听/拒绝；接听后双方进入 `connected`，显示远端画面、右下角本地小窗、静音/摄像头开关与挂断，计时从接通开始。
+- 群聊或未连接实时通道时按钮置灰（`:video-call-enabled`），避免无意义拨号。
+
+### 语音与文件：气泡与录制面板对齐微信
+
+- 语音气泡：整条气泡可点击播放/暂停，左侧喇叭图标随播放切换为暂停，中间 12 段波形在播放时逐段起伏，右侧为时长；宽度随时长在 104–220px 自适应；未播放时显示红点。失败时提示“语音加载失败”。
+- 语音录制 HUD：深色浮层 + 红点 REC + 14 段动态波形 + 实时计时（最长 60s），底部为圆形“取消/停止”；录制完成展示预览播放器与“重录/发送/取消”圆形按钮，权限失败给出可重试的中文提示。
+- 文件气泡：按扩展名生成彩色类型图标（PDF/DOC/XLS/PPT/ZIP……），显示文件名、大小与下载按钮；整张卡片可点击下载（`role=button` 支持 Enter/Space），下载中按钮转为旋转 loading 与“准备中”，失败展示“文件加载失败，请重试”。
 
 ### 1.2 架构
 
@@ -141,6 +155,10 @@ GroupsView onMounted: route.query.create === "1" → 打开 createDialog
 | A-04 | rail/会话/聊天三栏布局、联系人资料卡、群资料卡与旧流程兼容 | `web/e2e/authProfile.spec.ts`、`web/e2e/socialFlows.spec.ts`、`web/e2e/social.spec.ts`、`web/e2e/realtime.spec.ts`、`web/e2e/richMedia.spec.ts`（mock 全套） |
 | A-05 | 真实群组创建、进入群聊并双向收发 | `web/e2e/realAuthGroup.spec.ts`（真实 systemd 栈，2026-12-18 2 passed） |
 | A-06 | 真实头像接口鉴权单测 | `test/unit/gateway/media_files_test.go: TestGatewayGetUserAvatar` |
-| A-07 | 真实视觉与截图核验 | 1366×850 截图 `build/ui-check/01-login.png`～`07-profile.png`，对照用户三张微信参考图检查 rail、列表、绿色气泡、图标工具条、联系人与群资料卡；页面无 console error |
+| A-07 | 真实视觉与截图核验 | 1366×850 截图 `build/ui-check/01-login.png`～`10-voice-record.png`，对照用户三张微信参考图检查 rail、列表、绿色气泡、图标工具条、联系人与群资料卡；页面无 console error |
+| A-08 | 通讯录顶部搜索过滤好友、空结果提示、添加朋友搜索并发送申请、新的朋友角标入口 | `web/e2e/authProfile.spec.ts: contacts search filters friends and the add-friend entry sends a real request` |
+| A-09 | 输入区“视频通话”只拨号不选文件；拨号阶段无本地/远端画面；接听后才有画面 | `web/tests/unit/callOverlay.spec.ts`（3 例）、`web/tests/unit/composerMedia.spec.ts`（video-call 与 videoCallEnabled 关闭）、`web/e2e/richMedia.spec.ts`（含新增“输入区视频按钮直接发起通话”并对 filechooser 断言未触发） |
+| A-10 | 语音气泡波形/播放动效/时长宽度、录制 HUD、文件卡片类型图标/整卡下载/loading | `web/tests/unit/richComponents.spec.ts`（12 例，含宽度 104/220、卡片点击下载、未知大小）、`web/tests/unit/composerMedia.spec.ts`（录制与取消） |
+| A-11 | 服务端撤回提示 `msgType=6` 不再显示“暂不支持的消息类型” | `web/tests/unit/richComponents.spec.ts: renders server recall tips (msgType 6)` |
 
-错误路径说明：注册页参数校验展示中文错误；接口错误经 `errorMessage(code,msg)` 映射；头像接口对无权限/非头像文件统一按 `FileNotFound` 返回；头像上传/保存失败在资料弹窗内展示 `profile-error` 且不关闭弹窗；群列表加载失败在页面显示统一错误横幅并提供重试入口。
+错误路径说明：注册页参数校验展示中文错误；接口错误经 `errorMessage(code,msg)` 映射；头像接口对无权限/非头像文件统一按 `FileNotFound` 返回；头像上传/保存失败在资料弹窗内展示 `profile-error` 且不关闭弹窗；群列表加载失败在页面显示统一错误横幅并提供重试入口；添加朋友搜索失败弹出“搜索用户失败”并保留弹窗；通话权限被拒绝时提示“请在浏览器设置中允许使用麦克风/摄像头”，环境不支持 `getUserMedia` 时统一提示“当前环境不支持音视频通话”（不向用户暴露英文 `Not supported`）；文件/语音加载失败分别提示“文件加载失败，请重试”“语音加载失败”。

@@ -499,9 +499,11 @@ async function togglePin(): Promise<void> {
           <Composer
             :disabled="!connection.connected"
             :reply-to="replyTarget ? { label: replyToLabel } : null"
+            :video-call-enabled="isSingleChat && connection.connected && callState.name === 'idle'"
             @send="sendText"
             @media="onComposerMedia"
             @voice="onComposerVoice"
+            @video-call="startCall('video')"
             @cancel-reply="replyTarget = null"
           />
         </template>
@@ -524,8 +526,9 @@ async function togglePin(): Promise<void> {
       v-if="callState.name !== 'idle' && callState.name !== 'ringing'"
       :state="callState"
       :peer-name="callPeerName"
-      :local-stream="localStream"
-      :remote-stream="remoteStream"
+      :peer-user="activeConversation?.peer ?? null"
+      :local-stream="callState.name === 'connected' ? localStream : null"
+      :remote-stream="callState.name === 'connected' ? remoteStream : null"
       :muted="muted"
       :camera-enabled="cameraEnabled"
       @hangup="hangupCall"

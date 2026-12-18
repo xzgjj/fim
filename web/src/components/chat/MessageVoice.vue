@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 
+import BaseIcon from "@/components/BaseIcon.vue";
 import { useMediaUrl } from "@/media/useMediaUrl";
 import { formatDuration } from "@/utils/format";
 
@@ -13,6 +14,10 @@ const { url, failed, handleMediaError } = useMediaUrl(() => props.fileId);
 const audio = ref<HTMLAudioElement | null>(null);
 const playing = ref(false);
 const played = ref(false);
+
+/** WeChat scales the voice bubble with the clip length but stays readable. */
+const bubbleWidth = computed(() => `${Math.min(220, Math.max(104, 96 + props.duration * 5))}px`);
+const bars = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 async function toggle(): Promise<void> {
   const el = audio.value;
@@ -47,11 +52,21 @@ function onEnded(): void {
 </script>
 
 <template>
-  <div :class="['media-voice', { playing }]" data-testid="message-voice">
-    <button type="button" class="voice-play" :disabled="failed || !url" data-testid="voice-play" @click="toggle">
-      {{ playing ? "暂停" : "播放" }}
+  <div :class="['media-voice', { playing }]" :style="{ width: bubbleWidth }" data-testid="message-voice">
+    <button
+      type="button"
+      class="voice-bubble"
+      :disabled="failed || !url"
+      :aria-label="playing ? '暂停语音' : '播放语音'"
+      data-testid="voice-play"
+      @click="toggle"
+    >
+      <BaseIcon :name="playing ? 'pause' : 'volume'" :size="16" class="voice-icon" />
+      <span class="voice-wave" aria-hidden="true">
+        <i v-for="bar in bars" :key="bar" :style="{ animationDelay: `${bar * 0.07}s`, height: `${6 + ((bar * 5) % 12)}px` }" />
+      </span>
+      <span class="voice-duration" data-testid="voice-duration">{{ formatDuration(duration) }}</span>
     </button>
-    <span class="voice-duration" data-testid="voice-duration">{{ formatDuration(duration) }}</span>
     <span v-if="!played" class="voice-unread-dot" data-testid="voice-unread" aria-label="未播放" />
     <audio
       v-if="url && !failed"

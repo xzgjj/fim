@@ -40,6 +40,7 @@ export function mapMediaError(err: unknown): string {
   }
   if (name === "NotFoundError" || name === "DevicesNotFoundError") return "未检测到可用的麦克风或摄像头";
   if (name === "NotReadableError") return "麦克风或摄像头被其他程序占用";
+  if (name === "NotSupportedError") return "当前环境不支持音视频通话";
   if (err instanceof Error && err.message) return err.message;
   return "无法访问麦克风或摄像头";
 }

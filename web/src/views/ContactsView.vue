@@ -38,15 +38,34 @@ const profile = useProfileDialog();
 
 const activeTab = ref("friends");
 const searchKeyword = ref("");
+const friendKeyword = ref("");
 const pageError = ref("");
 const applyDialogVisible = ref(false);
 const applyTarget = ref<PublicUserDTO | null>(null);
 const applyMessage = ref("");
+const addDialogVisible = ref(false);
+const addKeyword = ref("");
+const addResults = ref<PublicUserDTO[]>([]);
+const addLoading = ref(false);
+const addSearched = ref(false);
 const selectedFriend = ref<FriendDTO | null>(null);
 const selectedProfile = ref<PublicUserDTO | null>(null);
 
 const friendIds = computed(() => new Set(contact.friendIds));
 const selected = computed(() => selectedFriend.value ?? contact.friends[0] ?? null);
+const pendingCount = computed(() => contact.pendingReceived.length);
+const sentPendingIds = computed(
+  () => new Set(contact.requestsSent.filter((item) => item.status === 0).map((item) => item.toUserId))
+);
+const filteredFriends = computed(() => {
+  const keyword = friendKeyword.value.trim().toLowerCase();
+  if (!keyword) return contact.friends;
+  return contact.friends.filter((friend) =>
+    [friend.alias, friend.nickname, friend.account]
+      .filter(Boolean)
+      .some((field) => String(field).toLowerCase().includes(keyword))
+  );
+});
 
 function reportError(err: unknown, fallback = "操作失败"): void {
   const text = errorMessage(-1, err instanceof Error ? err.message : "");
@@ -93,6 +112,60 @@ const runSearch = debounce((keyword: string) => {
 function onSearchInput(value: string): void {
   searchKeyword.value = value;
   runSearch(value);
+}
+
+const runAddSearch = debounce((keyword: string) => {
+  void (async () => {
+    const trimmed = keyword.trim();
+    addSearched.value = trimmed.length > 0;
+    if (!trimmed) {
+      addResults.value = [];
+      return;
+    }
+    addLoading.value = true;
+    try {
+      const resp = await userApi.search(trimmed, runtime.search.maxResults);
+      addResults.value = resp.items;
+    } catch (err) {
+      reportError(err, "搜索用户失败");
+    } finally {
+      addLoading.value = false;
+    }
+  })();
+}, runtime.ui.interactionDebounceMs);
+
+function openAddFriend(): void {
+  addDialogVisible.value = true;
+  addKeyword.value = "";
+  addResults.value = [];
+  addSearched.value = false;
+  addLoading.value = false;
+  applyTarget.value = null;
+  applyMessage.value = "";
+}
+
+function onAddKeyword(value: string): void {
+  addKeyword.value = value;
+  applyTarget.value = null;
+  runAddSearch(value);
+}
+
+function selectAddTarget(user: PublicUserDTO): void {
+  applyTarget.value = user;
+  applyMessage.value = "";
+}
+
+async function sendAddRequest(): Promise<void> {
+  const target = applyTarget.value;
+  if (!target) return;
+  try {
+    await contact.applyFriend(target.userId, applyMessage.value.trim());
+    ElMessage.success("已发送好友申请");
+    applyTarget.value = null;
+    applyMessage.value = "";
+  } catch (err) {
+    reportError(err);
+  }
 }
 
 function openApply(user: PublicUserDTO): void {
@@ -183,17 +256,51 @@ onMounted(() => {
       <section class="social-panel">
         <div class="panel-header">
           <strong>通讯录</strong>
-          <button type="button" class="icon-button" title="编辑资料" aria-label="编辑资料" data-testid="edit-profile" @click="openProfileEditor">
-            <BaseIcon name="settings" :size="18" />
+          <div class="panel-header-actions">
+            <button
+              type="button"
+              class="icon-button"
+              title="添加朋友"
+              aria-label="添加朋友"
+              data-testid="add-friend-entry"
+              @click="openAddFriend"
+            >
+              <BaseIcon name="user-plus" :size="18" />
+            </button>
+            <button type="button" class="icon-button" title="编辑资料" aria-label="编辑资料" data-testid="edit-profile" @click="openProfileEditor">
+              <BaseIcon name="settings" :size="18" />
+            </button>
+          </div>
+        </div>
+        <div class="contact-search">
+          <BaseIcon name="search" :size="15" />
+          <input
+            v-model="friendKeyword"
+            type="search"
+            data-testid="friend-search-input"
+            placeholder="搜索好友（昵称/备注/账号）"
+            aria-label="搜索好友"
+          />
+          <button v-if="friendKeyword" type="button" class="contact-search-clear" aria-label="清空搜索" @click="friendKeyword = ''">
+            <BaseIcon name="close" :size="12" />
           </button>
         </div>
+        <button type="button" class="contact-entry" data-testid="new-friends-entry" @click="activeTab = 'requests'">
+          <span class="contact-entry-icon"><BaseIcon name="user-plus" :size="18" /></span>
+          <span class="contact-entry-label">新的朋友</span>
+          <span v-if="pendingCount > 0" class="contact-entry-badge" data-testid="new-friends-badge">{{ pendingCount }}</span>
+          <BaseIcon name="chevron" :size="14" />
+        </button>
         <div v-if="pageError" class="login-error" data-testid="contacts-error">{{ pageError }}</div>
         <ElTabs v-model="activeTab" class="social-tabs contacts-tabs">
           <ElTabPane label="好友" name="friends">
             <div class="social-section">
-              <div v-if="contact.friends.length === 0" class="empty-hint">暂无好友，去搜索添加吧</div>
+              <div v-if="contact.friends.length === 0" class="empty-hint">暂无好友，点右上角“添加朋友”搜索添加</div>
+              <div v-else-if="filteredFriends.length === 0" class="empty-hint" data-testid="friend-search-empty">
+                没有匹配“{{ friendKeyword }}”的好友
+              </div>
               <div
-                v-for="friend in contact.friends"
+                v-for="friend in filteredFriends"
                 :key="friend.userId"
                 class="friend-row selectable"
                 :class="{ selected: selected?.userId === friend.userId }"
@@ -344,6 +451,66 @@ onMounted(() => {
       <template #footer>
         <ElButton @click="applyDialogVisible = false">取消</ElButton>
         <ElButton type="primary" data-testid="confirm-apply-friend" @click="confirmApply">发送申请</ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog v-model="addDialogVisible" title="添加朋友" width="420px" class="add-friend-dialog">
+      <div class="add-friend-search">
+        <BaseIcon name="search" :size="15" />
+        <input
+          :value="addKeyword"
+          type="search"
+          placeholder="输入完整账号或昵称搜索"
+          aria-label="搜索要添加的用户"
+          data-testid="add-friend-search-input"
+          @input="onAddKeyword(($event.target as HTMLInputElement).value)"
+        />
+      </div>
+      <div class="add-friend-body" data-testid="add-friend-results">
+        <div v-if="addLoading" class="empty-hint">搜索中…</div>
+        <div v-else-if="!addSearched" class="empty-hint">搜索账号或昵称，添加对方为好友</div>
+        <div v-else-if="addResults.length === 0" class="empty-hint">未找到用户</div>
+        <div
+          v-for="user in addResults"
+          :key="user.userId"
+          class="friend-row add-friend-row"
+          :class="{ selected: applyTarget?.userId === user.userId }"
+          data-testid="add-friend-item"
+          @click="!friendIds.has(user.userId) && selectAddTarget(user)"
+        >
+          <div class="friend-main">
+            <UserAvatar :user-id="user.userId" :avatar-file-id="user.avatarFileId" :name="user.nickname" :size="40" />
+            <div class="friend-text">
+              <strong>{{ user.nickname }}</strong>
+              <div class="sub-text">{{ user.account }}</div>
+            </div>
+          </div>
+          <span v-if="friendIds.has(user.userId)" class="add-friend-state">已是好友</span>
+          <span v-else-if="sentPendingIds.has(user.userId)" class="add-friend-state pending">已申请</span>
+          <BaseIcon v-else name="chevron" :size="14" />
+        </div>
+      </div>
+      <div v-if="applyTarget" class="add-friend-apply">
+        <div class="dialog-profile-preview">
+          <UserAvatar :user-id="applyTarget.userId" :avatar-file-id="applyTarget.avatarFileId" :name="applyTarget.nickname" :size="40" />
+          <div>
+            <strong>{{ applyTarget.nickname }}</strong>
+            <div class="sub-text">账号：{{ applyTarget.account }}</div>
+          </div>
+        </div>
+        <ElInput
+          v-model="applyMessage"
+          :maxlength="255"
+          placeholder="填写验证信息（可选）"
+          data-testid="add-friend-message-input"
+          @keyup.enter="sendAddRequest"
+        />
+      </div>
+      <template #footer>
+        <ElButton @click="addDialogVisible = false">关闭</ElButton>
+        <ElButton type="primary" :disabled="!applyTarget" data-testid="add-friend-submit" @click="sendAddRequest">
+          发送申请
+        </ElButton>
       </template>
     </ElDialog>
   </div>

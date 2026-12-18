@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
+import BaseIcon from "@/components/BaseIcon.vue";
 import { runtime } from "@/config/runtime";
 import {
   VoiceCancelledError,
@@ -27,6 +28,7 @@ const errorText = ref("");
 const previewUrl = ref("");
 const recorded = ref<VoiceRecordingResult | null>(null);
 const maxSeconds = computed(() => runtime.voice.maxDuration);
+const waveBars = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 let handle: VoiceRecordingHandle | null = null;
 let timer: ReturnType<typeof setInterval> | undefined;
 let startedAt = 0;
@@ -147,36 +149,73 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="modelValue" class="voice-dialog-mask" data-testid="voice-dialog" role="dialog" aria-modal="true">
-    <div class="voice-dialog">
-      <h3>录制语音</h3>
-      <div v-if="phase === 'requesting'" class="voice-requesting" data-testid="voice-requesting">
-        正在请求麦克风权限…
+    <div class="voice-hud">
+      <div v-if="phase === 'requesting'" class="voice-hud-body" data-testid="voice-requesting">
+        <div class="voice-hud-rings"><span /><span /><span /></div>
+        <div class="voice-hud-title">正在请求麦克风权限…</div>
+        <div class="voice-hud-hint">请在浏览器地址栏允许使用麦克风</div>
       </div>
-      <div v-else-if="phase === 'recording'" class="voice-recording">
+
+      <div v-else-if="phase === 'recording'" class="voice-hud-body">
+        <div class="voice-hud-recdot"><i />录音中</div>
+        <div class="voice-wave big" aria-hidden="true">
+          <span v-for="bar in waveBars" :key="bar" :style="{ animationDelay: `${bar * 0.06}s` }" />
+        </div>
         <div class="voice-timer" data-testid="voice-timer">{{ elapsed }}s / {{ maxSeconds }}s</div>
-        <div class="voice-actions">
-          <button type="button" data-testid="voice-stop" @click="stopEarly">停止</button>
-          <button type="button" data-testid="voice-cancel" @click="closeDialog">取消</button>
+        <div class="voice-hud-hint">松开或点击“停止”结束，最长 {{ maxSeconds }} 秒</div>
+        <div class="voice-hud-actions">
+          <button type="button" class="voice-round-button" data-testid="voice-cancel" @click="closeDialog">
+            <span class="voice-round-icon danger"><BaseIcon name="close" :size="16" /></span>
+            <span>取消</span>
+          </button>
+          <button type="button" class="voice-round-button" data-testid="voice-stop" @click="stopEarly">
+            <span class="voice-round-icon primary"><BaseIcon name="stop" :size="16" /></span>
+            <span>停止</span>
+          </button>
         </div>
       </div>
-      <div v-else-if="phase === 'recorded' && recorded" class="voice-recorded">
-        <audio :src="previewUrl" controls data-testid="voice-preview" />
+
+      <div v-else-if="phase === 'recorded' && recorded" class="voice-hud-body voice-recorded">
+        <div class="voice-hud-title">语音已录好（{{ recorded.duration }} 秒）</div>
+        <audio :src="previewUrl" controls class="voice-preview-audio" data-testid="voice-preview" />
         <div class="voice-duration" data-testid="voice-duration-label">时长 {{ recorded.duration }} 秒</div>
-        <div class="voice-actions">
-          <button type="button" data-testid="voice-record-again" @click="begin">重录</button>
-          <button type="button" data-testid="voice-send" @click="sendRecording">发送</button>
-          <button type="button" data-testid="voice-cancel" @click="closeDialog">取消</button>
+        <div class="voice-hud-actions">
+          <button type="button" class="voice-round-button" data-testid="voice-record-again" @click="begin">
+            <span class="voice-round-icon neutral"><BaseIcon name="refresh" :size="16" /></span>
+            <span>重录</span>
+          </button>
+          <button type="button" class="voice-round-button" data-testid="voice-send" @click="sendRecording">
+            <span class="voice-round-icon primary"><BaseIcon name="send" :size="16" /></span>
+            <span>发送</span>
+          </button>
+          <button type="button" class="voice-round-button" data-testid="voice-cancel" @click="closeDialog">
+            <span class="voice-round-icon danger"><BaseIcon name="close" :size="16" /></span>
+            <span>取消</span>
+          </button>
         </div>
       </div>
-      <div v-else-if="phase === 'error'" class="voice-error-box">
+
+      <div v-else-if="phase === 'error'" class="voice-hud-body">
+        <div class="voice-hud-title">无法录音</div>
         <div class="login-error" data-testid="voice-error">{{ errorText }}</div>
-        <div class="voice-actions">
-          <button type="button" data-testid="voice-retry" @click="begin">重试</button>
-          <button type="button" data-testid="voice-cancel" @click="closeDialog">取消</button>
+        <div class="voice-hud-actions">
+          <button type="button" class="voice-round-button" data-testid="voice-retry" @click="begin">
+            <span class="voice-round-icon primary"><BaseIcon name="refresh" :size="16" /></span>
+            <span>重试</span>
+          </button>
+          <button type="button" class="voice-round-button" data-testid="voice-cancel" @click="closeDialog">
+            <span class="voice-round-icon danger"><BaseIcon name="close" :size="16" /></span>
+            <span>取消</span>
+          </button>
         </div>
       </div>
-      <div v-else class="voice-idle">
-        <button type="button" data-testid="voice-cancel" @click="closeDialog">关闭</button>
+
+      <div v-else class="voice-hud-body">
+        <div class="voice-hud-title">语音消息</div>
+        <button type="button" class="voice-round-button" data-testid="voice-cancel" @click="closeDialog">
+          <span class="voice-round-icon neutral"><BaseIcon name="close" :size="16" /></span>
+          <span>关闭</span>
+        </button>
       </div>
     </div>
   </div>
