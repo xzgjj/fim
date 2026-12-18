@@ -46,6 +46,8 @@ type SendMessageResp struct {
 	Seq            int64 `json:"seq"`
 	ConversationID int64 `json:"conversationId"`
 	CreatedAt      int64 `json:"createdAt"`
+	// Message carries the persisted DTO so REST callers avoid a second RPC.
+	Message *imdto.MessageDTO `json:"message,omitempty"`
 }
 
 // RespBase implements rpcx.Envelope.

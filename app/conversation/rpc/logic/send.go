@@ -31,6 +31,11 @@ func (s *Service) SendMessage(ctx context.Context, req *pb.SendMessageReq) (*pb.
 		return nil, err
 	}
 	convID, senderID := uint64(req.ConversationID), uint64(req.SenderID)
+	// Permission/block RPCs run before the transaction so the conversation row
+	// lock is never held across network round-trips (review P1-1).
+	if err := s.precheckSend(ctx, convID, senderID); err != nil {
+		return nil, err
+	}
 	var resp *pb.SendMessageResp
 	var created bool
 	err := s.o.Store.Transaction(ctx, func(tx model.Store) error {
@@ -39,6 +44,13 @@ func (s *Service) SendMessage(ctx context.Context, req *pb.SendMessageReq) (*pb.
 		return txErr
 	})
 	if err != nil {
+		if errors.Is(err, errDuplicateMessage) {
+			existing, qErr := s.o.Store.FindByClientMsgID(ctx, senderID, req.ClientMsgID)
+			if qErr == nil {
+				return existingResp(existing), nil
+			}
+			return nil, mapSendErr(qErr)
+		}
 		s.o.Logger.Error("send message failed", slog.Int64("conversationId", int64(convID)), slog.Any("error", err))
 		return nil, mapSendErr(err)
 	}
@@ -48,16 +60,36 @@ func (s *Service) SendMessage(ctx context.Context, req *pb.SendMessageReq) (*pb.
 	return resp, nil
 }
 
+// errDuplicateMessage signals a concurrent insert of the same clientMsgId; the
+// caller rolls back and re-reads the committed row outside the transaction
+// snapshot (review P2-3).
+var errDuplicateMessage = errors.New("duplicate clientMsgId")
+
+// precheckSend validates conversation state and external relations without
+// holding a database lock.
+func (s *Service) precheckSend(ctx context.Context, convID, senderID uint64) error {
+	conv, err := s.o.Store.GetConversation(ctx, convID)
+	if err != nil {
+		return s.storeErr("get conversation", err, errno.ConversationNotFound)
+	}
+	if conv.Status != model.ConversationNormal {
+		return errno.New(errno.ConversationNotFound, "会话已解散")
+	}
+	return s.checkSendRelation(ctx, s.o.Store, conv, senderID)
+}
+
 func (s *Service) sendInTx(ctx context.Context, tx model.Store, req *pb.SendMessageReq, convID, senderID uint64) (*pb.SendMessageResp, bool, error) {
 	conv, err := tx.LockConversation(ctx, convID)
 	if err != nil {
 		return nil, false, s.storeErr("lock conversation", err, errno.ConversationNotFound)
 	}
+	// Local state re-check inside the lock (review P2-2) adds defence in depth
+	// against a group service that still allows sends.
+	if conv.Status != model.ConversationNormal {
+		return nil, false, errno.New(errno.ConversationNotFound, "会话已解散")
+	}
 	if err := checkMember(ctx, tx, convID, senderID); err != nil {
 		return nil, false, s.storeErr("check member", err, 0)
-	}
-	if err := s.checkSendRelation(ctx, tx, conv, senderID); err != nil {
-		return nil, false, err
 	}
 	content, err := s.validateContent(req)
 	if err != nil {
@@ -72,15 +104,14 @@ func (s *Service) sendInTx(ctx context.Context, tx model.Store, req *pb.SendMess
 	msg := s.buildMessage(req, conv, senderID, content)
 	if err := tx.InsertMessage(ctx, msg); err != nil {
 		if errors.Is(err, model.ErrDuplicate) {
-			resp, replayErr := s.replayDuplicate(ctx, tx, senderID, req.ClientMsgID)
-			return resp, false, replayErr
+			return nil, false, errDuplicateMessage
 		}
 		return nil, false, s.storeErr("insert message", err, 0)
 	}
 	if err := s.finishSendWrite(ctx, tx, conv, msg); err != nil {
 		return nil, false, s.storeErr("finish send", err, 0)
 	}
-	return messageAck(msg), true, nil
+	return existingResp(msg), true, nil
 }
 
 func validateSendBasic(req *pb.SendMessageReq) error {
@@ -194,7 +225,12 @@ func (s *Service) replayDuplicate(ctx context.Context, tx model.Store, senderID 
 	return existingResp(existing), nil
 }
 
-func existingResp(m *model.Message) *pb.SendMessageResp { return messageAck(m) }
+func existingResp(m *model.Message) *pb.SendMessageResp {
+	resp := messageAck(m)
+	dto := toMessageDTO(m)
+	resp.Message = &dto
+	return resp
+}
 
 func messageAck(m *model.Message) *pb.SendMessageResp {
 	return &pb.SendMessageResp{
@@ -239,11 +275,23 @@ func (s *Service) finishSendWrite(ctx context.Context, tx model.Store, conv *mod
 	payload := MessageEventPayload{
 		ConversationID:   int64(conv.ID),
 		ConversationType: int32(conv.Type),
-		MemberIDs:        toInt64IDs(members),
+		MemberIDs:        fanoutMemberIDs(members),
 		Conversation:     convSummary(conv),
 		Message:          toMessageDTO(msg),
 	}
 	return s.enqueue(ctx, tx, TopicIMMessage, "message.created", strconv.FormatInt(int64(conv.ID), 10), payload)
+}
+
+// MemberFanoutThreshold bounds inline memberIds in event payloads. Larger
+// groups omit the list and the gateway pages members via ListMemberIDs, so
+// event size stays bounded by the threshold (review P2-1).
+const MemberFanoutThreshold = 200
+
+func fanoutMemberIDs(members []uint64) []int64 {
+	if len(members) > MemberFanoutThreshold {
+		return nil
+	}
+	return toInt64IDs(members)
 }
 
 func toInt64IDs(ids []uint64) []int64 {

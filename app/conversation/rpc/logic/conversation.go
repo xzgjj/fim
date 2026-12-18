@@ -57,15 +57,91 @@ func parseOffset(cursor string) (int, error) {
 func (s *Service) buildConversationItems(ctx context.Context, uid uint64, rows []model.ConversationRow) ([]imdto.ConversationDTO, error) {
 	items := make([]imdto.ConversationDTO, 0, len(rows))
 	peers := make(map[int64]*imdto.UserDTO)
+	peerIDs := make([]int64, 0, len(rows))
+	peerOf := make([]int64, len(rows))
 	for i := range rows {
 		row := &rows[i]
-		dto := conversationDTO(row)
+		items = append(items, conversationDTO(row))
 		if row.Type == model.TypeSingle {
-			dto.Peer = s.resolvePeer(ctx, uid, row.ID, peers)
+			if peerID, err := otherMemberID(ctx, s.o.Store, row.ID, uid); err == nil && peerID > 0 {
+				peerOf[i] = int64(peerID)
+				peerIDs = append(peerIDs, int64(peerID))
+			}
 		}
-		items = append(items, dto)
+	}
+	s.loadPeerDTOs(ctx, peerIDs, peers)
+	for i := range peerOf {
+		if peerOf[i] > 0 {
+			items[i].Peer = peers[peerOf[i]]
+		}
 	}
 	return items, nil
+}
+
+type batchUserGetter interface {
+	GetUsers(ctx context.Context, req *userpb.GetUsersReq) (*userpb.GetUsersResp, error)
+}
+
+// loadPeerDTOs resolves peers with one batch RPC when the client supports it,
+// falling back to per-peer GetUser calls otherwise (review P1-5).
+func (s *Service) batchUserDTOs(ctx context.Context, ids []int64, cache map[int64]*imdto.UserDTO) bool {
+	if s.o.Users == nil || len(ids) == 0 {
+		return true
+	}
+	batch, ok := s.o.Users.(batchUserGetter)
+	if !ok {
+		return false
+	}
+	unique := make([]int64, 0, len(ids))
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	resp, err := batch.GetUsers(ctx, &userpb.GetUsersReq{UserIDs: unique})
+	if err != nil || resp == nil {
+		s.o.Logger.Warn("batch resolve peers failed, falling back", slog.Any("error", err))
+		return false
+	}
+	for _, u := range resp.Users {
+		if u != nil {
+			cache[u.UserID] = userDTO(u)
+		}
+	}
+	return true
+}
+
+func (s *Service) loadPeerDTOs(ctx context.Context, ids []int64, cache map[int64]*imdto.UserDTO) {
+	if len(ids) == 0 || s.o.Users == nil || s.batchUserDTOs(ctx, ids, cache) {
+		return
+	}
+	for _, id := range ids {
+		s.loadPeerDTO(ctx, id, cache)
+	}
+}
+
+func (s *Service) loadPeerDTO(ctx context.Context, id int64, cache map[int64]*imdto.UserDTO) {
+	if _, ok := cache[id]; ok {
+		return
+	}
+	resp, err := s.o.Users.GetUser(ctx, &userpb.GetUserReq{UserID: id})
+	if err != nil || resp == nil || resp.User == nil {
+		if err != nil {
+			s.o.Logger.Warn("resolve peer failed", slog.Int64("peerId", id), slog.Any("error", err))
+		}
+		cache[id] = nil
+		return
+	}
+	cache[id] = userDTO(resp.User)
+}
+
+func userDTO(u *userpb.UserDTO) *imdto.UserDTO {
+	return &imdto.UserDTO{
+		UserID: u.UserID, Account: u.Account, Nickname: u.Nickname,
+		AvatarFileID: u.AvatarFileID, Signature: u.Signature, Gender: u.Gender,
+	}
 }
 
 func conversationDTO(row *model.ConversationRow) imdto.ConversationDTO {

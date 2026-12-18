@@ -113,7 +113,7 @@ type Translator struct {
 func (t *Translator) Translate(ctx context.Context, topic string, ev *Envelope) ([]Action, error) {
 	switch topic {
 	case TopicMessage:
-		return t.translateMessage(ev)
+		return t.translateMessage(ctx, ev)
 	case TopicConversation:
 		return t.translateConversation(ev)
 	case TopicAuth:
@@ -129,13 +129,20 @@ func (t *Translator) Translate(ctx context.Context, topic string, ev *Envelope) 
 	}
 }
 
-func (t *Translator) translateMessage(ev *Envelope) ([]Action, error) {
+func (t *Translator) translateMessage(ctx context.Context, ev *Envelope) ([]Action, error) {
 	if ev.EventType != "message.created" {
 		return nil, nil
 	}
 	var p MessageCreatedPayload
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return nil, err
+	}
+	if len(p.MemberIDs) == 0 && t.GroupMembers != nil && p.ConversationID > 0 {
+		ids, err := t.GroupMembers(ctx, 0, p.ConversationID)
+		if err != nil {
+			return nil, err
+		}
+		p.MemberIDs = ids
 	}
 	pushFrame, err := wsproto.Encode(wsproto.CmdMsgPush, "", map[string]any{"message": p.Message})
 	if err != nil {

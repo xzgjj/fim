@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 
 	"fim/app/conversation/rpc/model"
 	"fim/app/conversation/rpc/pb"
@@ -45,13 +46,35 @@ func (s *Service) SyncMessages(ctx context.Context, req *pb.SyncMessagesReq) (*p
 	if len(req.Items) > s.o.Limits.SyncMaxConvs {
 		return nil, errno.New(errno.InvalidParam, "同步会话数超过上限")
 	}
-	results := make([]pb.SyncResult, 0, len(req.Items))
-	for _, item := range req.Items {
-		res, err := s.syncOne(ctx, uint64(req.UserID), item)
-		if err != nil {
-			return nil, err
+	resultsByIndex := make([]pb.SyncResult, len(req.Items))
+	okByIndex := make([]bool, len(req.Items))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for i := range req.Items {
+		item := req.Items[i]
+		if item.ConversationID <= 0 || item.AfterSeq < 0 {
+			return nil, errno.New(errno.InvalidParam, "同步项无效")
 		}
-		results = append(results, res)
+		wg.Add(1)
+		go func(idx int, it pb.SyncItem) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			res, err := s.syncOne(ctx, uint64(req.UserID), it)
+			if err != nil {
+				s.o.Logger.Warn("sync conversation skipped", slog.Int64("conversationId", it.ConversationID), slog.Any("error", err))
+				return
+			}
+			resultsByIndex[idx] = res
+			okByIndex[idx] = true
+		}(i, item)
+	}
+	wg.Wait()
+	results := make([]pb.SyncResult, 0, len(req.Items))
+	for i := range resultsByIndex {
+		if okByIndex[i] {
+			results = append(results, resultsByIndex[i])
+		}
 	}
 	return &pb.SyncMessagesResp{Results: results}, nil
 }

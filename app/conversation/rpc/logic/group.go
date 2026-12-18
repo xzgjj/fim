@@ -287,7 +287,7 @@ func (s *Service) writeSystemMessage(ctx context.Context, tx model.Store, conv *
 	conv.LastSeq, conv.LastMessageID, conv.LastMessageAt = msg.Seq, msg.ID, msg.CreatedAt
 	payload := MessageEventPayload{
 		ConversationID: int64(conv.ID), ConversationType: int32(conv.Type),
-		MemberIDs: toInt64IDs(members), Conversation: convSummary(conv), Message: toMessageDTO(msg),
+		MemberIDs: fanoutMemberIDs(members), Conversation: convSummary(conv), Message: toMessageDTO(msg),
 	}
 	if err := s.enqueue(ctx, tx, TopicIMMessage, "message.created", strconv.FormatInt(int64(conv.ID), 10), payload); err != nil {
 		return nil, err

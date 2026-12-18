@@ -378,8 +378,12 @@ func assertMessageSync(t *testing.T, svc *logic.Service, st *memStore, cache *fa
 	require(t, sync3.Results[0].LastSeq == 12, "sync should use cached lastSeq, got %d", sync3.Results[0].LastSeq)
 	_, err = svc.SyncMessages(ctx, &convpb.SyncMessagesReq{UserID: 1, Items: []convpb.SyncItem{{ConversationID: 10}, {ConversationID: 11}, {ConversationID: 12}}})
 	wantCode(t, err, errno.InvalidParam)
-	_, err = svc.SyncMessages(ctx, &convpb.SyncMessagesReq{UserID: 3, Items: []convpb.SyncItem{{ConversationID: 10}}})
-	wantCode(t, err, errno.NotConversationMember)
+	// Per-conversation sync failures are tolerated and omitted (review P2-5).
+	partial, err := svc.SyncMessages(ctx, &convpb.SyncMessagesReq{UserID: 3, Items: []convpb.SyncItem{
+		{ConversationID: 10}, {ConversationID: 13},
+	}})
+	require(t, err == nil && len(partial.Results) == 1 && partial.Results[0].ConversationID == 13,
+		"sync should skip forbidden conversation: %+v err=%v", partial, err)
 }
 
 func assertGetMessage(t *testing.T, svc *logic.Service, id int64) {
@@ -397,6 +401,7 @@ func TestListMessagesAndSync(t *testing.T) {
 	seedSingle(st, 10, 1, 2, 0, clock.Now())
 	seedSingle(st, 11, 1, 2, 0, clock.Now())
 	seedSingle(st, 12, 1, 2, 0, clock.Now())
+	seedSingle(st, 13, 3, 4, 0, clock.Now())
 	sendFourMessages(t, svc)
 	assertMessagePages(t, svc)
 	page, _ := svc.ListMessages(ctx, &convpb.ListMessagesReq{UserID: 1, ConversationID: 10, Limit: 1})

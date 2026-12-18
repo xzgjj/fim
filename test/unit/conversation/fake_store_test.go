@@ -76,6 +76,8 @@ func (s *memStore) Transaction(ctx context.Context, fn func(tx model.Store) erro
 }
 
 func (s *memStore) LockConversation(_ context.Context, id uint64) (*model.Conversation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	c, ok := s.convs[id]
 	if !ok {
 		return nil, model.ErrNotFound
@@ -167,6 +169,8 @@ func (s *memStore) ListMemberIDsPage(_ context.Context, convID, cursor uint64, l
 }
 
 func (s *memStore) GetMember(_ context.Context, convID, userID uint64) (*model.ConversationMember, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	m, ok := s.members[memberKey2(convID, userID)]
 	if !ok {
 		return nil, model.ErrNotFound
@@ -180,6 +184,8 @@ func (s *memStore) LockMember(ctx context.Context, convID, userID uint64) (*mode
 }
 
 func (s *memStore) ActiveMemberIDs(_ context.Context, convID uint64) ([]uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var ids []uint64
 	for _, m := range s.members {
 		if m.ConversationID == convID && m.Status == model.MemberActive {
