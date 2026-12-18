@@ -320,15 +320,25 @@ func (t *Translator) translateGroup(ctx context.Context, ev *Envelope) ([]Action
 	}
 	groupID := int64Field(payload, "groupId")
 	convID := int64Field(payload, "conversationId")
-	recipients := int64Slice(payload["memberIds"])
-	if len(recipients) == 0 && t.GroupMembers != nil && groupID > 0 && ev.EventType != "group.join.rejected" {
-		ids, err := t.GroupMembers(ctx, groupID, convID)
-		if err != nil {
-			return nil, err
+	var recipients []int64
+	switch ev.EventType {
+	case "group.join.applied":
+		// Join applications carry the applicant's message, so only owners/admins
+		// may receive them; never fall back to the full member list in large groups.
+		recipients = int64Slice(payload["managerIds"])
+	case "group.join.rejected":
+		recipients = append(recipients, int64Field(payload, "targetId"), int64Field(payload, "userId"))
+	default:
+		recipients = int64Slice(payload["memberIds"])
+		if len(recipients) == 0 && t.GroupMembers != nil && groupID > 0 {
+			ids, err := t.GroupMembers(ctx, groupID, convID)
+			if err != nil {
+				return nil, err
+			}
+			recipients = ids
 		}
-		recipients = ids
+		recipients = append(recipients, int64Field(payload, "targetId"), int64Field(payload, "userId"))
 	}
-	recipients = append(recipients, int64Field(payload, "targetId"), int64Field(payload, "userId"))
 	frame, err := wsproto.Encode(wsproto.CmdGroupNotify, "", map[string]any{
 		"groupId": groupID, "eventType": ev.EventType, "data": payload,
 	})

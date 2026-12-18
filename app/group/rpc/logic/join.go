@@ -104,6 +104,7 @@ func (s *Service) createJoinRequest(ctx context.Context, tx model.Store, info *m
 	}
 	if err := s.emit(ctx, tx, EventJoinApplied, info, map[string]any{
 		"operatorId": userID, "userId": userID, "requestId": int64(row.ID), "message": message,
+		"managerIds": managerIDs,
 	}, managerIDs); err != nil {
 		return 0, err
 	}

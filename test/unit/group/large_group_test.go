@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"fim/app/group/rpc/logic"
+	"fim/app/group/rpc/model"
 	groupb "fim/app/group/rpc/pb"
 )
 
@@ -83,4 +84,24 @@ func TestInviteAndList500MemberGroup(t *testing.T) {
 	gFine(t, err, "list 500 members")
 	gAssert(t, len(listed.Items) == 500 && !listed.HasMore, "listed=%d hasMore=%v", len(listed.Items), listed.HasMore)
 	assertBatchSizes(t, h.users.batchSizes, []int{200, 200, 100})
+}
+
+func TestLargeGroupJoinAppliedCarriesManagersOnly(t *testing.T) {
+	h := newLargeHarness(t, 202)
+	created, err := h.svc.CreateGroup(t.Context(), &groupb.CreateGroupReq{
+		OwnerID: 1, Name: "大群申请", MemberIDs: idRange(2, 201),
+	})
+	gFine(t, err, "create large group")
+	groupID := uint64(created.Group.GroupID)
+	h.store.members[mkey(groupID, 2)].Role = model.RoleAdmin
+	_, err = h.svc.ApplyJoin(t.Context(), &groupb.ApplyJoinReq{UserID: 202, GroupID: int64(groupID), Message: "申请附言"})
+	gFine(t, err, "apply to large group")
+	ev := h.store.events[len(h.store.events)-1]
+	gAssert(t, ev.EventType == logic.EventJoinApplied, "eventType=%s", ev.EventType)
+	payload, ok := ev.Payload.(map[string]any)
+	gAssert(t, ok, "payload type=%T", ev.Payload)
+	managers, ok := payload["managerIds"].([]int64)
+	gAssert(t, ok && len(managers) == 2 && managers[0] == 1 && managers[1] == 2, "managerIds=%v", payload["managerIds"])
+	_, leaked := payload["memberIds"]
+	gAssert(t, !leaked, "large group event must omit memberIds")
 }
