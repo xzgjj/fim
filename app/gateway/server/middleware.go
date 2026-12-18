@@ -56,10 +56,18 @@ func (a *App) originAllowed(origin string) bool {
 	return false
 }
 
+// uploadBodyOverhead is the multipart envelope allowance on top of
+// file.max_size for POST /api/v1/files/upload.
+const uploadBodyOverhead = 64 * 1024
+
 // bodyLimit rejects bodies over http.max_body_bytes (10002) and caps reads.
+// The file upload route uses file.max_size plus multipart overhead instead.
 func (a *App) bodyLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		limit := a.cfg.HTTP.MaxBodyBytes
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/files/upload" && a.cfg.File.MaxSize > 0 {
+			limit = a.cfg.File.MaxSize + uploadBodyOverhead
+		}
 		if limit > 0 {
 			if r.ContentLength > limit {
 				response.Write(w, r, nil, errno.New(errno.PayloadTooLarge, ""))

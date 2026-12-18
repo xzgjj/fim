@@ -47,24 +47,25 @@ func testGatewayConfig() config.Config {
 }
 
 type fakeConvClient struct {
-	lastSend     *convpb.SendMessageReq
-	lastSync     *convpb.SyncMessagesReq
-	lastRead     *convpb.MarkReadReq
-	lastPin      *convpb.PinConversationReq
-	lastRecall   *convpb.RecallMessageReq
-	lastGet      *convpb.GetMessageReq
-	lastListMsg  *convpb.ListMessagesReq
-	lastDelete   *convpb.DeleteConversationReq
-	sendErr      error
-	listErr      error
-	syncErr      error
-	readErr      error
-	pinErr       error
-	recallErr    error
-	getErr       error
-	deleteErr    error
-	message      *imdto.MessageDTO
-	syncMessages []imdto.MessageDTO
+	lastSend       *convpb.SendMessageReq
+	lastSync       *convpb.SyncMessagesReq
+	lastRead       *convpb.MarkReadReq
+	lastPin        *convpb.PinConversationReq
+	lastRecall     *convpb.RecallMessageReq
+	lastGet        *convpb.GetMessageReq
+	lastCallRecord *convpb.AppendCallRecordReq
+	lastListMsg    *convpb.ListMessagesReq
+	lastDelete     *convpb.DeleteConversationReq
+	sendErr        error
+	listErr        error
+	syncErr        error
+	readErr        error
+	pinErr         error
+	recallErr      error
+	getErr         error
+	deleteErr      error
+	message        *imdto.MessageDTO
+	syncMessages   []imdto.MessageDTO
 }
 
 func (f *fakeConvClient) SendMessage(_ context.Context, req *convpb.SendMessageReq) (*convpb.SendMessageResp, error) {
@@ -148,6 +149,14 @@ func (f *fakeConvClient) GetMessage(_ context.Context, req *convpb.GetMessageReq
 		return &convpb.GetMessageResp{Message: f.message}, nil
 	}
 	return &convpb.GetMessageResp{Message: &imdto.MessageDTO{ID: req.MessageID, ConversationID: 5, Seq: 7}}, nil
+}
+
+func (f *fakeConvClient) AppendCallRecord(_ context.Context, req *convpb.AppendCallRecordReq) (*convpb.AppendCallRecordResp, error) {
+	f.lastCallRecord = req
+	if f.sendErr != nil {
+		return nil, f.sendErr
+	}
+	return &convpb.AppendCallRecordResp{MessageID: 200, Seq: 8, ConversationID: 5, CreatedAt: 1700}, nil
 }
 
 type fakePresence struct {
@@ -438,7 +447,7 @@ func TestGatewayWSHandleFrameErrors(t *testing.T) {
 	mustTrue(t, f.Cmd == wsproto.CmdError, "pin err: %+v", f)
 
 	f, data = mustOneFrame(t, h.app.HandleFrame(ctx, 1, "d1", wsFrame(t, wsproto.CmdCallInvite, "r13", map[string]any{})))
-	mustTrue(t, f.Cmd == wsproto.CmdError && data["message"] == "能力未开放", "unimplemented: %+v %v", f, data)
+	mustTrue(t, f.Cmd == wsproto.CmdError && data["code"].(float64) == float64(errno.InternalError) && data["message"] == "通话服务未接入", "call unavailable: %+v %v", f, data)
 	f, data = mustOneFrame(t, h.app.HandleFrame(ctx, 1, "d1", wsFrame(t, "bogus.cmd", "r14", map[string]any{})))
 	mustTrue(t, f.Cmd == wsproto.CmdError && data["message"] == "未知命令", "unknown: %+v %v", f, data)
 }

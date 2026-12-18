@@ -75,6 +75,9 @@ func (c *intConvClient) DeleteConversation(context.Context, *convpb.DeleteConver
 func (c *intConvClient) GetMessage(context.Context, *convpb.GetMessageReq) (*convpb.GetMessageResp, error) {
 	return &convpb.GetMessageResp{}, nil
 }
+func (c *intConvClient) AppendCallRecord(_ context.Context, req *convpb.AppendCallRecordReq) (*convpb.AppendCallRecordResp, error) {
+	return &convpb.AppendCallRecordResp{MessageID: 1, Seq: 1, ConversationID: 5}, nil
+}
 
 type intProducer struct {
 	mu   sync.Mutex

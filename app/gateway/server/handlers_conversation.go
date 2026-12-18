@@ -185,9 +185,14 @@ func (a *App) handleSendMessageREST(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
+	content, gerr := a.guardContent(r.Context(), c.userID, req.MsgType, req.Content)
+	if gerr != nil {
+		response.Write(w, r, nil, gerr)
+		return
+	}
 	ack, rpcErr := a.conv.SendMessage(r.Context(), &convpb.SendMessageReq{
 		ConversationID: convID, SenderID: c.userID, DeviceID: c.deviceID,
-		ClientMsgID: req.ClientMsgID, MsgType: req.MsgType, Content: req.Content, ReplyToID: req.ReplyToID,
+		ClientMsgID: req.ClientMsgID, MsgType: req.MsgType, Content: content, ReplyToID: req.ReplyToID,
 	})
 	if a.rpcFailed(w, r, "conversation.SendMessage", rpcErr) {
 		return

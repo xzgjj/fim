@@ -50,6 +50,12 @@ func (a *App) HandleFrame(ctx context.Context, userID int64, deviceID string, f 
 		return a.wsMsgSync(ctx, userID, f)
 	case wsproto.CmdConvPin:
 		return a.wsConvPin(ctx, userID, f)
+	case wsproto.CmdCallInvite, wsproto.CmdCallAccept, wsproto.CmdCallReject,
+		wsproto.CmdCallCand, wsproto.CmdCallHangup:
+		if a.call == nil {
+			return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InternalError, "通话服务未接入"))}
+		}
+		return a.call.HandleFrame(ctx, userID, deviceID, f)
 	default:
 		msg := "能力未开放"
 		if !wsproto.IsKnownCmd(f.Cmd) {
@@ -67,9 +73,13 @@ func (a *App) wsMsgSend(ctx context.Context, userID int64, deviceID string, f *w
 	if a.conv == nil {
 		return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InternalError, "会话服务未接入"))}
 	}
+	content, gerr := a.guardContent(ctx, userID, req.MsgType, req.Content)
+	if gerr != nil {
+		return [][]byte{wsErrFrame(f.ReqID, gerr)}
+	}
 	resp, err := a.conv.SendMessage(ctx, &convpb.SendMessageReq{
 		ConversationID: req.ConversationID, SenderID: userID, DeviceID: deviceID,
-		ClientMsgID: req.ClientMsgID, MsgType: req.MsgType, Content: req.Content, ReplyToID: req.ReplyToID,
+		ClientMsgID: req.ClientMsgID, MsgType: req.MsgType, Content: content, ReplyToID: req.ReplyToID,
 	})
 	if err != nil {
 		return [][]byte{wsErrFrame(f.ReqID, err)}

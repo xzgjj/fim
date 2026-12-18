@@ -18,6 +18,8 @@ import (
 	authclient "fim/app/auth/rpc/client"
 	convclient "fim/app/conversation/rpc/client"
 	convpb "fim/app/conversation/rpc/pb"
+	fileclient "fim/app/file/rpc/client"
+	"fim/app/gateway/call"
 	"fim/app/gateway/config"
 	gatewaycfg "fim/app/gateway/config"
 	"fim/app/gateway/hub"
@@ -88,6 +90,32 @@ func main() {
 
 type friendAdapter struct{ users *userclient.Client }
 
+// friendCheckerAdapter implements call.FriendChecker: friends and no block in
+// either direction.
+type friendCheckerAdapter struct{ users *userclient.Client }
+
+func (a friendCheckerAdapter) CanCall(ctx context.Context, callerID, calleeID int64) (bool, error) {
+	resp, err := a.users.ListFriendIDs(ctx, &userpb.ListFriendIDsReq{UserID: callerID})
+	if err != nil {
+		return false, err
+	}
+	found := false
+	for _, id := range resp.UserIDs {
+		if id == calleeID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return false, nil
+	}
+	blocked, err := a.users.IsBlocked(ctx, &userpb.IsBlockedReq{UserID: callerID, OtherID: calleeID})
+	if err != nil {
+		return false, err
+	}
+	return !blocked.Blocked, nil
+}
+
 func (a friendAdapter) ListFriendIDs(ctx context.Context, userID int64) ([]int64, error) {
 	resp, err := a.users.ListFriendIDs(ctx, &userpb.ListFriendIDsReq{UserID: userID})
 	if err != nil {
@@ -152,6 +180,46 @@ func (a pushConsumerAdapter) Commit(ctx context.Context, m push.Message) error {
 }
 func (a pushConsumerAdapter) Close() error { return a.c.Close() }
 
+type gatewayClients struct {
+	rdb      *redis.Client
+	auth     *authclient.Client
+	user     *userclient.Client
+	conv     *convclient.Client
+	group    *groupclient.Client
+	file     *fileclient.Client
+	producer *pkgkafka.Producer
+}
+
+func initGatewayClients(cfg config.Config, addClose func(func())) (*gatewayClients, error) {
+	out := &gatewayClients{}
+	out.rdb = redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB})
+	addClose(func() { _ = out.rdb.Close() })
+	var err error
+	if out.auth, err = authclient.New(cfg.AuthRPC.Endpoints, cfg.AuthRPC.Timeout); err != nil {
+		return nil, err
+	}
+	addClose(func() { _ = out.auth.Close() })
+	if out.user, err = userclient.New(cfg.UserRPC.Endpoints, cfg.UserRPC.Timeout); err != nil {
+		return nil, err
+	}
+	addClose(func() { _ = out.user.Close() })
+	if out.conv, err = convclient.New(cfg.ConversationRPC.Endpoints, cfg.ConversationRPC.Timeout); err != nil {
+		return nil, err
+	}
+	addClose(func() { _ = out.conv.Close() })
+	if out.group, err = groupclient.New(cfg.GroupRPC.Endpoints, cfg.GroupRPC.Timeout); err != nil {
+		return nil, err
+	}
+	addClose(func() { _ = out.group.Close() })
+	if out.file, err = fileclient.New(cfg.FileRPC.Endpoints, cfg.FileRPC.Timeout); err != nil {
+		return nil, err
+	}
+	addClose(func() { _ = out.file.Close() })
+	out.producer = pkgkafka.NewProducer(cfg.Kafka.Brokers)
+	addClose(func() { _ = out.producer.Close() })
+	return out, nil
+}
+
 func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, func(), error) {
 	var closers []func()
 	addClose := func(fn func()) { closers = append(closers, fn) }
@@ -169,30 +237,17 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	if err != nil {
 		return fail(err)
 	}
-	rdb := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB})
-	addClose(func() { _ = rdb.Close() })
-	authCli, err := authclient.New(cfg.AuthRPC.Endpoints, cfg.AuthRPC.Timeout)
+	clients, err := initGatewayClients(cfg, addClose)
 	if err != nil {
 		return fail(err)
 	}
-	addClose(func() { _ = authCli.Close() })
-	userCli, err := userclient.New(cfg.UserRPC.Endpoints, cfg.UserRPC.Timeout)
-	if err != nil {
-		return fail(err)
-	}
-	addClose(func() { _ = userCli.Close() })
-	convCli, err := convclient.New(cfg.ConversationRPC.Endpoints, cfg.ConversationRPC.Timeout)
-	if err != nil {
-		return fail(err)
-	}
-	addClose(func() { _ = convCli.Close() })
-	groupCli, err := groupclient.New(cfg.GroupRPC.Endpoints, cfg.GroupRPC.Timeout)
-	if err != nil {
-		return fail(err)
-	}
-	addClose(func() { _ = groupCli.Close() })
-	kProducer := pkgkafka.NewProducer(cfg.Kafka.Brokers)
-	addClose(func() { _ = kProducer.Close() })
+	rdb := clients.rdb
+	authCli := clients.auth
+	userCli := clients.user
+	convCli := clients.conv
+	groupCli := clients.group
+	fileCli := clients.file
+	kProducer := clients.producer
 
 	producer := pushProducerAdapter{p: kProducer}
 	friends := friendAdapter{users: userCli}
@@ -226,6 +281,13 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 		SelfID: cfg.WS.InstanceID, Redis: rdb, Hub: wsHub, Peers: peers,
 		ScanCount: cfg.Push.ScanCount, Timeout: cfg.Kafka.Consumer.Timeout, Logger: logger,
 	}
+	callSvc, err := call.New(call.Options{
+		Redis: rdb, Router: router, Friends: friendCheckerAdapter{users: userCli},
+		Conv: convCli, Config: cfg.Call, Logger: logger,
+	})
+	if err != nil {
+		return fail(err)
+	}
 	loop, err := push.NewConsumerLoop(push.ConsumerOptions{
 		Broker: pushConsumerAdapter{c: kConsumer}, Producer: producer,
 		Translator: &push.Translator{
@@ -242,7 +304,8 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	}
 	app, err := server.New(server.Options{
 		Config: cfg, Redis: rdb, Auth: authCli, Users: userCli,
-		Conv: convCli, Group: groupCli, Presence: presenceAdapter{presence: presence, friends: friends},
+		Conv: convCli, Group: groupCli, File: fileCli, Call: callSvc,
+		Presence:  presenceAdapter{presence: presence, friends: friends},
 		PublicKey: pub, Logger: logger, Limiter: limiter, WSHandler: wsHub,
 	})
 	if err != nil {
@@ -252,6 +315,7 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	bg := lifecycle.New(context.Background(), logger)
 	addClose(func() { bg.Stop(5 * time.Second) })
 	bg.Go("push consumer loop", func(ctx context.Context) { loop.Run(ctx) })
+	bg.Go("call sweep", func(ctx context.Context) { callSvc.Run(ctx) })
 	pushSrv, rpcErr := rpcboot.NewServer(rpcboot.ServerConfig{
 		Name: cfg.Name + "-push", ListenOn: cfg.GatewayRPC.ListenOn,
 		Timeout: cfg.GatewayRPC.Timeout.Milliseconds(),

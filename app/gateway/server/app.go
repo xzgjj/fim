@@ -26,6 +26,8 @@ type App struct {
 	users     UserClient
 	conv      ConversationClient
 	group     GroupClient
+	file      FileClient
+	call      CallSignaler
 	presence  PresenceQuerier
 	pubKey    *rsa.PublicKey
 	logger    *slog.Logger
@@ -57,7 +59,7 @@ func New(opts Options) (*App, error) {
 	}
 	return &App{
 		cfg: opts.Config, rdb: opts.Redis, auth: opts.Auth, users: opts.Users,
-		conv: opts.Conv, group: opts.Group, presence: opts.Presence, pubKey: opts.PublicKey,
+		conv: opts.Conv, group: opts.Group, file: opts.File, call: opts.Call, presence: opts.Presence, pubKey: opts.PublicKey,
 		logger: opts.Logger, limiter: opts.Limiter, now: opts.Now,
 		wsHandler: opts.WSHandler,
 	}, nil
@@ -115,6 +117,10 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodDelete, "/api/v1/conversations/{id}", true, a.handleDeleteConversation},
 		{http.MethodPost, "/api/v1/messages/{id}/recall", true, a.handleRecallMessageREST},
 		{http.MethodGet, "/api/v1/messages/{id}", true, a.handleGetMessageREST},
+		{http.MethodPost, "/api/v1/files/upload", true, a.handleUploadFile},
+		{http.MethodGet, "/api/v1/files/{id}", true, a.handleGetFile},
+		{http.MethodDelete, "/api/v1/files/{id}", true, a.handleDeleteFile},
+		{http.MethodGet, "/api/v1/call/ice", true, a.handleCallICE},
 	}
 	if a.wsHandler != nil {
 		routes = append(routes, routeEntry{http.MethodGet, "/ws", false, a.wsHandler.ServeHTTP})
