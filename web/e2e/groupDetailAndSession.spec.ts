@@ -65,7 +65,7 @@ test("同账号同设备重复登录返回 30009", async ({ browser }) => {
   await context.close();
 });
 
-test("窄视口 825px 下聊天区仍为三列布局，消息气泡不被压缩成一字一行", async ({ browser }) => {
+test("窄视口与页面缩放时聊天区保持三列，自己发送的短消息不被压成一字一行", async ({ browser }) => {
   const backend = new MockBackend();
   const context = await browser.newContext();
   await backend.install(context);
@@ -76,30 +76,57 @@ test("窄视口 825px 下聊天区仍为三列布局，消息气泡不被压缩�
   await expect(page.getByTestId("chat-header-title")).toHaveText("Bob");
   await sendMessage(page, "窄屏布局回归消息");
   await expect(exactText(page, "窄屏布局回归消息")).toBeVisible();
-  const metrics = await page.evaluate(() => {
-    const list = document.querySelector('[data-testid="message-list"]') as HTMLElement | null;
-    const row = document.querySelector(".message-row.self") as HTMLElement | null;
-    const bubble = row?.querySelector(".message-bubble") as HTMLElement | null;
-    const listRect = list?.getBoundingClientRect();
-    const rowRect = row?.getBoundingClientRect();
-    const bubbleRect = bubble?.getBoundingClientRect();
-    return {
-      listWidth: listRect?.width ?? 0,
-      listTop: listRect?.top ?? 0,
-      rowWidth: rowRect?.width ?? 0,
-      rowTop: rowRect?.top ?? 0,
-      bubbleWidth: bubbleRect?.width ?? 0,
-      bubbleHeight: bubbleRect?.height ?? 0
-    };
-  });
-  expect(metrics.listWidth).toBeGreaterThan(300);
-  expect(metrics.rowWidth).toBeGreaterThan(250);
-  expect(metrics.bubbleWidth).toBeGreaterThan(60);
-  // 单行消息气泡不应再被压成竖排（高度远小于文字宽度）
-  expect(metrics.bubbleHeight).toBeLessThan(metrics.bubbleWidth);
-  // 聊天区与会话列表同一行，而不是被挤到第二行
-  expect(metrics.rowTop - metrics.listTop).toBeLessThan(80);
+  await sendMessage(page, "hi");
+  await expect(exactText(page, "hi").last()).toBeVisible();
 
+  const measure = () =>
+    page.evaluate(() => {
+      const list = document.querySelector('[data-testid="message-list"]') as HTMLElement | null;
+      const selfRows = [...document.querySelectorAll(".message-row.self")];
+      const row = selfRows[selfRows.length - 1] as HTMLElement | undefined;
+      const bubble = row?.querySelector(".message-bubble") as HTMLElement | null;
+      const listRect = list?.getBoundingClientRect();
+      const chatMainRect = document.querySelector(".chat-main")?.getBoundingClientRect();
+      const paneRect = document.querySelector(".conversation-pane")?.getBoundingClientRect();
+      const rowRect = row?.getBoundingClientRect();
+      const bubbleRect = bubble?.getBoundingClientRect();
+      return {
+        listWidth: listRect?.width ?? 0,
+        chatMainWidth: chatMainRect?.width ?? 0,
+        chatMainTop: chatMainRect?.top ?? 0,
+        paneTop: paneRect?.top ?? 0,
+        rowWidth: rowRect?.width ?? 0,
+        bubbleText: bubble?.textContent ?? "",
+        bubbleWidth: bubbleRect?.width ?? 0,
+        bubbleHeight: bubbleRect?.height ?? 0
+      };
+    });
+
+  const metrics = await measure();
+  expect(metrics.listWidth).toBeGreaterThan(300);
+  expect(metrics.chatMainWidth).toBeGreaterThan(250);
+  expect(metrics.rowWidth).toBeGreaterThan(250);
+  expect(metrics.bubbleText).toBe("hi");
+  // 自己发送的短消息必须单行显示：高度应为一行的行高加内边距，而不是被压成两行
+  expect(metrics.bubbleWidth).toBeGreaterThan(20);
+  expect(metrics.bubbleHeight).toBeLessThan(45);
+  // 聊天区与会话列表同一行，而不是被挤到第二行
+  expect(Math.abs(metrics.chatMainTop - metrics.paneTop)).toBeLessThan(5);
+
+  // 模拟浏览器放大（125% / 150% 等效视口宽度）后布局仍正常
+  for (const width of [660, 550]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(300);
+    const zoomed = await measure();
+    expect(zoomed.listWidth).toBeGreaterThan(150);
+    expect(zoomed.chatMainWidth).toBeGreaterThan(120);
+    expect(zoomed.bubbleText).toBe("hi");
+    expect(zoomed.bubbleWidth).toBeGreaterThan(20);
+    expect(zoomed.bubbleHeight).toBeLessThan(45);
+    expect(Math.abs(zoomed.chatMainTop - zoomed.paneTop)).toBeLessThan(5);
+  }
+
+  await page.setViewportSize({ width: 825, height: 900 });
   await page.goto("/contacts");
   await expect(page.getByTestId("contacts-view")).toBeVisible();
   const contactsPanelWidth = await page.evaluate(
