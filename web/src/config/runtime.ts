@@ -70,6 +70,24 @@ export interface RuntimeConfig {
     /** [需实测/查询硬件手册后填写] member count above which events omit memberIds */
     broadcastThreshold: number;
   };
+  file: {
+    /** [需实测/查询硬件手册后填写] local pre-check max upload size in bytes; mirrors server file.max_size */
+    maxSize: number;
+    /** [需实测/查询硬件手册后填写] signed URL TTL hint in ms; mirrors server file.url_ttl */
+    urlTtl: number;
+  };
+  voice: {
+    /** [需实测/查询硬件手册后填写] max recording duration in seconds; mirrors server voice.max_duration */
+    maxDuration: number;
+  };
+  call: {
+    /** [需实测/查询硬件手册后填写] ring timeout in ms; mirrors server call.ring_timeout */
+    ringTimeout: number;
+    /** [需实测/查询硬件手册后填写] TURN credential TTL in ms; mirrors server call.turn_credential_ttl */
+    turnCredentialTtl: number;
+    /** [需实测/查询硬件手册后填写] how long a failed/disconnected ICE state may linger before hanging up */
+    iceDisconnectTimeout: number;
+  };
 }
 
 export type RuntimeOverrides = {
@@ -120,6 +138,18 @@ const DEFAULTS: RuntimeConfig = {
     noticeMaxLen: 500, // [需实测/查询硬件手册后填写]
     nameMaxLen: 30, // [需实测/查询硬件手册后填写]
     broadcastThreshold: 200 // [需实测/查询硬件手册后填写]
+  },
+  file: {
+    maxSize: 50 * 1024 * 1024, // [需实测/查询硬件手册后填写]
+    urlTtl: 5 * 60 * 1000 // [需实测/查询硬件手册后填写]
+  },
+  voice: {
+    maxDuration: 60 // [需实测/查询硬件手册后填写]
+  },
+  call: {
+    ringTimeout: 30 * 1000, // [需实测/查询硬件手册后填写]
+    turnCredentialTtl: 10 * 60 * 1000, // [需实测/查询硬件手册后填写]
+    iceDisconnectTimeout: 5 * 1000 // [需实测/查询硬件手册后填写]
   }
 };
 
@@ -133,7 +163,10 @@ function cloneConfig(cfg: RuntimeConfig): RuntimeConfig {
     conv: { ...cfg.conv },
     search: { ...cfg.search },
     page: { ...cfg.page },
-    group: { ...cfg.group }
+    group: { ...cfg.group },
+    file: { ...cfg.file },
+    voice: { ...cfg.voice },
+    call: { ...cfg.call }
   };
 }
 
@@ -163,6 +196,9 @@ function applyOverrides(patch: unknown): void {
   if (source.search) mergeSection(runtime.search, source.search);
   if (source.page) mergeSection(runtime.page, source.page);
   if (source.group) mergeSection(runtime.group, source.group);
+  if (source.file) mergeSection(runtime.file, source.file);
+  if (source.voice) mergeSection(runtime.voice, source.voice);
+  if (source.call) mergeSection(runtime.call, source.call);
 }
 
 function applySnakeSections(source: Record<string, unknown>): void {
@@ -208,6 +244,26 @@ function applySnakeSections(source: Record<string, unknown>): void {
     if (typeof conv.history_page_size === "number") runtime.conv.historyPageSize = conv.history_page_size;
     if (typeof conv.sync_max_per_conv === "number") runtime.conv.syncMaxPerConv = conv.sync_max_per_conv;
     if (typeof conv.sync_max_convs === "number") runtime.conv.syncMaxConvs = conv.sync_max_convs;
+  }
+  applyMediaSnakeSections(source);
+}
+
+function applyMediaSnakeSections(source: Record<string, unknown>): void {
+  const file = source.file as Record<string, unknown> | undefined;
+  if (file) {
+    if (typeof file.max_size === "number") runtime.file.maxSize = file.max_size;
+    if (typeof file.url_ttl === "number") runtime.file.urlTtl = file.url_ttl;
+  }
+  const voice = source.voice as Record<string, unknown> | undefined;
+  if (voice && typeof voice.max_duration === "number") runtime.voice.maxDuration = voice.max_duration;
+  const call = source.call as Record<string, unknown> | undefined;
+  if (!call) return;
+  if (typeof call.ring_timeout === "number") runtime.call.ringTimeout = call.ring_timeout;
+  if (typeof call.turn_credential_ttl === "number") {
+    runtime.call.turnCredentialTtl = call.turn_credential_ttl;
+  }
+  if (typeof call.ice_disconnect_timeout === "number") {
+    runtime.call.iceDisconnectTimeout = call.ice_disconnect_timeout;
   }
 }
 

@@ -18,6 +18,8 @@ const emit = defineEmits<{
   (e: "load-more"): void;
   (e: "retry", clientMsgId: string): void;
   (e: "recall", messageId: number): void;
+  (e: "cancel-upload", clientMsgId: string): void;
+  (e: "reply", messageId: number): void;
 }>();
 
 const scroller = ref<HTMLElement | null>(null);
@@ -42,6 +44,13 @@ const visibleMessages = computed(() =>
 );
 const topSpacer = computed(() => startIndex.value * rowHeight.value);
 const bottomSpacer = computed(() => Math.max(0, props.messages.length - endIndex.value) * rowHeight.value);
+const quotedById = computed(() => {
+  const map = new Map<number, LocalMessage>();
+  for (const msg of props.messages) {
+    if (msg.id > 0) map.set(msg.id, msg);
+  }
+  return map;
+});
 
 function onScroll(): void {
   const el = scroller.value;
@@ -97,8 +106,11 @@ watch(
         :message="msg"
         :self-id="selfId"
         :peer-read-seq="peerReadSeq"
+        :quoted-message="quotedById.get(msg.replyToId ?? 0)"
         @retry="emit('retry', $event)"
         @recall="emit('recall', $event)"
+        @cancel-upload="emit('cancel-upload', $event)"
+        @reply="emit('reply', $event)"
       />
     </div>
     <div v-if="bottomSpacer > 0" class="virtual-spacer" :style="{ height: `${bottomSpacer}px` }" />

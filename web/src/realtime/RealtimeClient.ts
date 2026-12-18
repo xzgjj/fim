@@ -97,6 +97,7 @@ export class RealtimeClient {
   private generation = 0;
   private connState: ConnectionState = "idle";
   private readonly listeners = new Map<string, Set<(data: Record<string, unknown>, frame: Frame) => void>>();
+  private readonly callFrameListeners = new Set<(cmd: string, data: Record<string, unknown>, frame: Frame) => void>();
 
   constructor(private readonly deps: RealtimeDeps) {}
 
@@ -231,6 +232,24 @@ export class RealtimeClient {
     };
   }
 
+  /** Subscribes to inbound call.* frames; CallManager owns the actual call state. */
+  onCallFrame(listener: (cmd: string, data: Record<string, unknown>, frame: Frame) => void): () => void {
+    this.callFrameListeners.add(listener);
+    return () => {
+      this.callFrameListeners.delete(listener);
+    };
+  }
+
+  private emitCallFrame(cmd: string, data: Record<string, unknown>, frame: Frame): void {
+    for (const listener of this.callFrameListeners) {
+      try {
+        listener(cmd, data, frame);
+      } catch (err) {
+        this.deps.logger?.warn("call frame listener failed", err);
+      }
+    }
+  }
+
   private emit(cmd: string, data: Record<string, unknown>, frame: Frame): void {
     const set = this.listeners.get(cmd);
     if (!set) return;
@@ -268,7 +287,9 @@ export class RealtimeClient {
     }
     if (frame.reqId) this.settlePending(frame);
     if (frame.cmd === Cmd.msgAck) return;
-    this.emit(frame.cmd, dataRecord(frame), frame);
+    const data = dataRecord(frame);
+    this.emit(frame.cmd, data, frame);
+    if (frame.cmd.startsWith("call.")) this.emitCallFrame(frame.cmd, data, frame);
     this.deps.onFrame?.(frame);
   }
 

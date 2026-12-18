@@ -33,6 +33,85 @@ interface Conn {
   alive: boolean;
 }
 
+interface StoredFile {
+  fileId: number;
+  uploaderId: number;
+  name: string;
+  size: number;
+  mime: string;
+  category: number;
+}
+
+interface StoredCall {
+  callId: string;
+  callerId: number;
+  calleeId: number;
+  media: "audio" | "video";
+  sdp: string;
+  state: "ringing" | "connected";
+  acceptedAt: number;
+}
+
+interface ParsedUpload {
+  fields: Record<string, string>;
+  file?: { filename: string; mime: string; size: number };
+}
+
+function parseMultipart(buffer: Buffer, contentType: string): ParsedUpload {
+  const fields: Record<string, string> = {};
+  const boundaryMatch = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType);
+  const boundary = boundaryMatch ? `--${(boundaryMatch[1] ?? boundaryMatch[2] ?? "").trim()}` : "";
+  if (!boundary) return { fields };
+  const raw = buffer.toString("latin1");
+  let parsed: ParsedUpload = { fields };
+  for (const part of raw.split(boundary)) {
+    if (!part.includes("Content-Disposition")) continue;
+    const headerEnd = part.indexOf("\r\n\r\n");
+    if (headerEnd < 0) continue;
+    const headers = part.slice(0, headerEnd);
+    let body = part.slice(headerEnd + 4);
+    if (body.endsWith("\r\n")) body = body.slice(0, -2);
+    const nameMatch = /name="([^"]*)"/.exec(headers);
+    if (!nameMatch) continue;
+    const fileNameMatch = /filename="([^"]*)"/.exec(headers);
+    if (fileNameMatch) {
+      const mimeMatch = /content-type:\s*([^\r\n]+)/i.exec(headers);
+      parsed.file = {
+        filename: fileNameMatch[1] ?? "file",
+        mime: (mimeMatch?.[1] ?? "application/octet-stream").trim(),
+        size: Buffer.byteLength(body, "latin1")
+      };
+    } else {
+      fields[nameMatch[1]!] = body;
+    }
+  }
+  return parsed;
+}
+
+function silentWavDataUrl(): string {
+  const sampleRate = 8000;
+  const dataSize = sampleRate; // one second of 8-bit mono silence
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write("WAVEfmt ", 8, "ascii");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate, 28);
+  header.writeUInt16LE(1, 32);
+  header.writeUInt16LE(8, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(dataSize, 40);
+  const pcm = Buffer.alloc(dataSize, 128);
+  return `data:audio/wav;base64,${Buffer.concat([header, pcm]).toString("base64")}`;
+}
+
+const MOCK_IMAGE_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="#4e8df5"/></svg>'
+)}`;
+
 export interface ReceivedFrame {
   userId: number;
   cmd: string;
@@ -88,6 +167,9 @@ export class MockBackend {
     createdAt: number;
   }> = [];
   readonly blockedUsers = new Set<string>();
+  readonly files: StoredFile[] = [];
+  readonly calls = new Map<string, StoredCall>();
+  private fileSeq = 0;
   readonly groups: Array<Record<string, unknown> & { groupId: number; ownerId: number; memberIds: number[] }> = [];
   readonly groupNotices: Array<{ noticeId: number; groupId: number; publisherId: number; content: string; createdAt: number }> = [];
   readonly joinRequests: Array<{ requestId: number; groupId: number; userId: number; message: string; status: number; createdAt: number }> = [];
@@ -346,6 +428,7 @@ export class MockBackend {
     else if (cmd === "msg.read") this.handleWsRead(conn, reqId, data);
     else if (cmd === "conv.pin") this.handleWsPin(conn, reqId, data);
     else if (cmd === "msg.sync") this.handleWsSync(conn, reqId, data);
+    else if (cmd.startsWith("call.")) this.handleCallFrame(conn, cmd, data);
     else {
       this.sendToConn(conn, {
         cmd: "error",
@@ -360,9 +443,19 @@ export class MockBackend {
     const conv = this.findConversation(Number(data.conversationId ?? 100));
     if (!conv || !this.isMember(conv, conn.userId)) return;
     const clientMsgId = typeof data.clientMsgId === "string" ? data.clientMsgId : "";
+    const msgType = Number(data.msgType ?? 1);
+    let payload: Json | null = data;
+    if (msgType >= 2 && msgType <= 5) {
+      payload = this.rewriteRichContent(conn, reqId, msgType, data);
+      if (!payload) return;
+    } else if (msgType >= 6 && msgType <= 8) {
+      this.sendError(conn, reqId, 10001, "不支持客户端直接发送该类型消息");
+      return;
+    }
+    if (!payload) return;
     const attemptKey = `${conn.userId}:${clientMsgId}`;
     this.sendAttempts[attemptKey] = (this.sendAttempts[attemptKey] ?? 0) + 1;
-    const message = this.findOrCreateMessage(conv, conn.userId, data);
+    const message = this.findOrCreateMessage(conv, conn.userId, payload);
     this.publishMessage(conv, message);
     if (this.dropNextSendAck) {
       this.dropNextSendAck = false;
@@ -380,6 +473,172 @@ export class MockBackend {
         createdAt: message.createdAt
       }
     });
+  }
+
+  private sendError(conn: Conn, reqId: string | undefined, code: number, message: string): void {
+    this.sendToConn(conn, { cmd: "error", reqId, ts: nowMs(), data: { code, message } });
+  }
+
+  private rewriteRichContent(
+    conn: Conn,
+    reqId: string | undefined,
+    msgType: number,
+    data: Json
+  ): Json | null {
+    const content = isRecord(data.content) ? data.content : {};
+    const categoryForType: Record<number, number> = { 2: 1, 3: 2, 4: 4, 5: 3 };
+    const file = this.files.find((f) => f.fileId === Number(content.fileId ?? 0));
+    if (!file || file.category !== categoryForType[msgType]) {
+      this.sendError(conn, reqId, 10001, "文件参数错误");
+      return null;
+    }
+    if (file.uploaderId !== conn.userId) {
+      this.sendError(conn, reqId, 20003, "无权使用该文件");
+      return null;
+    }
+    const rewritten: Json = { fileId: file.fileId, name: file.name, size: file.size, mime: file.mime };
+    if (msgType === 2) {
+      if (typeof content.width === "number") rewritten.width = content.width;
+      if (typeof content.height === "number") rewritten.height = content.height;
+    } else if (msgType === 4) {
+      const duration = Number(content.duration ?? 0);
+      if (!(duration > 0) || duration > runtime.voice.maxDuration) {
+        this.sendError(conn, reqId, 10001, "语音时长不合法");
+        return null;
+      }
+      rewritten.duration = duration;
+    } else if (msgType === 5) {
+      const duration = Number(content.duration ?? 0);
+      if (!(duration > 0)) {
+        this.sendError(conn, reqId, 10001, "视频时长不合法");
+        return null;
+      }
+      rewritten.duration = duration;
+      if (typeof content.width === "number") rewritten.width = content.width;
+      if (typeof content.height === "number") rewritten.height = content.height;
+      if (content.posterFileId !== undefined && content.posterFileId !== 0) {
+        const poster = this.files.find((f) => f.fileId === Number(content.posterFileId));
+        if (!poster || poster.category !== 1 || poster.uploaderId !== conn.userId) {
+          this.sendError(conn, reqId, 10001, "封面参数错误");
+          return null;
+        }
+        rewritten.posterFileId = poster.fileId;
+      }
+    }
+    return { ...data, content: rewritten };
+  }
+
+  private handleCallFrame(conn: Conn, cmd: string, data: Json): void {
+    const callId = typeof data.callId === "string" ? data.callId : "";
+    if (!callId) return;
+    if (cmd === "call.invite") {
+      const toUserId = Number(data.toUserId ?? 0);
+      const media = data.media === "video" ? "video" : "audio";
+      const sdp = typeof data.sdp === "string" ? data.sdp : "";
+      if (!toUserId || !sdp) return;
+      if (!this.isOnline(toUserId)) {
+        this.sendToConn(conn, { cmd: "call.offline", ts: nowMs(), data: { callId, toUserId, reason: "offline" } });
+        return;
+      }
+      if (this.isUserBusy(conn.userId) || this.isUserBusy(toUserId)) {
+        this.sendToConn(conn, { cmd: "call.busy", ts: nowMs(), data: { callId, toUserId, reason: "busy" } });
+        return;
+      }
+      this.calls.set(callId, {
+        callId,
+        callerId: conn.userId,
+        calleeId: toUserId,
+        media,
+        sdp,
+        state: "ringing",
+        acceptedAt: 0
+      });
+      this.sendToUser(toUserId, {
+        cmd: "call.invite",
+        ts: nowMs(),
+        data: { callId, fromUserId: conn.userId, media, sdp }
+      });
+      return;
+    }
+    const call = this.calls.get(callId);
+    if (!call) return;
+    if (cmd === "call.accept" && call.calleeId === conn.userId && call.state === "ringing") {
+      call.state = "connected";
+      call.acceptedAt = nowMs();
+      this.sendToUser(call.callerId, {
+        cmd: "call.answer",
+        ts: nowMs(),
+        data: { callId, fromUserId: conn.userId, sdp: typeof data.sdp === "string" ? data.sdp : "", media: call.media }
+      });
+      return;
+    }
+    if (cmd === "call.reject" && call.calleeId === conn.userId) {
+      this.calls.delete(callId);
+      this.sendToUser(call.callerId, {
+        cmd: "call.reject",
+        ts: nowMs(),
+        data: { callId, fromUserId: conn.userId, reason: "rejected" }
+      });
+      return;
+    }
+    if (cmd === "call.candidate") {
+      const peerId = conn.userId === call.callerId ? call.calleeId : call.callerId;
+      this.sendToUser(peerId, {
+        cmd: "call.candidate",
+        ts: nowMs(),
+        data: { callId, fromUserId: conn.userId, candidate: data.candidate }
+      });
+      return;
+    }
+    if (cmd === "call.hangup") {
+      if (conn.userId !== call.callerId && conn.userId !== call.calleeId) return;
+      this.calls.delete(callId);
+      const peerId = conn.userId === call.callerId ? call.calleeId : call.callerId;
+      this.sendToUser(peerId, {
+        cmd: "call.hangup",
+        ts: nowMs(),
+        data: { callId, fromUserId: conn.userId, reason: "hangup" }
+      });
+      if (call.state === "connected") {
+        const duration = Math.max(0, Math.floor((nowMs() - call.acceptedAt) / 1000));
+        this.appendCallRecord(call, duration);
+      }
+    }
+  }
+
+  private isUserBusy(userId: number): boolean {
+    for (const call of this.calls.values()) {
+      if (call.callerId === userId || call.calleeId === userId) return true;
+    }
+    return false;
+  }
+
+  private appendCallRecord(call: StoredCall, duration: number): void {
+    const conv = this.conversations.find(
+      (c) => c.type === 1 && c.members.includes(call.callerId) && c.members.includes(call.calleeId)
+    );
+    if (!conv) return;
+    const message: StoredMessage = {
+      id: ++this.messageId,
+      conversationId: conv.id,
+      seq: ++conv.lastSeq,
+      senderId: call.callerId,
+      msgType: 8,
+      content: { callId: call.callId, media: call.media, duration, status: 1 },
+      clientMsgId: `call:${call.callId}`,
+      replyToId: 0,
+      status: 0,
+      createdAt: ++this.createdAt
+    };
+    conv.messages.push(message);
+    this.publishMessage(conv, message);
+  }
+
+  private fileUrl(file: StoredFile): string {
+    if (file.category === 1) return MOCK_IMAGE_URL;
+    if (file.category === 2) return `data:text/plain;base64,${Buffer.from("mock-file").toString("base64")}`;
+    if (file.category === 4) return silentWavDataUrl();
+    return `data:video/mp4;base64,${Buffer.from("mock-video").toString("base64")}`;
   }
 
   private handleWsRecall(conn: Conn, reqId: string | undefined, data: Json): void {
@@ -456,22 +715,86 @@ export class MockBackend {
     return this.accessTokens.get(token)?.userId;
   }
 
+  private restUploadFile(
+    userId: number,
+    category: number,
+    body: Json,
+    upload?: ParsedUpload
+  ): { status: number; body: string } {
+    if (!upload?.file) return envelopeErr(10001, "缺少文件");
+    if (![1, 2, 3, 4].includes(category)) return envelopeErr(10001, "文件分类不合法");
+    if (upload.file.size > runtime.file.maxSize) return envelopeErr(60001, "文件过大");
+    const file: StoredFile = {
+      fileId: ++this.fileSeq,
+      uploaderId: userId,
+      name: upload.file.filename,
+      size: upload.file.size,
+      mime: upload.file.mime,
+      category
+    };
+    this.files.push(file);
+    return envelopeOk({
+      fileId: file.fileId,
+      name: file.name,
+      size: file.size,
+      mime: file.mime,
+      category: file.category,
+      url: this.fileUrl(file),
+      expiresAt: nowMs() + 3600_000
+    });
+  }
+
+  private restFileRoute(
+    method: string,
+    fileId: number,
+    userId: number
+  ): { status: number; body: string } {
+    const file = this.files.find((f) => f.fileId === fileId);
+    if (!file) return envelopeErr(60003, "文件不存在");
+    if (method === "GET") {
+      return envelopeOk({
+        fileId: file.fileId,
+        uploaderId: file.uploaderId,
+        url: this.fileUrl(file),
+        expiresAt: nowMs() + 3600_000
+      });
+    }
+    if (method === "DELETE") {
+      if (file.uploaderId !== userId) return envelopeErr(60003, "文件不存在");
+      this.files.splice(this.files.indexOf(file), 1);
+      return envelopeOk({ fileId });
+    }
+    return envelopeErr(10001, "不支持的请求");
+  }
+
   private async handleRest(route: Route): Promise<void> {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname.replace(/^\/api\/v1/, "");
     const method = request.method();
     let body: Json = {};
-    try {
-      const raw = request.postData();
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw);
-        if (isRecord(parsed)) body = parsed;
+    let upload: ParsedUpload | undefined;
+    const contentType = request.headers()["content-type"] ?? "";
+    if (contentType.includes("multipart/form-data")) {
+      upload = parseMultipart(request.postDataBuffer() ?? Buffer.alloc(0), contentType);
+      body = { ...upload.fields };
+      if (upload.file) {
+        body.size = upload.file.size;
+        body.mime = upload.file.mime;
+        body.name = upload.file.filename;
       }
-    } catch {
-      body = {};
+    } else {
+      try {
+        const raw = request.postData();
+        if (raw) {
+          const parsed: unknown = JSON.parse(raw);
+          if (isRecord(parsed)) body = parsed;
+        }
+      } catch {
+        body = {};
+      }
     }
-    const result = this.dispatchRest({ method, path, query: url.searchParams, body, route });
+    const result = this.dispatchRest({ method, path, query: url.searchParams, body, upload, route });
     await route.fulfill({ status: result.status, contentType: "application/json", body: result.body });
   }
 
@@ -480,6 +803,7 @@ export class MockBackend {
     path: string;
     query: URLSearchParams;
     body: Json;
+    upload?: ParsedUpload;
     route: Route;
   }): { status: number; body: string } {
     const { method, path, body, route } = req;
@@ -499,6 +823,19 @@ export class MockBackend {
     }
     const msgMatch = /^\/messages\/(\d+)(\/recall)?$/.exec(path);
     if (msgMatch) return this.restMessageRoute(method, Number(msgMatch[1]!), Boolean(msgMatch[2]), userId);
+    if (method === "POST" && path === "/files/upload") {
+      return this.restUploadFile(userId, Number(req.query.get("category") ?? body.category ?? 0), body, req.upload);
+    }
+    if (method === "GET" && path === "/call/ice") {
+      return envelopeOk({
+        urls: ["stun:stun.mock.test:3478"],
+        username: `${Math.floor(Date.now() / 1000) + 600}:${userId}`,
+        credential: "mock-credential",
+        ttl: 600
+      });
+    }
+    const fileMatch = /^\/files\/(\d+)$/.exec(path);
+    if (fileMatch) return this.restFileRoute(method, Number(fileMatch[1]!), userId);
     if (method === "GET" && path === "/users/me") return envelopeOk(this.publicUser(userId));
     if (method === "PUT" && path === "/users/me") return this.restUpdateMe(body, userId);
     if (method === "GET" && path === "/users/search") return this.restSearchUsers(req.query, userId);

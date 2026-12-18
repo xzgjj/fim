@@ -82,6 +82,8 @@ client.interceptors.response.use(
     return handleBusinessError(config, envelope);
   }) as unknown as (response: AxiosResponse) => AxiosResponse | Promise<AxiosResponse>,
   (error: AxiosError) => {
+    const maybe = error as { code?: string; name?: string } | undefined;
+    if (maybe?.code === "ERR_CANCELED" || maybe?.name === "CanceledError") return Promise.reject(error);
     return Promise.reject(new ApiError(ErrorCode.INTERNAL_ERROR, "网络错误，请稍后重试"));
   }
 );
@@ -94,6 +96,11 @@ function urlWithBase(url: string): string {
 interface RequestOptions {
   skipAuthRefresh?: boolean;
   headers?: Record<string, string>;
+}
+
+export interface UploadOptions {
+  onProgress?: (percent: number) => void;
+  signal?: AbortSignal;
 }
 
 async function send<T>(method: string, url: string, data?: unknown, options?: RequestOptions): Promise<T> {
@@ -113,5 +120,22 @@ export const http = {
     send<T>("POST", url, body ?? {}, options),
   put: <T>(url: string, body?: unknown, options?: RequestOptions): Promise<T> =>
     send<T>("PUT", url, body ?? {}, options),
-  delete: <T>(url: string, options?: RequestOptions): Promise<T> => send<T>("DELETE", url, undefined, options)
+  delete: <T>(url: string, options?: RequestOptions): Promise<T> => send<T>("DELETE", url, undefined, options),
+  /** Multipart upload with progress and cancellation support (spec4-3 W-07). */
+  upload: <T>(url: string, form: FormData, options?: UploadOptions): Promise<T> => {
+    const config: AxiosRequestConfig = {
+      method: "POST",
+      url: urlWithBase(url),
+      data: form,
+      signal: options?.signal,
+      onUploadProgress: options?.onProgress
+        ? (event) => {
+            if (event.total && event.total > 0) {
+              options.onProgress?.(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+            }
+          }
+        : undefined
+    };
+    return client.request(config) as unknown as Promise<T>;
+  }
 };

@@ -80,7 +80,7 @@ describe("MessageItem rendering and safety", () => {
     });
     expect(recalled.find('[data-testid="message-recalled"]').text()).toContain("消息已撤回");
     const system = mount(MessageItem, {
-      props: { message: local({ msgType: 2, content: { text: "系统提示" } }), selfId: 1, peerReadSeq: 0 }
+      props: { message: local({ msgType: 7, content: { text: "系统提示" } }), selfId: 1, peerReadSeq: 0 }
     });
     expect(system.find('[data-testid="message-system"]').text()).toContain("系统提示");
   });
