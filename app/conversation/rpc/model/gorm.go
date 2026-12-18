@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -352,4 +353,30 @@ func (s *GormStore) ListConversationRows(ctx context.Context, userID uint64, off
 // EnqueueOutbox appends an outbox row on the current transaction handle.
 func (s *GormStore) EnqueueOutbox(ctx context.Context, ev outbox.Event) error {
 	return outbox.Enqueue(s.db.WithContext(ctx), ev)
+}
+
+const fileRefCondition = `(JSON_UNQUOTE(JSON_EXTRACT(m.content, '$.fileId')) = ? OR JSON_UNQUOTE(JSON_EXTRACT(m.content, '$.posterFileId')) = ?)`
+
+// IsFileReferenced checks message content JSON for the fileId/posterFileId
+// references written by MediaGuard.
+func (s *GormStore) IsFileReferenced(ctx context.Context, fileID int64) (bool, error) {
+	id := strconv.FormatInt(fileID, 10)
+	var found []int
+	err := s.db.WithContext(ctx).Raw(
+		"SELECT 1 FROM message AS m WHERE "+fileRefCondition+" LIMIT 1", id, id).Scan(&found).Error
+	return len(found) > 0, translate(err)
+}
+
+// CanAccessFile allows a user when any message in an active conversation they
+// are an active member of references the file.
+func (s *GormStore) CanAccessFile(ctx context.Context, userID, fileID int64) (bool, error) {
+	id := strconv.FormatInt(fileID, 10)
+	var found []int
+	err := s.db.WithContext(ctx).Raw(
+		"SELECT 1 FROM message AS m "+
+			"JOIN conversation_member AS cm ON cm.conversation_id = m.conversation_id "+
+			"JOIN conversation AS c ON c.id = m.conversation_id "+
+			"WHERE cm.user_id = ? AND cm.status = ? AND c.status = ? AND "+fileRefCondition+" LIMIT 1",
+		userID, MemberActive, ConversationNormal, id, id).Scan(&found).Error
+	return len(found) > 0, translate(err)
 }

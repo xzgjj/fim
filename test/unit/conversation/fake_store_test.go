@@ -2,6 +2,7 @@ package conversation_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strconv"
@@ -488,6 +489,54 @@ func baseLimits() logic.Limits {
 type testClock struct{ t time.Time }
 
 func (c *testClock) Now() time.Time { return c.t }
+
+// IsFileReferenced mirrors the MySQL JSON content lookup (unit tests only).
+func (s *memStore) IsFileReferenced(_ context.Context, fileID int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.msgs {
+		if messageRefsFile(m.Content, fileID) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// CanAccessFile allows users with an active membership in a conversation that
+// contains a message referencing fileID.
+func (s *memStore) CanAccessFile(_ context.Context, userID, fileID int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.msgs {
+		if !messageRefsFile(m.Content, fileID) {
+			continue
+		}
+		conv, ok := s.convs[m.ConversationID]
+		if !ok || conv.Status != model.ConversationNormal {
+			continue
+		}
+		if mem, ok := s.members[memberKey2(m.ConversationID, uint64(userID))]; ok && mem.Status == model.MemberActive {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func messageRefsFile(content []byte, fileID int64) bool {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(content, &obj) != nil {
+		return false
+	}
+	for _, key := range []string{"fileId", "posterFileId"} {
+		if raw, ok := obj[key]; ok {
+			var id int64
+			if json.Unmarshal(raw, &id) == nil && id == fileID {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func newService(t *testing.T, mod func(*logic.Options)) (*logic.Service, *memStore, *fakeCache, *testClock) {
 	t.Helper()

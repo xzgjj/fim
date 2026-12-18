@@ -144,3 +144,30 @@ func (c *Client) ListMemberIDs(ctx context.Context, req *pb.ListMemberIDsReq) (*
 	}
 	return resp, nil
 }
+
+// AppendCallRecord appends the idempotent call record message.
+func (c *Client) AppendCallRecord(ctx context.Context, req *pb.AppendCallRecordReq) (*pb.AppendCallRecordResp, error) {
+	resp := &pb.AppendCallRecordResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodAppendCallRecord, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// CanAccessFile checks whether the user may read the file via conversations.
+func (c *Client) CanAccessFile(ctx context.Context, req *pb.CanAccessFileReq) (*pb.CanAccessFileResp, error) {
+	resp := &pb.CanAccessFileResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodCanAccessFile, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// IsFileReferenced checks whether any message references the file.
+func (c *Client) IsFileReferenced(ctx context.Context, req *pb.IsFileReferencedReq) (*pb.IsFileReferencedResp, error) {
+	resp := &pb.IsFileReferencedResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodIsFileReferenced, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}

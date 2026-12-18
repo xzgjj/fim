@@ -40,7 +40,7 @@ func (s *Service) SendMessage(ctx context.Context, req *pb.SendMessageReq) (*pb.
 	var created bool
 	err := s.o.Store.Transaction(ctx, func(tx model.Store) error {
 		var txErr error
-		resp, created, txErr = s.sendInTx(ctx, tx, req, convID, senderID)
+		resp, created, txErr = s.sendInTx(ctx, tx, req, convID, senderID, false)
 		return txErr
 	})
 	if err != nil {
@@ -78,7 +78,7 @@ func (s *Service) precheckSend(ctx context.Context, convID, senderID uint64) err
 	return s.checkSendRelation(ctx, s.o.Store, conv, senderID)
 }
 
-func (s *Service) sendInTx(ctx context.Context, tx model.Store, req *pb.SendMessageReq, convID, senderID uint64) (*pb.SendMessageResp, bool, error) {
+func (s *Service) sendInTx(ctx context.Context, tx model.Store, req *pb.SendMessageReq, convID, senderID uint64, allowCallRecord bool) (*pb.SendMessageResp, bool, error) {
 	conv, err := tx.LockConversation(ctx, convID)
 	if err != nil {
 		return nil, false, s.storeErr("lock conversation", err, errno.ConversationNotFound)
@@ -91,7 +91,7 @@ func (s *Service) sendInTx(ctx context.Context, tx model.Store, req *pb.SendMess
 	if err := checkMember(ctx, tx, convID, senderID); err != nil {
 		return nil, false, s.storeErr("check member", err, 0)
 	}
-	content, err := s.validateContent(req)
+	content, err := s.validateContent(req.MsgType, req.Content, allowCallRecord)
 	if err != nil {
 		return nil, false, err
 	}
@@ -161,14 +161,48 @@ func otherMemberID(ctx context.Context, st model.Store, convID, selfID uint64) (
 	return 0, nil
 }
 
-func (s *Service) validateContent(req *pb.SendMessageReq) ([]byte, error) {
-	if req.MsgType != int32(model.MsgTypeText) {
-		return nil, errno.New(errno.InvalidParam, "M2 仅支持文本消息")
+// richContent is the persisted shape of msg_type 2..5 (server rewritten by
+// gateway MediaGuard; conversation only re-validates the contract).
+type richContent struct {
+	FileID       int64  `json:"fileId"`
+	Name         string `json:"name"`
+	Size         int64  `json:"size"`
+	Mime         string `json:"mime"`
+	Duration     int64  `json:"duration,omitempty"`
+	Width        int    `json:"width,omitempty"`
+	Height       int    `json:"height,omitempty"`
+	PosterFileID int64  `json:"posterFileId,omitempty"`
+}
+
+// callRecordContent is the persisted shape of msg_type 8 (spec4-2 V-03).
+type callRecordContent struct {
+	CallID   string `json:"callId"`
+	Media    string `json:"media"`
+	Duration int64  `json:"duration"`
+	Status   int32  `json:"status"`
+}
+
+func (s *Service) validateContent(msgType int32, content json.RawMessage, allowCallRecord bool) ([]byte, error) {
+	switch int8(msgType) {
+	case model.MsgTypeText:
+		return s.validateTextContent(content)
+	case model.MsgTypeImage, model.MsgTypeFile, model.MsgTypeVoice, model.MsgTypeVideo:
+		return validateRichContent(int8(msgType), content)
+	case model.MsgTypeCallRecord:
+		if !allowCallRecord {
+			return nil, errno.New(errno.InvalidParam, "客户端不允许发送该消息类型")
+		}
+		return validateCallRecordContent(content)
+	default:
+		return nil, errno.New(errno.InvalidParam, "消息类型不允许")
 	}
+}
+
+func (s *Service) validateTextContent(content json.RawMessage) ([]byte, error) {
 	var body struct {
 		Text string `json:"text"`
 	}
-	if len(req.Content) == 0 || json.Unmarshal(req.Content, &body) != nil {
+	if len(content) == 0 || json.Unmarshal(content, &body) != nil {
 		return nil, errno.New(errno.InvalidParam, "消息内容不是合法 JSON")
 	}
 	if strings.TrimSpace(body.Text) == "" {
@@ -184,6 +218,103 @@ func (s *Service) validateContent(req *pb.SendMessageReq) ([]byte, error) {
 		return nil, errno.New(errno.InvalidParam, "消息内容无法序列化")
 	}
 	return normalized, nil
+}
+
+func validateRichContent(msgType int8, raw json.RawMessage) ([]byte, error) {
+	if len(raw) == 0 {
+		return nil, errno.New(errno.InvalidParam, "消息内容不是合法 JSON")
+	}
+	var c richContent
+	if decodeStrict(raw, &c) != nil {
+		return nil, errno.New(errno.InvalidParam, "消息内容不是合法 JSON")
+	}
+	if err := validateRichFields(&c); err != nil {
+		return nil, err
+	}
+	if err := validateRichExtras(msgType, &c); err != nil {
+		return nil, err
+	}
+	normalized, err := json.Marshal(c)
+	if err != nil {
+		return nil, errno.New(errno.InvalidParam, "消息内容无法序列化")
+	}
+	return normalized, nil
+}
+
+func validateRichFields(c *richContent) error {
+	if c.FileID <= 0 {
+		return errno.New(errno.InvalidParam, "富媒体内容字段无效")
+	}
+	if strings.TrimSpace(c.Name) == "" {
+		return errno.New(errno.InvalidParam, "富媒体内容字段无效")
+	}
+	if len(c.Name) > 255 {
+		return errno.New(errno.InvalidParam, "富媒体内容字段无效")
+	}
+	if c.Size < 0 {
+		return errno.New(errno.InvalidParam, "富媒体内容字段无效")
+	}
+	if strings.TrimSpace(c.Mime) == "" {
+		return errno.New(errno.InvalidParam, "富媒体内容字段无效")
+	}
+	if len(c.Mime) > 128 {
+		return errno.New(errno.InvalidParam, "富媒体内容字段无效")
+	}
+	if c.Duration < 0 {
+		return errno.New(errno.InvalidParam, "富媒体内容字段无效")
+	}
+	if c.Width < 0 {
+		return errno.New(errno.InvalidParam, "富媒体内容字段无效")
+	}
+	if c.Height < 0 {
+		return errno.New(errno.InvalidParam, "富媒体内容字段无效")
+	}
+	if c.PosterFileID < 0 {
+		return errno.New(errno.InvalidParam, "富媒体内容字段无效")
+	}
+	return nil
+}
+
+func validateRichExtras(msgType int8, c *richContent) error {
+	switch msgType {
+	case model.MsgTypeImage:
+		if c.Duration != 0 || c.PosterFileID != 0 {
+			return errno.New(errno.InvalidParam, "图片内容字段无效")
+		}
+	case model.MsgTypeFile:
+		if c.Duration > 0 || c.Width > 0 || c.Height > 0 || c.PosterFileID > 0 {
+			return errno.New(errno.InvalidParam, "文件内容字段无效")
+		}
+	case model.MsgTypeVoice:
+		if c.Duration <= 0 || c.Width != 0 || c.Height != 0 || c.PosterFileID != 0 {
+			return errno.New(errno.InvalidParam, "语音内容字段无效")
+		}
+	case model.MsgTypeVideo:
+		// duration/width/height/posterFileId are all optional metadata.
+	}
+	return nil
+}
+
+func validateCallRecordContent(raw json.RawMessage) ([]byte, error) {
+	var c callRecordContent
+	if len(raw) == 0 || decodeStrict(raw, &c) != nil {
+		return nil, errno.New(errno.InvalidParam, "通话记录内容无效")
+	}
+	if c.CallID == "" || len(c.CallID) > 64 || c.Duration < 0 ||
+		(c.Media != "audio" && c.Media != "video") || c.Status < 1 || c.Status > 4 {
+		return nil, errno.New(errno.InvalidParam, "通话记录内容无效")
+	}
+	normalized, err := json.Marshal(c)
+	if err != nil {
+		return nil, errno.New(errno.InvalidParam, "消息内容无法序列化")
+	}
+	return normalized, nil
+}
+
+func decodeStrict(raw json.RawMessage, v any) error {
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
 }
 
 func (s *Service) checkReplyTo(ctx context.Context, tx model.Store, convID uint64, replyTo int64) error {

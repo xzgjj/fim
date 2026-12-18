@@ -29,12 +29,19 @@ const (
 	MemberLeft   int8 = 1
 )
 
-// Message status values (message.status) and msg_type (M2 text + recall tip).
+// Message status values (message.status) and msg_type (M2 text + recall tip,
+// spec4-1 rich media 2..5, spec4-2 call record 8).
 const (
-	MessageNormal   int8 = 0
-	MessageRecalled int8 = 1
-	MsgTypeText     int8 = 1
-	MsgTypeRecall   int8 = 6
+	MessageNormal     int8 = 0
+	MessageRecalled   int8 = 1
+	MsgTypeText       int8 = 1
+	MsgTypeImage      int8 = 2
+	MsgTypeFile       int8 = 3
+	MsgTypeVoice      int8 = 4
+	MsgTypeVideo      int8 = 5
+	MsgTypeRecall     int8 = 6
+	MsgTypeSystem     int8 = 7
+	MsgTypeCallRecord int8 = 8
 )
 
 // ErrNotFound is returned when a requested row does not exist.
@@ -128,4 +135,9 @@ type Store interface {
 	ListMessagesAfter(ctx context.Context, convID uint64, afterSeq int64, limit int) ([]Message, error)
 	ListConversationRows(ctx context.Context, userID uint64, offset, limit int) ([]ConversationRow, error)
 	EnqueueOutbox(ctx context.Context, ev outbox.Event) error
+	// CanAccessFile reports whether fileID is referenced by a message in an
+	// active conversation the user belongs to (spec4-1 F-06).
+	CanAccessFile(ctx context.Context, userID, fileID int64) (bool, error)
+	// IsFileReferenced reports whether any message content references fileID.
+	IsFileReferenced(ctx context.Context, fileID int64) (bool, error)
 }

@@ -26,6 +26,9 @@ const (
 	MethodCreateGroupConversation  = "/fim.conversation.Conversation/CreateGroupConversation"
 	MethodDisbandGroupConversation = "/fim.conversation.Conversation/DisbandGroupConversation"
 	MethodListMemberIDs            = "/fim.conversation.Conversation/ListMemberIDs"
+	MethodAppendCallRecord         = "/fim.conversation.Conversation/AppendCallRecord"
+	MethodCanAccessFile            = "/fim.conversation.Conversation/CanAccessFile"
+	MethodIsFileReferenced         = "/fim.conversation.Conversation/IsFileReferenced"
 )
 
 // SendMessageReq is the message send input (sender comes from auth context).
@@ -263,6 +266,60 @@ type ListMemberIDsResp struct {
 // RespBase implements rpcx.Envelope.
 func (r *ListMemberIDsResp) RespBase() *rpcx.Base { return &r.Base }
 
+// AppendCallRecordReq writes a msg_type=8 call record into the caller/callee
+// single conversation, idempotent by clientMsgId=call:<callId> (spec4-2).
+type AppendCallRecordReq struct {
+	CallerID int64  `json:"callerId"`
+	CalleeID int64  `json:"calleeId"`
+	CallID   string `json:"callId"`
+	Media    string `json:"media"`
+	Duration int64  `json:"duration"`
+	Status   int32  `json:"status"`
+}
+
+// AppendCallRecordResp mirrors SendMessageResp.
+type AppendCallRecordResp struct {
+	rpcx.Base
+	MessageID      int64             `json:"messageId"`
+	Seq            int64             `json:"seq"`
+	ConversationID int64             `json:"conversationId"`
+	CreatedAt      int64             `json:"createdAt"`
+	Message        *imdto.MessageDTO `json:"message,omitempty"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *AppendCallRecordResp) RespBase() *rpcx.Base { return &r.Base }
+
+// CanAccessFileReq asks whether userID may read fileID through conversation
+// membership (spec4-1 F-06).
+type CanAccessFileReq struct {
+	UserID int64 `json:"userId"`
+	FileID int64 `json:"fileId"`
+}
+
+// CanAccessFileResp reports the access decision.
+type CanAccessFileResp struct {
+	rpcx.Base
+	Allowed bool `json:"allowed"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *CanAccessFileResp) RespBase() *rpcx.Base { return &r.Base }
+
+// IsFileReferencedReq asks whether any message references fileID.
+type IsFileReferencedReq struct {
+	FileID int64 `json:"fileId"`
+}
+
+// IsFileReferencedResp reports the reference decision.
+type IsFileReferencedResp struct {
+	rpcx.Base
+	Referenced bool `json:"referenced"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *IsFileReferencedResp) RespBase() *rpcx.Base { return &r.Base }
+
 // ConversationServer is the implementation interface of fim.conversation.Conversation.
 type ConversationServer interface {
 	SendMessage(ctx context.Context, req *SendMessageReq) (*SendMessageResp, error)
@@ -278,6 +335,9 @@ type ConversationServer interface {
 	PinConversation(ctx context.Context, req *PinConversationReq) (*PinConversationResp, error)
 	DeleteConversation(ctx context.Context, req *DeleteConversationReq) (*DeleteConversationResp, error)
 	GetMessage(ctx context.Context, req *GetMessageReq) (*GetMessageResp, error)
+	AppendCallRecord(ctx context.Context, req *AppendCallRecordReq) (*AppendCallRecordResp, error)
+	CanAccessFile(ctx context.Context, req *CanAccessFileReq) (*CanAccessFileResp, error)
+	IsFileReferenced(ctx context.Context, req *IsFileReferencedReq) (*IsFileReferencedResp, error)
 }
 
 // RegisterConversationServer registers srv on the gRPC server.
@@ -303,6 +363,9 @@ var ConversationServiceDesc = grpc.ServiceDesc{
 		{MethodName: "PinConversation", Handler: rpcx.UnaryHandler(newPinResp, ConversationServer.PinConversation)},
 		{MethodName: "DeleteConversation", Handler: rpcx.UnaryHandler(newDeleteResp, ConversationServer.DeleteConversation)},
 		{MethodName: "GetMessage", Handler: rpcx.UnaryHandler(newGetMessageResp, ConversationServer.GetMessage)},
+		{MethodName: "AppendCallRecord", Handler: rpcx.UnaryHandler(newAppendCallRecordResp, ConversationServer.AppendCallRecord)},
+		{MethodName: "CanAccessFile", Handler: rpcx.UnaryHandler(newCanAccessFileResp, ConversationServer.CanAccessFile)},
+		{MethodName: "IsFileReferenced", Handler: rpcx.UnaryHandler(newIsFileReferencedResp, ConversationServer.IsFileReferenced)},
 	},
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "app/conversation/rpc/conversation.proto",
@@ -325,3 +388,8 @@ func newListMemberIDsResp() *ListMemberIDsResp { return &ListMemberIDsResp{} }
 func newPinResp() *PinConversationResp         { return &PinConversationResp{} }
 func newDeleteResp() *DeleteConversationResp   { return &DeleteConversationResp{} }
 func newGetMessageResp() *GetMessageResp       { return &GetMessageResp{} }
+func newAppendCallRecordResp() *AppendCallRecordResp {
+	return &AppendCallRecordResp{}
+}
+func newCanAccessFileResp() *CanAccessFileResp       { return &CanAccessFileResp{} }
+func newIsFileReferencedResp() *IsFileReferencedResp { return &IsFileReferencedResp{} }
