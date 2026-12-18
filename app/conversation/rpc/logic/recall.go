@@ -62,6 +62,9 @@ func (s *Service) recallInTx(ctx context.Context, tx model.Store, uid, msgID uin
 	if err != nil {
 		return nil, s.storeErr("lock conversation", err, errno.ConversationNotFound)
 	}
+	if conv.Status != model.ConversationNormal {
+		return nil, errno.New(errno.ConversationNotFound, "会话已解散")
+	}
 	if err := tx.MarkMessageRecalled(ctx, msg.ID, now); err != nil {
 		return nil, s.storeErr("mark recalled", err, 0)
 	}
@@ -130,7 +133,7 @@ func (s *Service) finishRecallWrite(ctx context.Context, tx model.Store, conv *m
 	}
 	payload := RecallEventPayload{
 		ConversationID: int64(conv.ID),
-		MemberIDs:      toInt64IDs(members),
+		MemberIDs:      fanoutMemberIDs(members),
 		MessageID:      int64(msgID),
 		OperatorID:     int64(uid),
 		RecalledAt:     now.UnixMilli(),

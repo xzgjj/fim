@@ -9,7 +9,9 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"fim/pkg/backoff"
 	"fim/pkg/redisx"
+	"fim/pkg/safe"
 )
 
 // ConsumerOptions configures the gateway-push consumer loop.
@@ -50,26 +52,42 @@ func NewConsumerLoop(opts ConsumerOptions) (*ConsumerLoop, error) {
 	return &ConsumerLoop{opts: opts}, nil
 }
 
-// Run polls until ctx is cancelled, keeping failed offsets uncommitted.
+// Run polls until ctx is cancelled. A failing record is retried in place and
+// never skipped: the next offset is only fetched or committed after the
+// current record succeeds or is moved to the DLQ.
 func (c *ConsumerLoop) Run(ctx context.Context) {
-	for {
+	for ctx.Err() == nil {
 		msg, err := c.opts.Broker.Fetch(ctx)
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 				return
 			}
 			c.opts.Logger.Warn("push consumer fetch failed", slog.Any("error", err))
-			sleepCtx(ctx, c.opts.RetryBackoff)
+			if !backoff.Sleep(ctx, c.opts.RetryBackoff) {
+				return
+			}
 			continue
 		}
-		if err := c.Handle(ctx, msg); err != nil {
-			c.opts.Logger.Error("push consumer handle failed, offset not committed",
-				slog.String("topic", msg.Topic), slog.Any("error", err))
-			sleepCtx(ctx, c.opts.RetryBackoff)
-			continue
+		if !c.process(ctx, msg) {
+			return
 		}
-		if err := c.opts.Broker.Commit(ctx, msg); err != nil {
-			c.opts.Logger.Warn("push consumer commit failed", slog.Any("error", err))
+	}
+}
+
+// process handles one fetched message until it can be committed or ctx ends.
+func (c *ConsumerLoop) process(ctx context.Context, msg Message) bool {
+	for {
+		err := c.Handle(ctx, msg)
+		if err == nil {
+			if cerr := c.opts.Broker.Commit(ctx, msg); cerr != nil {
+				c.opts.Logger.Warn("push consumer commit failed", slog.Any("error", cerr))
+			}
+			return ctx.Err() == nil
+		}
+		c.opts.Logger.Error("push consumer handle failed, offset not committed",
+			slog.String("topic", msg.Topic), slog.Any("error", err))
+		if !backoff.Sleep(ctx, c.opts.RetryBackoff) {
+			return false
 		}
 	}
 }
@@ -83,8 +101,8 @@ func (c *ConsumerLoop) Handle(ctx context.Context, msg Message) error {
 		if lastErr == nil {
 			return nil
 		}
-		if attempt < c.opts.Retry {
-			sleepCtx(ctx, c.opts.RetryBackoff)
+		if attempt < c.opts.Retry && !backoff.Sleep(ctx, c.opts.RetryBackoff) {
+			return ctx.Err()
 		}
 	}
 	if err := c.publishDLQ(ctx, msg); err != nil {
@@ -96,6 +114,10 @@ func (c *ConsumerLoop) Handle(ctx context.Context, msg Message) error {
 }
 
 func (c *ConsumerLoop) attempt(ctx context.Context, msg Message) error {
+	return safe.Capture(c.opts.Logger, "push consumer event", func() error { return c.attemptInner(ctx, msg) })
+}
+
+func (c *ConsumerLoop) attemptInner(ctx context.Context, msg Message) error {
 	actx, cancel := context.WithTimeout(ctx, c.opts.Timeout)
 	defer cancel()
 	var env Envelope
@@ -105,26 +127,36 @@ func (c *ConsumerLoop) attempt(ctx context.Context, msg Message) error {
 	if env.EventID == "" {
 		return errors.New("push: eventId missing")
 	}
-	// Translate before claiming idempotency: a malformed event must stay
-	// retryable and eventually reach the DLQ instead of being deduped away.
+	// Dedup is checked before delivery and written only after every action
+	// succeeds: a crash mid-delivery is redelivered (at-least-once), while a
+	// completed event is suppressed on redelivery.
+	if c.opts.Redis != nil {
+		done, err := redisx.IsConsumed(actx, c.opts.Redis, env.EventID)
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+	}
 	actions, err := c.opts.Translator.Translate(actx, msg.Topic, &env)
 	if err != nil {
 		return err
 	}
-	if c.opts.Redis != nil {
-		claimed, err := redisx.ClaimConsumed(actx, c.opts.Redis, env.EventID, c.opts.DedupTTL)
-		if err != nil {
-			return err
-		}
-		if !claimed {
-			return nil
-		}
-	}
 	for _, act := range actions {
 		if act.KickReason != "" {
-			c.opts.Router.Kick(actx, act.UserID, act.DeviceID, act.KickReason)
-		} else {
-			c.opts.Router.Deliver(actx, act.UserID, act.DeviceID, act.Frame)
+			if err := c.opts.Router.Kick(actx, act.UserID, act.DeviceID, act.KickReason); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := c.opts.Router.Deliver(actx, act.UserID, act.DeviceID, act.Frame); err != nil {
+			return err
+		}
+	}
+	if c.opts.Redis != nil {
+		if err := redisx.MarkConsumed(actx, c.opts.Redis, env.EventID, c.opts.DedupTTL); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -141,16 +173,4 @@ func (c *ConsumerLoop) publishDLQ(ctx context.Context, msg Message) error {
 		return err
 	}
 	return nil
-}
-
-func sleepCtx(ctx context.Context, d time.Duration) {
-	if d <= 0 {
-		return
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-timer.C:
-	}
 }

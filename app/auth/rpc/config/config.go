@@ -4,12 +4,12 @@ package config
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/zeromicro/go-zero/core/conf"
 
+	"fim/pkg/configx"
 	"fim/pkg/validate"
 )
 
@@ -28,35 +28,14 @@ type Config struct {
 	Auth     AuthOptions
 }
 
-// EtcdConfig registers the zRPC service key.
-type EtcdConfig struct {
-	Hosts []string
-	Key   string
-}
-
-// LogConfig controls structured logging.
-type LogConfig struct {
-	Level  string
-	Format string
-}
-
-// MySQLConfig carries the auth database DSN injected from env.
-type MySQLConfig struct {
-	DataSource string
-}
-
-// RedisConfig holds Redis parameters.
-type RedisConfig struct {
-	Addr     string
-	Password string
-	DB       int
-}
-
-// RPCConfig points at the user zRPC peer.
-type RPCConfig struct {
-	Endpoints []string
-	Timeout   time.Duration
-}
+// Shared config fragments.
+type (
+	EtcdConfig  = configx.EtcdConfig
+	LogConfig   = configx.LogConfig
+	MySQLConfig = configx.MySQLConfig
+	RedisConfig = configx.RedisConfig
+	RPCConfig   = configx.RPCConfig
+)
 
 // JWTConfig holds token settings; PrivateKeyPath comes from env.
 type JWTConfig struct {
@@ -95,27 +74,13 @@ func Load(path string) (Config, error) {
 
 // ApplyEnv overrides secret paths and connection strings from environment variables.
 func (c *Config) ApplyEnv(lookup func(string) string) {
-	if lookup == nil {
-		lookup = os.Getenv
-	}
-	if v := lookup("FIM_DB_DSN"); v != "" {
-		c.MySQL.DataSource = v
-	}
-	if v := lookup("FIM_REDIS_ADDR"); v != "" {
-		c.Redis.Addr = v
-	}
-	if v := lookup("FIM_REDIS_PASSWORD"); v != "" {
-		c.Redis.Password = v
-	}
-	if v := lookup("FIM_AUTH_JWT_PRIVATE_KEY"); v != "" {
-		c.JWT.PrivateKeyPath = v
-	}
-	if v := lookup("FIM_USER_RPC_ENDPOINTS"); v != "" {
-		c.UserRPC.Endpoints = strings.Split(v, ",")
-	}
-	if v := lookup("FIM_LOG_LEVEL"); v != "" {
-		c.Log.Level = v
-	}
+	lookup = configx.Lookup(lookup)
+	configx.Env(lookup, "FIM_DB_DSN", &c.MySQL.DataSource)
+	configx.Env(lookup, "FIM_REDIS_ADDR", &c.Redis.Addr)
+	configx.Env(lookup, "FIM_REDIS_PASSWORD", &c.Redis.Password)
+	configx.Env(lookup, "FIM_AUTH_JWT_PRIVATE_KEY", &c.JWT.PrivateKeyPath)
+	configx.EnvList(lookup, "FIM_USER_RPC_ENDPOINTS", &c.UserRPC.Endpoints)
+	configx.Env(lookup, "FIM_LOG_LEVEL", &c.Log.Level)
 }
 
 // Rules converts AuthOptions into validator rules.

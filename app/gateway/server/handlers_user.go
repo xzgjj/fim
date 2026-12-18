@@ -47,7 +47,20 @@ func (a *App) handleGetUser(w http.ResponseWriter, r *http.Request) {
 		response.Write(w, r, nil, errno.New(errno.InvalidParam, "用户 ID 不合法"))
 		return
 	}
-	a.writeUser(w, r, id, "user.GetUser")
+	resp, err := a.users.GetUser(r.Context(), &userpb.GetUserReq{UserID: id})
+	if err != nil {
+		a.writeRPCError(w, r, "user.GetUser", err)
+		return
+	}
+	u := resp.User
+	if u == nil {
+		response.Write(w, r, nil, errno.New(errno.UserNotFound, ""))
+		return
+	}
+	response.Write(w, r, publicUserView{
+		UserID: u.UserID, Account: maskAccount(u.Account), Nickname: u.Nickname,
+		AvatarFileID: u.AvatarFileID, Signature: u.Signature,
+	}, nil)
 }
 
 func (a *App) writeUser(w http.ResponseWriter, r *http.Request, userID int64, op string) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -58,6 +59,8 @@ func TestCLIConfigCheck(t *testing.T) {
 		{"gateway", "gateway", "configs/gateway.yaml"},
 		{"auth", "auth", "configs/auth.yaml"},
 		{"user", "user", "configs/user.yaml"},
+		{"conversation", "conversation", "configs/conversation.yaml"},
+		{"group", "group", "configs/group.yaml"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,6 +70,21 @@ func TestCLIConfigCheck(t *testing.T) {
 				t.Fatalf("code=%d out=%q err=%q", code, out, errOut)
 			}
 		})
+	}
+	raw, err := os.ReadFile(repoPath(t, "configs/group.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := strings.Replace(string(raw), "MuteMaxMinutes: 10080", "MuteMaxMinutes: 43200", 1)
+	if bad == string(raw) {
+		t.Fatal("group.yaml mute limit fixture not found")
+	}
+	badPath := filepath.Join(t.TempDir(), "group-bad.yaml")
+	if err := os.WriteFile(badPath, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := runCLI("config", "check", "-f", badPath, "--service", "group"); code != cli.ExitError || !strings.Contains(errOut, "muteMaxMinutes") {
+		t.Fatalf("over-limit mute code=%d err=%q want error", code, errOut)
 	}
 	if code, _, _ := runCLI("config", "check", "--service", "gateway"); code != cli.ExitUsage {
 		t.Fatalf("missing path code=%d want usage", code)
@@ -111,7 +129,7 @@ func TestCLIHealth(t *testing.T) {
 }
 
 func TestCLIConfigCheckAuthUserLoadErrors(t *testing.T) {
-	for _, svc := range []string{"auth", "user"} {
+	for _, svc := range []string{"auth", "user", "conversation", "group"} {
 		if code, _, _ := runCLI("config", "check", "-f", "nope.yaml", "--service", svc); code != cli.ExitError {
 			t.Fatalf("%s missing file code=%d want error", svc, code)
 		}
@@ -139,6 +157,8 @@ func TestCLIConfigCheckInvalidConfigs(t *testing.T) {
 		{"gateway", "configs/gateway.yaml"},
 		{"auth", "configs/auth.yaml"},
 		{"user", "configs/user.yaml"},
+		{"conversation", "configs/conversation.yaml"},
+		{"group", "configs/group.yaml"},
 	} {
 		if code, _, _ := runCLI("config", "check", "-f", repoPath(t, tc.file), "--service", tc.svc); code != cli.ExitError {
 			t.Fatalf("%s invalid config code=%d want error", tc.svc, code)

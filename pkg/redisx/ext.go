@@ -63,9 +63,32 @@ func ConvLastDel(ctx context.Context, rdb redis.Cmdable, conversationID int64) e
 }
 
 // ClaimConsumed performs SETNX im:consumed:{eventId} with the dedup TTL. It
-// returns true when this consumer owns the event (first delivery).
+// returns true when this consumer owns the event (first delivery). It is kept
+// for callers that need an explicit lease; consumers that can crash must use
+// IsConsumed + MarkConsumed so a crash before completion is retried.
 func ClaimConsumed(ctx context.Context, rdb redis.Cmdable, eventID string, ttl time.Duration) (bool, error) {
 	return rdb.SetNX(ctx, ConsumedKey(eventID), time.Now().UnixMilli(), ttl).Result()
+}
+
+// IsConsumed reports whether eventID has been processed successfully within
+// the dedup TTL. Redis errors are returned so callers can retry the delivery.
+func IsConsumed(ctx context.Context, rdb redis.Cmdable, eventID string) (bool, error) {
+	n, err := rdb.Exists(ctx, ConsumedKey(eventID)).Result()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// MarkConsumed records successful processing of eventID with the dedup TTL.
+// It must only be called after the side effects have completed.
+func MarkConsumed(ctx context.Context, rdb redis.Cmdable, eventID string, ttl time.Duration) error {
+	return rdb.Set(ctx, ConsumedKey(eventID), time.Now().UnixMilli(), ttl).Err()
+}
+
+// UnmarkConsumed deletes the dedup marker after a failed post-processing step.
+func UnmarkConsumed(ctx context.Context, rdb redis.Cmdable, eventID string) error {
+	return rdb.Del(ctx, ConsumedKey(eventID)).Err()
 }
 
 // SetPresence records the latest active timestamp of a user with TTL.

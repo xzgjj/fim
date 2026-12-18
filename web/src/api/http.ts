@@ -45,7 +45,9 @@ function attachHeaders(config: InternalAxiosRequestConfig): void {
 }
 
 async function handleBusinessError(config: RetryableConfig, envelope: ApiEnvelope<unknown>): Promise<unknown> {
-  if (envelope.code === ErrorCode.UNAUTHORIZED && !config.skipAuthRefresh && !config.__retried) {
+  const sessionInvalid =
+    envelope.code === ErrorCode.UNAUTHORIZED || envelope.code === ErrorCode.SESSION_REVOKED;
+  if (sessionInvalid && !config.skipAuthRefresh && !config.__retried) {
     config.__retried = true;
     const refreshed = await hooks.refresh();
     if (refreshed) {

@@ -333,7 +333,7 @@ func TestRouterLocalRemoteAndErrorIsolation(t *testing.T) {
 		SelfID: "gw-a", Redis: rdb, Hub: hub, Peers: peers, ScanCount: 10,
 		Timeout: time.Second, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
-	r.Deliver(ctx, 1, "", []byte(`{"cmd":"msg.push"}`))
+	_ = r.Deliver(ctx, 1, "", []byte(`{"cmd":"msg.push"}`))
 	if len(hub.delivered) != 1 || hub.delivered[0] != "d1:c1" {
 		t.Fatalf("local delivered: %v", hub.delivered)
 	}
@@ -341,19 +341,19 @@ func TestRouterLocalRemoteAndErrorIsolation(t *testing.T) {
 		t.Fatalf("remote pushes: %+v", peers.pushes)
 	}
 	// Device-scoped delivery hits only that device.
-	r.Deliver(ctx, 1, "d1", []byte(`{}`))
+	_ = r.Deliver(ctx, 1, "d1", []byte(`{}`))
 	if len(hub.delivered) != 2 || len(peers.pushes) != 1 {
 		t.Fatalf("scoped deliver: local=%d remote=%d", len(hub.delivered), len(peers.pushes))
 	}
 	// Missing connections are silently skipped.
-	r.Deliver(ctx, 999, "", []byte(`{}`))
+	_ = r.Deliver(ctx, 999, "", []byte(`{}`))
 	// Slow local consumer and failing peer routers never panic or retry.
 	hub.err = errors.New("slow consumer")
-	r.Deliver(ctx, 1, "d1", []byte(`{}`))
+	_ = r.Deliver(ctx, 1, "d1", []byte(`{}`))
 	peers.pushErr = errors.New("peer down")
-	r.Deliver(ctx, 1, "d2", []byte(`{}`))
+	_ = r.Deliver(ctx, 1, "d2", []byte(`{}`))
 
-	r.Kick(ctx, 1, "", "banned")
+	_ = r.Kick(ctx, 1, "", "banned")
 	if len(hub.kicks) != 1 || hub.kicks[0] != "d1:banned" {
 		t.Fatalf("local kicks: %v", hub.kicks)
 	}
@@ -361,10 +361,10 @@ func TestRouterLocalRemoteAndErrorIsolation(t *testing.T) {
 		t.Fatalf("remote kicks: %+v", peers.kicks)
 	}
 	peers.kickErr = errors.New("peer down")
-	r.Kick(ctx, 1, "d2", "banned")
+	_ = r.Kick(ctx, 1, "d2", "banned")
 	// Nil peer set simply skips remote records.
 	r2 := &push.Router{SelfID: "gw-a", Redis: rdb, Hub: hub, Timeout: time.Second}
-	r2.Deliver(ctx, 1, "d2", []byte(`{}`))
+	_ = r2.Deliver(ctx, 1, "d2", []byte(`{}`))
 }
 
 func newPresenceForTest(t *testing.T, debounce time.Duration) (*push.Presence, *fakePushProducer, *redis.Client) {

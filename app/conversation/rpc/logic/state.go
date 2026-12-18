@@ -60,6 +60,9 @@ func (s *Service) markReadInTx(ctx context.Context, tx model.Store, req *pb.Mark
 	if err != nil {
 		return nil, s.storeErr("lock conversation", err, errno.ConversationNotFound)
 	}
+	if conv.Status != model.ConversationNormal {
+		return nil, errno.New(errno.ConversationNotFound, "会话已解散")
+	}
 	if err := checkMember(ctx, tx, convID, uid); err != nil {
 		return nil, s.storeErr("check member", err, 0)
 	}
@@ -119,6 +122,12 @@ func (s *Service) pinInTx(ctx context.Context, tx model.Store, convID, uid uint6
 	}
 	if err := checkMember(ctx, tx, convID, uid); err != nil {
 		return nil, s.storeErr("check member", err, 0)
+	}
+	current, _ := tx.GetMember(ctx, convID, uid)
+	if current != nil && (current.Pinned == 1) == pinned {
+		return &pb.PinConversationResp{
+			ConversationID: int64(convID), Pinned: pinned, PinnedAt: millisPtr(current.PinnedAt),
+		}, nil
 	}
 	m, err := tx.UpdatePin(ctx, convID, uid, pinned, s.o.Now())
 	if err != nil {
@@ -191,6 +200,13 @@ func (s *Service) leaveGroup(ctx context.Context, conv *model.Conversation, uid 
 			return biz
 		}
 		return errno.New(errno.InternalError, "")
+	}
+	// Keep the local projection consistent even if the group event is delayed
+	// or lost (review P2-7); the consumer treats this update idempotently.
+	if _, err := s.o.Store.SetMemberStatus(ctx, conv.ID, uid, model.MemberLeft, s.o.Now()); err != nil &&
+		!errors.Is(err, model.ErrNotFound) {
+		s.o.Logger.Warn("local member leave update failed", slog.Int64("conversationId", int64(conv.ID)),
+			slog.Int64("userId", int64(uid)), slog.Any("error", err))
 	}
 	return nil
 }

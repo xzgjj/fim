@@ -45,7 +45,9 @@ CREATE TABLE IF NOT EXISTS outbox_event (
   retry_count  INT             NOT NULL DEFAULT 0,
   created_at   DATETIME(3)     NOT NULL,
   published_at DATETIME(3)     NULL,
+  next_retry_at DATETIME(3)    NULL DEFAULT NULL COMMENT '下次可重试时间',
+  locked_until DATETIME(3)     NULL DEFAULT NULL COMMENT '认领租约到期时间',
   PRIMARY KEY (id),
   UNIQUE KEY uk_event_id (event_id),
-  KEY idx_status_id (status, id)
+  KEY idx_status_retry (status, next_retry_at, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

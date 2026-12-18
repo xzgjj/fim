@@ -192,6 +192,10 @@ func (a *App) handleSendMessageREST(w http.ResponseWriter, r *http.Request) {
 	if a.rpcFailed(w, r, "conversation.SendMessage", rpcErr) {
 		return
 	}
+	if ack.Message != nil {
+		response.Write(w, r, ack.Message, nil)
+		return
+	}
 	msgResp, rpcErr := a.conv.GetMessage(r.Context(), &convpb.GetMessageReq{UserID: c.userID, MessageID: ack.MessageID})
 	if a.rpcFailed(w, r, "conversation.GetMessage", rpcErr) {
 		return

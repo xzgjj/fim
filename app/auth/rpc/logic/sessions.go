@@ -86,6 +86,18 @@ func (s *Service) CreateWsTicket(ctx context.Context, req *authpb.CreateWsTicket
 	if req == nil || req.UserID <= 0 || req.DeviceID == "" || req.SessionID <= 0 {
 		return nil, errno.New(errno.InvalidParam, "")
 	}
+	// Tickets may only be minted for a live session owned by the caller
+	// (review P2-14).
+	sess, err := s.opts.Store.SessionByID(ctx, uint64(req.SessionID))
+	if err != nil {
+		if errors.Is(err, model.ErrNotFound) {
+			return nil, errno.New(errno.InvalidParam, "会话不存在")
+		}
+		return nil, err
+	}
+	if sess.UserID != uint64(req.UserID) || sess.DeviceID != req.DeviceID {
+		return nil, errno.New(errno.InvalidParam, "会话不匹配")
+	}
 	ticket, err := s.randomTicket()
 	if err != nil {
 		return nil, errno.Wrap(err)

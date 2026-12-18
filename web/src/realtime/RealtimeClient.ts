@@ -92,9 +92,11 @@ export class RealtimeClient {
   private manualClosed = false;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private heartbeatTimer?: ReturnType<typeof setInterval>;
+  private awaitingPong = false;
   private refreshPromise?: Promise<void>;
   private generation = 0;
   private connState: ConnectionState = "idle";
+  private readonly listeners = new Map<string, Set<(data: Record<string, unknown>, frame: Frame) => void>>();
 
   constructor(private readonly deps: RealtimeDeps) {}
 
@@ -216,7 +218,34 @@ export class RealtimeClient {
     this.routeFrame(frame);
   }
 
+  /** Subscribes to inbound frames of one command; returns an unsubscribe function. */
+  on(cmd: string, listener: (data: Record<string, unknown>, frame: Frame) => void): () => void {
+    let set = this.listeners.get(cmd);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(cmd, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+    };
+  }
+
+  private emit(cmd: string, data: Record<string, unknown>, frame: Frame): void {
+    const set = this.listeners.get(cmd);
+    if (!set) return;
+    for (const listener of set) {
+      try {
+        listener(data, frame);
+      } catch (err) {
+        this.deps.logger?.warn("frame listener failed", err);
+      }
+    }
+  }
+
   private routeFrame(frame: Frame): void {
+    // Any inbound frame proves the link is alive (review P2-28).
+    this.awaitingPong = false;
     if (frame.cmd === Cmd.kick) {
       const data = dataRecord(frame);
       this.handleKick(String(data.reason ?? ""), String(data.message ?? "你已被下线"));
@@ -239,6 +268,7 @@ export class RealtimeClient {
     }
     if (frame.reqId) this.settlePending(frame);
     if (frame.cmd === Cmd.msgAck) return;
+    this.emit(frame.cmd, dataRecord(frame), frame);
     this.deps.onFrame?.(frame);
   }
 
@@ -294,6 +324,12 @@ export class RealtimeClient {
     const interval = runtime.ws.heartbeatInterval;
     if (interval <= 0) return;
     this.heartbeatTimer = setInterval(() => {
+      if (this.awaitingPong) {
+        // Previous ping got no frame back: treat the socket as dead.
+        this.forceReconnect(0);
+        return;
+      }
+      this.awaitingPong = true;
       this.send(Cmd.ping, {});
     }, interval);
   }
@@ -301,6 +337,7 @@ export class RealtimeClient {
   private stopHeartbeat(): void {
     if (this.heartbeatTimer !== undefined) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = undefined;
+    this.awaitingPong = false;
   }
 
   private clearReconnectTimer(): void {

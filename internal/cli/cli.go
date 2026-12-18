@@ -13,7 +13,9 @@ import (
 	"time"
 
 	authcfg "fim/app/auth/rpc/config"
+	convcfg "fim/app/conversation/rpc/config"
 	gwcfg "fim/app/gateway/config"
+	groupcfg "fim/app/group/rpc/config"
 	usercfg "fim/app/user/rpc/config"
 )
 
@@ -34,7 +36,7 @@ const (
 const usageText = `usage: fim <command> [flags]
 commands:
   version                              print version metadata
-  config check -f <file> --service <gateway|auth|user>
+  config check -f <file> --service <gateway|auth|user|conversation|group>
   health --url <base-url> [--timeout 3s]
 `
 
@@ -76,7 +78,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("config check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	path := fs.String("f", os.Getenv("FIM_CONFIG"), "config yaml path")
-	service := fs.String("service", "", "service name: gateway|auth|user")
+	service := fs.String("service", "", "service name: gateway|auth|user|conversation|group")
 	if err := fs.Parse(args[1:]); err != nil {
 		return ExitUsage
 	}
@@ -92,8 +94,12 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 		err = checkAuth(*path)
 	case "user":
 		err = checkUser(*path)
+	case "conversation":
+		err = checkConversation(*path)
+	case "group":
+		err = checkGroup(*path)
 	default:
-		_, _ = fmt.Fprintln(stderr, "config check: --service must be gateway, auth or user")
+		_, _ = fmt.Fprintln(stderr, "config check: --service must be gateway, auth, user, conversation or group")
 		return ExitUsage
 	}
 	if err != nil {
@@ -104,45 +110,40 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
+type configKey interface {
+	ApplyEnv(lookup func(string) string)
+	Check() error
+}
+
+// checkConfig validates any service config through the shared key methods.
+func checkConfig[T any, P interface {
+	*T
+	configKey
+}](path string, load func(string) (T, error)) error {
+	cfg, err := load(path)
+	if err != nil {
+		return err
+	}
+	p := P(&cfg)
+	p.ApplyEnv(os.Getenv)
+	return p.Check()
+}
+
 // checkGateway loads, applies env overrides and validates the gateway config.
 // It returns wrapped errors from load or Check without panicking.
-func checkGateway(path string) error {
-	cfg, err := gwcfg.Load(path)
-	if err != nil {
-		return err
-	}
-	cfg.ApplyEnv(os.Getenv)
-	if err := cfg.Check(); err != nil {
-		return err
-	}
-	return nil
-}
+func checkGateway(path string) error { return checkConfig[gwcfg.Config](path, gwcfg.Load) }
 
 // checkAuth validates the auth service configuration.
-func checkAuth(path string) error {
-	cfg, err := authcfg.Load(path)
-	if err != nil {
-		return err
-	}
-	cfg.ApplyEnv(os.Getenv)
-	if err := cfg.Check(); err != nil {
-		return err
-	}
-	return nil
-}
+func checkAuth(path string) error { return checkConfig[authcfg.Config](path, authcfg.Load) }
 
 // checkUser validates the user service configuration.
-func checkUser(path string) error {
-	cfg, err := usercfg.Load(path)
-	if err != nil {
-		return err
-	}
-	cfg.ApplyEnv(os.Getenv)
-	if err := cfg.Check(); err != nil {
-		return err
-	}
-	return nil
-}
+func checkUser(path string) error { return checkConfig[usercfg.Config](path, usercfg.Load) }
+
+// checkConversation validates the conversation service configuration.
+func checkConversation(path string) error { return checkConfig[convcfg.Config](path, convcfg.Load) }
+
+// checkGroup validates the group service configuration.
+func checkGroup(path string) error { return checkConfig[groupcfg.Config](path, groupcfg.Load) }
 
 func runHealth(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("health", flag.ContinueOnError)
@@ -172,7 +173,7 @@ func runHealth(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "health: decode response: %v\n", err)
 		return ExitError
 	}
-	if resp.StatusCode != http.StatusOK || (env.Code != 0 && env.Status != "ok") {
+	if resp.StatusCode != http.StatusOK || env.Code != 0 || (env.Status != "" && env.Status != "ok") {
 		_, _ = fmt.Fprintf(stderr, "health: status=%d code=%d status=%q\n", resp.StatusCode, env.Code, env.Status)
 		return ExitError
 	}

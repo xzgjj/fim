@@ -64,7 +64,8 @@ function envelopeErr(code: number, message: string): { status: number; body: str
 export class MockBackend {
   readonly users: StoredUser[] = [
     { userId: 1, account: "alice", password: "pw123456", nickname: "Alice", avatarFileId: 0, signature: "", gender: 0 },
-    { userId: 2, account: "bob", password: "pw123456", nickname: "Bob", avatarFileId: 0, signature: "", gender: 0 }
+    { userId: 2, account: "bob", password: "pw123456", nickname: "Bob", avatarFileId: 0, signature: "", gender: 0 },
+    { userId: 3, account: "carol", password: "pw123456", nickname: "Carol", avatarFileId: 0, signature: "", gender: 0 }
   ];
   readonly conversations: StoredConversation[] = [
     { id: 100, type: 1, members: [1, 2], lastSeq: 0, pinned: false, pinnedAt: 0, messages: [], memberReadSeq: {} }
@@ -74,6 +75,28 @@ export class MockBackend {
   readonly wsConnectCount: Record<number, number> = {};
   readonly sendAttempts: Record<string, number> = {};
   readonly blockedTicketUsers = new Set<number>();
+  readonly friendPairs: Array<{ userId: number; friendId: number }> = [
+    { userId: 1, friendId: 2 },
+    { userId: 2, friendId: 1 }
+  ];
+  readonly friendRequests: Array<{
+    requestId: number;
+    fromUserId: number;
+    toUserId: number;
+    message: string;
+    status: number;
+    createdAt: number;
+  }> = [];
+  readonly blockedUsers = new Set<string>();
+  readonly groups: Array<Record<string, unknown> & { groupId: number; ownerId: number; memberIds: number[] }> = [];
+  readonly groupNotices: Array<{ noticeId: number; groupId: number; publisherId: number; content: string; createdAt: number }> = [];
+  readonly joinRequests: Array<{ requestId: number; groupId: number; userId: number; message: string; status: number; createdAt: number }> = [];
+  private friendSeq = 0;
+  private groupSeq = 0;
+  private noticeSeq = 0;
+  private joinSeq = 0;
+  private convSeq = 300;
+  private groupMutes = new Map<string, number>();
   refreshCalls = 0;
   rejectRefresh = false;
   dropNextSendAck = false;
@@ -467,6 +490,7 @@ export class MockBackend {
     if (userId === undefined) return envelopeErr(20001, "未登录");
     if (method === "POST" && path === "/auth/ws-ticket") return this.restWsTicket(userId);
     if (method === "GET" && path === "/conversations") return this.restListConversations(userId);
+    if (method === "POST" && path === "/conversations/single") return this.restCreateSingle(body, userId);
     if (method === "POST" && path === "/conversations/sync") return this.restSync(body, userId);
     const convMatch = /^\/conversations\/(\d+)(?:\/(messages|read|pin))?$/.exec(path);
     if (convMatch) {
@@ -476,10 +500,382 @@ export class MockBackend {
     const msgMatch = /^\/messages\/(\d+)(\/recall)?$/.exec(path);
     if (msgMatch) return this.restMessageRoute(method, Number(msgMatch[1]!), Boolean(msgMatch[2]), userId);
     if (method === "GET" && path === "/users/me") return envelopeOk(this.publicUser(userId));
+    if (method === "PUT" && path === "/users/me") return this.restUpdateMe(body, userId);
+    if (method === "GET" && path === "/users/search") return this.restSearchUsers(req.query, userId);
+    const blockMatch = /^\/users\/(\d+)\/block$/.exec(path);
+    if (blockMatch) return this.restBlock(method, Number(blockMatch[1]!), userId);
+    if (method === "GET" && path === "/friends") return this.restListFriends(req.query, userId);
+    if (method === "GET" && path === "/friends/requests") return this.restListFriendRequests(req.query, userId);
+    if (method === "POST" && path === "/friends/apply") return this.restApplyFriend(body, userId);
+    const friendReqMatch = /^\/friends\/requests\/(\d+)\/(handle|cancel)$/.exec(path);
+    if (method === "POST" && friendReqMatch) {
+      return this.restHandleFriendRequest(Number(friendReqMatch[1]!), friendReqMatch[2]!, body, userId);
+    }
+    const friendMatch = /^\/friends\/(\d+)$/.exec(path);
+    if (method === "DELETE" && friendMatch) return this.restDeleteFriend(Number(friendMatch[1]!), userId);
+    if (path.startsWith("/groups")) return this.restGroups(req, userId);
     const presenceMatch = /^\/users\/(\d+)\/presence$/.exec(path);
     if (method === "GET" && presenceMatch) {
       const target = Number(presenceMatch[1]!);
       return envelopeOk({ userId: target, online: this.isOnline(target), lastActiveAt: nowMs() });
+    }
+    return envelopeErr(10001, "未知接口");
+  }
+
+  private publicView(user: StoredUser): Json {
+    return {
+      userId: user.userId,
+      account: `${user.account.slice(0, 1)}***${user.account.slice(-1)}`,
+      nickname: user.nickname,
+      avatarFileId: user.avatarFileId,
+      signature: user.signature
+    };
+  }
+
+  private friendViews(userId: number): Json[] {
+    return this.friendPairs
+      .filter((p) => p.userId === userId)
+      .flatMap((p) => {
+        const u = this.users.find((x) => x.userId === p.friendId);
+        if (!u) return [];
+        return [{
+          ...this.publicView(u),
+          alias: "",
+          online: this.isOnline(u.userId),
+          blockedByMe: this.blockedUsers.has(`${userId}:${p.friendId}`)
+        }];
+      });
+  }
+
+  private restUpdateMe(body: Json, userId: number): { status: number; body: string } {
+    const user = this.users.find((u) => u.userId === userId);
+    if (!user) return envelopeErr(30001, "用户不存在");
+    if (typeof body.nickname === "string") user.nickname = body.nickname.trim();
+    if (typeof body.signature === "string") user.signature = body.signature;
+    return envelopeOk(this.publicView(user));
+  }
+
+  private restSearchUsers(query: URLSearchParams, userId: number): { status: number; body: string } {
+    const keyword = (query.get("keyword") ?? "").trim().toLowerCase();
+    const items = this.users
+      .filter((u) => u.userId !== userId && (u.account.toLowerCase().includes(keyword) || u.nickname.toLowerCase().includes(keyword)))
+      .filter((u) => !this.blockedUsers.has(`${userId}:${u.userId}`) && !this.blockedUsers.has(`${u.userId}:${userId}`))
+      .map((u) => this.publicView(u));
+    return envelopeOk({ items });
+  }
+
+  private restBlock(method: string, targetId: number, userId: number): { status: number; body: string } {
+    const key = `${userId}:${targetId}`;
+    if (method === "POST") {
+      this.blockedUsers.add(key);
+      return envelopeOk({});
+    }
+    this.blockedUsers.delete(key);
+    return envelopeOk({});
+  }
+
+  private restListFriends(query: URLSearchParams, userId: number): { status: number; body: string } {
+    const page = Number(query.get("page") ?? 1);
+    const size = Number(query.get("pageSize") ?? 50);
+    const all = this.friendViews(userId);
+    return envelopeOk({ items: all.slice((page - 1) * size, page * size), hasMore: page * size < all.length });
+  }
+
+  private requestViews(userId: number, incoming: boolean): Json[] {
+    return this.friendRequests
+      .filter((r) => (incoming ? r.toUserId === userId : r.fromUserId === userId))
+      .map((r) => {
+        const from = this.users.find((u) => u.userId === r.fromUserId);
+        const to = this.users.find((u) => u.userId === r.toUserId);
+        return {
+          ...r,
+          handledAt: 0,
+          fromNickname: from?.nickname ?? "",
+          fromAccount: from ? `${from.account[0]}***${from.account.at(-1)}` : "",
+          toNickname: to?.nickname ?? "",
+          toAccount: to ? `${to.account[0]}***${to.account.at(-1)}` : ""
+        };
+      })
+      .sort((a, b) => (b.requestId as number) - (a.requestId as number));
+  }
+
+  private restListFriendRequests(query: URLSearchParams, userId: number): { status: number; body: string } {
+    const incoming = (query.get("type") ?? "received") !== "sent";
+    const all = this.requestViews(userId, incoming);
+    return envelopeOk({ items: all, hasMore: false });
+  }
+
+  private restApplyFriend(body: Json, userId: number): { status: number; body: string } {
+    const toUserId = Number(body.toUserId ?? 0);
+    if (toUserId === userId) return envelopeErr(30005, "不能添加自己为好友");
+    if (!this.users.some((u) => u.userId === toUserId)) return envelopeErr(30001, "用户不存在");
+    if (this.friendPairs.some((p) => p.userId === userId && p.friendId === toUserId)) return envelopeErr(30006, "已是好友");
+    const existing = this.friendRequests.find((r) => r.fromUserId === userId && r.toUserId === toUserId && r.status === 0);
+    if (existing) return envelopeOk({ requestId: existing.requestId });
+    const req = {
+      requestId: ++this.friendSeq,
+      fromUserId: userId,
+      toUserId,
+      message: String(body.message ?? ""),
+      status: 0,
+      createdAt: nowMs()
+    };
+    this.friendRequests.push(req);
+    this.sendToUser(toUserId, {
+      cmd: "friend.apply",
+      ts: nowMs(),
+      data: { requestId: req.requestId, fromUserId: userId, toUserId, message: req.message }
+    });
+    return envelopeOk({ requestId: req.requestId });
+  }
+
+  private restHandleFriendRequest(id: number, actionName: string, body: Json, userId: number): { status: number; body: string } {
+    const req = this.friendRequests.find((r) => r.requestId === id);
+    if (!req || req.status !== 0) return envelopeErr(30007, "好友申请不存在");
+    if (actionName === "cancel") {
+      if (req.fromUserId !== userId) return envelopeErr(30007, "好友申请不存在");
+      req.status = 3;
+      return envelopeOk({});
+    }
+    if (req.toUserId !== userId) return envelopeErr(30007, "好友申请不存在");
+    const accept = body.action === "accept";
+    req.status = accept ? 1 : 2;
+    if (accept) {
+      if (!this.friendPairs.some((p) => p.userId === req.fromUserId && p.friendId === req.toUserId)) {
+        this.friendPairs.push({ userId: req.fromUserId, friendId: req.toUserId }, { userId: req.toUserId, friendId: req.fromUserId });
+      }
+    }
+    this.sendToUser(req.fromUserId, {
+      cmd: "friend.accept",
+      ts: nowMs(),
+      data: { requestId: id, fromUserId: req.fromUserId, toUserId: req.toUserId, result: accept ? "accept" : "reject" }
+    });
+    return envelopeOk({ requestId: id, status: req.status });
+  }
+
+  private restDeleteFriend(friendId: number, userId: number): { status: number; body: string } {
+    for (let i = this.friendPairs.length - 1; i >= 0; i -= 1) {
+      const p = this.friendPairs[i]!;
+      if ((p.userId === userId && p.friendId === friendId) || (p.userId === friendId && p.friendId === userId)) {
+        this.friendPairs.splice(i, 1);
+      }
+    }
+    this.sendToUser(friendId, { cmd: "friend.delete", ts: nowMs(), data: { operatorId: userId, friendId } });
+    return envelopeOk({});
+  }
+
+  private groupView(group: Record<string, unknown> & { groupId: number; ownerId: number; memberIds: number[] }, userId: number): Json {
+    const myRole = group.ownerId === userId ? 1 : 3;
+    return { ...group, myRole, memberCount: group.memberIds.length, muteUntil: 0, muteAll: Boolean(group.muteAll), status: 0, banReason: "", maxMember: 500 };
+  }
+
+  private findGroup(id: number) {
+    return this.groups.find((g) => g.groupId === id);
+  }
+
+  private syncGroupConversation(group: { groupId: number; memberIds: number[]; conversationId?: unknown }): void {
+    const conv = this.findConversation(Number(group.conversationId ?? 0));
+    if (conv) conv.members = [...group.memberIds];
+  }
+
+  private memberView(groupId: number, userId: number): Json {
+    const user = this.users.find((u) => u.userId === userId);
+    const group = this.findGroup(groupId);
+    return {
+      groupId,
+      userId,
+      account: user?.account ?? `u${userId}`,
+      nickname: user?.nickname ?? `用户${userId}`,
+      avatarFileId: 0,
+      role: group?.ownerId === userId ? 1 : 3,
+      status: 0,
+      muteUntil: this.groupMutes.get(`${groupId}:${userId}`) ?? 0,
+      nicknameInGroup: "",
+      joinedAt: nowMs()
+    };
+  }
+
+  private restGroups(
+    req: { method: string; path: string; query: URLSearchParams; body: Json },
+    userId: number
+  ): { status: number; body: string } {
+    const { method, path, query, body } = req;
+    if (method === "POST" && path === "/groups") {
+      const id = ++this.groupSeq;
+      const name = String(body.name ?? "").trim();
+      if (!name) return envelopeErr(10001, "群名称不能为空");
+      const memberIds = Array.isArray(body.memberIds) ? body.memberIds.map(Number).filter((x) => Number.isFinite(x) && x !== userId) : [];
+      const convId = 200 + id;
+      const group = {
+        groupId: id,
+        groupNo: `G${1000 + id}`,
+        conversationId: convId,
+        name,
+        avatarFileId: 0,
+        ownerId: userId,
+        memberIds: [userId, ...memberIds],
+        createdAt: nowMs()
+      };
+      this.groups.push(group);
+      this.conversations.push({
+        id: convId,
+        type: 2,
+        members: group.memberIds,
+        lastSeq: 0,
+        pinned: false,
+        pinnedAt: 0,
+        messages: [],
+        memberReadSeq: {}
+      });
+      return envelopeOk({ group: this.groupView(group, userId) });
+    }
+    if (method === "GET" && path === "/groups/mine") {
+      const type = query.get("type") === "joined" ? "joined" : "created";
+      const items = this.groups
+        .filter((g) => (type === "created" ? g.ownerId === userId : g.ownerId !== userId && g.memberIds.includes(userId)))
+        .map((g) => this.groupView(g, userId));
+      return envelopeOk({ items, hasMore: false });
+    }
+    if (method === "GET" && path === "/groups/search") {
+      const keyword = query.get("keyword") ?? "";
+      const items = this.groups
+        .filter((g) => String(g.name).includes(keyword) || String(g.groupNo).includes(keyword))
+        .map((g) => this.groupView(g, userId));
+      return envelopeOk({ items });
+    }
+    if (method === "GET" && path === "/groups/join-requests") {
+      const incoming = (query.get("type") ?? "received") !== "sent";
+      const items = this.joinRequests
+        .filter((r) => {
+          const g = this.findGroup(r.groupId);
+          if (incoming) return Boolean(g && g.ownerId === userId && r.status === 0);
+          return r.userId === userId;
+        })
+        .map((r) => {
+          const g = this.findGroup(r.groupId);
+          const u = this.users.find((x) => x.userId === r.userId);
+          return {
+            ...r,
+            groupName: g?.name ?? "",
+            nickname: u?.nickname ?? "",
+            account: u?.account ?? "",
+            inviterId: 0,
+            handledAt: 0
+          };
+        });
+      return envelopeOk({ items, hasMore: false });
+    }
+    const handleJoin = /^\/groups\/join-requests\/(\d+)\/handle$/.exec(path);
+    if (method === "POST" && handleJoin) {
+      const r = this.joinRequests.find((x) => x.requestId === Number(handleJoin[1]));
+      if (!r) return envelopeErr(50010, "入群申请不存在");
+      r.status = body.action === "accept" ? 1 : 2;
+      if (r.status === 1) {
+        const g = this.findGroup(r.groupId);
+        if (g && !g.memberIds.includes(r.userId)) {
+          g.memberIds.push(r.userId);
+          this.syncGroupConversation(g);
+        }
+      }
+      return envelopeOk({ requestId: r.requestId, status: r.status });
+    }
+    const base = /^\/groups\/(\d+)(\/.*)?$/.exec(path);
+    if (!base) return envelopeErr(10001, "未知接口");
+    const group = this.findGroup(Number(base[1]));
+    if (!group) return envelopeErr(50001, "群组不存在");
+    const tail = base[2] ?? "";
+    const isOwner = group.ownerId === userId;
+    const isMember = group.memberIds.includes(userId);
+    if (method === "GET" && tail === "") return envelopeOk({ group: this.groupView(group, userId) });
+    if (method === "PUT" && tail === "") {
+      if (!isOwner) return envelopeErr(50004, "无操作权限");
+      if (typeof body.name === "string") group.name = body.name.trim();
+      return envelopeOk({ group: this.groupView(group, userId) });
+    }
+    if (method === "DELETE" && tail === "") {
+      if (!isOwner) return envelopeErr(50004, "无操作权限");
+      const idx = this.groups.indexOf(group);
+      if (idx >= 0) this.groups.splice(idx, 1);
+      const convIdx = this.conversations.findIndex((c) => c.id === Number(group.conversationId));
+      if (convIdx >= 0) this.conversations.splice(convIdx, 1);
+      return envelopeOk({});
+    }
+    if (path.endsWith("/members") && method === "GET") {
+      if (!isMember) return envelopeErr(50002, "非群成员");
+      const keyword = (query.get("keyword") ?? "").trim();
+      let items = group.memberIds.map((id) => this.memberView(group.groupId, id));
+      if (keyword) items = items.filter((m) => String(m.nickname).includes(keyword) || String(m.account).includes(keyword));
+      return envelopeOk({ items, hasMore: false });
+    }
+    if (path.endsWith("/members") && method === "POST") {
+      if (!isOwner) return envelopeErr(50004, "无操作权限");
+      const ids = Array.isArray(body.userIds) ? body.userIds.map(Number) : [];
+      let added = 0;
+      for (const id of ids) {
+        if (Number.isFinite(id) && !group.memberIds.includes(id)) {
+          group.memberIds.push(id);
+          added += 1;
+        }
+      }
+      this.syncGroupConversation(group);
+      return envelopeOk({ added });
+    }
+    if (method === "POST" && tail === "/leave") {
+      if (isOwner) return envelopeErr(50008, "群主不能退群");
+      const i = group.memberIds.indexOf(userId);
+      if (i >= 0) group.memberIds.splice(i, 1);
+      this.syncGroupConversation(group);
+      return envelopeOk({});
+    }
+    if (method === "PUT" && tail === "/mute-all") {
+      if (!isOwner) return envelopeErr(50004, "无操作权限");
+      group.muteAll = Boolean(body.enabled);
+      return envelopeOk({});
+    }
+    if (path.endsWith("/notices") && method === "GET") {
+      if (!isMember) return envelopeErr(50002, "非群成员");
+      return envelopeOk({ items: this.groupNotices.filter((n) => n.groupId === group.groupId), hasMore: false });
+    }
+    if (path.endsWith("/notices") && method === "POST") {
+      if (!isOwner) return envelopeErr(50004, "无操作权限");
+      const content = String(body.content ?? "").trim();
+      if (!content) return envelopeErr(10001, "公告不能为空");
+      const notice = { noticeId: ++this.noticeSeq, groupId: group.groupId, publisherId: userId, content, createdAt: nowMs() };
+      this.groupNotices.push(notice);
+      return envelopeOk({ notice });
+    }
+    if (path.endsWith("/join-requests") && method === "POST") {
+      const existing = this.joinRequests.find((r) => r.groupId === group.groupId && r.userId === userId && r.status === 0);
+      if (existing) return envelopeOk({ requestId: existing.requestId });
+      if (group.memberIds.includes(userId)) return envelopeErr(10001, "已是群成员");
+      const row = { requestId: ++this.joinSeq, groupId: group.groupId, userId, message: String(body.message ?? ""), status: 0, createdAt: nowMs() };
+      this.joinRequests.push(row);
+      return envelopeOk({ requestId: row.requestId });
+    }
+    const memberMatch = /^\/groups\/\d+\/members\/(\d+)(?:\/(role|mute))?$/.exec(path);
+    if (memberMatch) {
+      if (!isOwner) return envelopeErr(50004, "无操作权限");
+      const targetId = Number(memberMatch[1]);
+      if (targetId === group.ownerId) return envelopeErr(50009, "不能操作群主");
+      const action = memberMatch[2];
+      if (method === "DELETE" && !action) {
+        const i = group.memberIds.indexOf(targetId);
+        if (i >= 0) group.memberIds.splice(i, 1);
+        this.syncGroupConversation(group);
+        return envelopeOk({});
+      }
+      if (method === "PUT" && action === "mute") {
+        const key = `${group.groupId}:${targetId}`;
+        if (body.muted) {
+          const minutes = Number(body.minutes ?? 0);
+          if (!Number.isFinite(minutes) || minutes <= 0) return envelopeErr(10001, "禁言时长无效");
+          this.groupMutes.set(key, nowMs() + minutes * 60_000);
+        } else {
+          this.groupMutes.delete(key);
+        }
+        return envelopeOk({});
+      }
+      return envelopeOk({});
     }
     return envelopeErr(10001, "未知接口");
   }
@@ -525,6 +921,28 @@ export class MockBackend {
     const ticket = `ticket-${++this.ticketSeq}`;
     this.tickets.set(ticket, userId);
     return envelopeOk({ ticket, expiresIn: 60 });
+  }
+
+  private restCreateSingle(body: Json, userId: number): { status: number; body: string } {
+    const peerId = Number(body.peerUserId ?? 0);
+    if (peerId === userId) return envelopeErr(10001, "不能与自己创建会话");
+    if (!this.users.some((u) => u.userId === peerId)) return envelopeErr(30001, "用户不存在");
+    const existing = this.conversations.find(
+      (c) => c.type === 1 && c.members.includes(userId) && c.members.includes(peerId)
+    );
+    if (existing) return envelopeOk({ conversationId: existing.id });
+    const conv: StoredConversation = {
+      id: ++this.convSeq,
+      type: 1,
+      members: [userId, peerId],
+      lastSeq: 0,
+      pinned: false,
+      pinnedAt: 0,
+      messages: [],
+      memberReadSeq: {}
+    };
+    this.conversations.push(conv);
+    return envelopeOk({ conversationId: conv.id });
   }
 
   private restListConversations(userId: number): { status: number; body: string } {

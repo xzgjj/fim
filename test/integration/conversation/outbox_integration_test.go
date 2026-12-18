@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -41,9 +42,11 @@ func TestOutboxRelayKafkaOutageAndRecovery(t *testing.T) {
 	row := loadOutboxRow(t, fx, "message.created", key)
 	mustTrue(t, row.Status == outbox.StatusPending && row.RetryCount == 0, "initial outbox=%+v", row)
 
+	clock := time.Now()
 	relayer := &outbox.Relayer{
 		DB: fx.db, Sender: sender, BatchSize: 10, MaxRetry: 3,
 		DLQTopic: "im.event.dlq", Logger: discardLogger(),
+		Now: func() time.Time { return clock },
 	}
 	published, err := relayer.RelayOnce(ctx)
 	mustNoErr(t, err, "RelayOnce during outage")
@@ -51,10 +54,17 @@ func TestOutboxRelayKafkaOutageAndRecovery(t *testing.T) {
 	row = loadOutboxRow(t, fx, "message.created", key)
 	mustTrue(t, row.Status == outbox.StatusPending && row.RetryCount == 1, "failed attempt row=%+v", row)
 	mustTrue(t, row.PublishedAt == nil, "published_at set while down: %v", row.PublishedAt)
+	mustTrue(t, row.NextRetryAt != nil, "next_retry_at not set: %+v", row)
 	mustTrue(t, sender.attemptsCount() == 1 && len(sender.sentTo(logic.TopicIMMessage)) == 0, "sender state")
 	mustTrue(t, countOutbox(t, fx, logic.TopicIMMessage, convID) == 1, "duplicate outbox rows during outage")
 
-	// Still down: retry count increases but below MaxRetry stays pending.
+	// Before the backoff deadline the row is skipped entirely.
+	published, err = relayer.RelayOnce(ctx)
+	mustNoErr(t, err, "RelayOnce before backoff")
+	mustTrue(t, published == 0 && sender.attemptsCount() == 1, "row retried before backoff")
+
+	// Still down: after backoff retry count increases but below MaxRetry stays pending.
+	clock = clock.Add(time.Hour)
 	published, err = relayer.RelayOnce(ctx)
 	mustNoErr(t, err, "second RelayOnce during outage")
 	mustTrue(t, published == 0, "second published=%d", published)
@@ -63,6 +73,7 @@ func TestOutboxRelayKafkaOutageAndRecovery(t *testing.T) {
 
 	// Kafka recovers: the same pending row publishes once and is marked sent.
 	sender.setDown(false)
+	clock = clock.Add(time.Hour)
 	published, err = relayer.RelayOnce(ctx)
 	mustNoErr(t, err, "RelayOnce after recovery")
 	mustTrue(t, published == 1, "published after recovery=%d", published)
@@ -101,9 +112,11 @@ func TestOutboxRelayMaxRetryMarksFailedAndDeadLetters(t *testing.T) {
 
 	sender := newFlakySender()
 	sender.failTopic(logic.TopicIMMessage)
+	clock := time.Now()
 	relayer := &outbox.Relayer{
 		DB: fx.db, Sender: sender, BatchSize: 10, MaxRetry: 2,
 		DLQTopic: "im.event.dlq", Logger: discardLogger(),
+		Now: func() time.Time { return clock },
 	}
 
 	published, err := relayer.RelayOnce(ctx)
@@ -113,6 +126,7 @@ func TestOutboxRelayMaxRetryMarksFailedAndDeadLetters(t *testing.T) {
 	mustTrue(t, row.Status == outbox.StatusPending && row.RetryCount == 1, "attempt1 row=%+v", row)
 	mustTrue(t, len(sender.sentTo("im.event.dlq")) == 0, "DLQ sent before max retry")
 
+	clock = clock.Add(time.Hour)
 	published, err = relayer.RelayOnce(ctx)
 	mustNoErr(t, err, "RelayOnce attempt 2")
 	mustTrue(t, published == 0, "attempt2 published=%d", published)
@@ -137,14 +151,24 @@ func TestOutboxRelayGlobalOutageRecoversDLQ(t *testing.T) {
 
 	sender := newFlakySender()
 	sender.setDown(true)
+	clock := time.Now()
 	relayer := &outbox.Relayer{
 		DB: fx.db, Sender: sender, BatchSize: 10, MaxRetry: 2,
 		DLQTopic: "im.event.dlq", Logger: discardLogger(),
+		Now: func() time.Time { return clock },
 	}
 	for i := 0; i < 2; i++ {
 		published, err := relayer.RelayOnce(ctx)
-		mustNoErr(t, err, "RelayOnce during global outage")
+		if i == 0 {
+			mustNoErr(t, err, "RelayOnce during global outage")
+		} else {
+			// Retry exhaustion must forward to DLQ; when Kafka is still down
+			// that forwarding failure is surfaced instead of swallowed.
+			mustTrue(t, err != nil && strings.Contains(err.Error(), "kafka unavailable"),
+				"DLQ failure not returned: %v", err)
+		}
 		mustTrue(t, published == 0, "published during outage=%d", published)
+		clock = clock.Add(time.Hour)
 	}
 	row := loadOutboxRow(t, fx, "message.created", key)
 	mustTrue(t, row.Status == outbox.StatusFailed && row.RetryCount == 2, "outage exhausted row=%+v", row)

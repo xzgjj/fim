@@ -36,6 +36,12 @@ export async function sendMessage(page: Page, text: string): Promise<void> {
   await input.press("Enter");
 }
 
+export async function confirmDialog(page: Page): Promise<void> {
+  const box = page.locator(".el-message-box");
+  await expect(box).toBeVisible();
+  await box.locator(".el-message-box__btns .el-button--primary").click();
+}
+
 export async function waitReconnectWindow(page: Page): Promise<void> {
   await page.waitForTimeout(runtime.ws.reconnectBase + runtime.ws.reconnectJitter);
 }

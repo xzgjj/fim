@@ -25,6 +25,7 @@ type App struct {
 	auth      AuthClient
 	users     UserClient
 	conv      ConversationClient
+	group     GroupClient
 	presence  PresenceQuerier
 	pubKey    *rsa.PublicKey
 	logger    *slog.Logger
@@ -56,7 +57,7 @@ func New(opts Options) (*App, error) {
 	}
 	return &App{
 		cfg: opts.Config, rdb: opts.Redis, auth: opts.Auth, users: opts.Users,
-		conv: opts.Conv, presence: opts.Presence, pubKey: opts.PublicKey,
+		conv: opts.Conv, group: opts.Group, presence: opts.Presence, pubKey: opts.PublicKey,
 		logger: opts.Logger, limiter: opts.Limiter, now: opts.Now,
 		wsHandler: opts.WSHandler,
 	}, nil
@@ -75,8 +76,35 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodDelete, "/api/v1/auth/sessions/{deviceId}", true, a.handleKickSession},
 		{http.MethodGet, "/api/v1/users/me", true, a.handleGetMe},
 		{http.MethodPut, "/api/v1/users/me", true, a.handleUpdateMe},
-		{http.MethodGet, "/api/v1/users/{id}", true, a.handleGetUser},
+		{http.MethodGet, "/api/v1/users/search", true, a.handleSearchUsers},
 		{http.MethodGet, "/api/v1/users/{id}/presence", true, a.handleGetPresence},
+		{http.MethodPost, "/api/v1/users/{id}/block", true, a.handleBlockUser},
+		{http.MethodDelete, "/api/v1/users/{id}/block", true, a.handleUnblockUser},
+		{http.MethodGet, "/api/v1/users/{id}", true, a.handleGetUser},
+		{http.MethodGet, "/api/v1/friends", true, a.handleListFriends},
+		{http.MethodGet, "/api/v1/friends/requests", true, a.handleListFriendRequests},
+		{http.MethodPost, "/api/v1/friends/apply", true, a.handleApplyFriend},
+		{http.MethodPost, "/api/v1/friends/requests/{id}/handle", true, a.handleHandleFriendRequest},
+		{http.MethodPost, "/api/v1/friends/requests/{id}/cancel", true, a.handleCancelFriendRequest},
+		{http.MethodDelete, "/api/v1/friends/{friendId}", true, a.handleDeleteFriend},
+		{http.MethodGet, "/api/v1/groups/mine", true, a.handleListMyGroups},
+		{http.MethodGet, "/api/v1/groups/search", true, a.handleSearchGroups},
+		{http.MethodGet, "/api/v1/groups/join-requests", true, a.handleListJoinRequests},
+		{http.MethodPost, "/api/v1/groups/join-requests/{id}/handle", true, a.handleHandleJoinRequest},
+		{http.MethodPost, "/api/v1/groups", true, a.handleCreateGroup},
+		{http.MethodGet, "/api/v1/groups/{id}/members", true, a.handleListGroupMembers},
+		{http.MethodPost, "/api/v1/groups/{id}/members", true, a.handleInviteMembers},
+		{http.MethodDelete, "/api/v1/groups/{id}/members/{uid}", true, a.handleKickMember},
+		{http.MethodPut, "/api/v1/groups/{id}/members/{uid}/role", true, a.handleSetMemberRole},
+		{http.MethodPut, "/api/v1/groups/{id}/members/{uid}/mute", true, a.handleMuteMember},
+		{http.MethodPost, "/api/v1/groups/{id}/leave", true, a.handleLeaveGroup},
+		{http.MethodPut, "/api/v1/groups/{id}/mute-all", true, a.handleMuteAll},
+		{http.MethodPost, "/api/v1/groups/{id}/join-requests", true, a.handleApplyJoinGroup},
+		{http.MethodGet, "/api/v1/groups/{id}/notices", true, a.handleListGroupNotices},
+		{http.MethodPost, "/api/v1/groups/{id}/notices", true, a.handlePublishNotice},
+		{http.MethodGet, "/api/v1/groups/{id}", true, a.handleGetGroup},
+		{http.MethodPut, "/api/v1/groups/{id}", true, a.handleUpdateGroup},
+		{http.MethodDelete, "/api/v1/groups/{id}", true, a.handleDisbandGroup},
 		{http.MethodGet, "/api/v1/conversations", true, a.handleListConversations},
 		{http.MethodPost, "/api/v1/conversations/single", true, a.handleCreateSingleConversation},
 		{http.MethodPost, "/api/v1/conversations/sync", true, a.handleSyncMessages},

@@ -59,6 +59,30 @@ func (h *hookStore) CreateSingleConversation(ctx context.Context, conv *model.Co
 	}
 	return h.memStore.CreateSingleConversation(ctx, conv, members)
 }
+func (h *hookStore) CreateGroupConversation(ctx context.Context, conv *model.Conversation, members []*model.ConversationMember) (*model.Conversation, error) {
+	if err := h.fail("CreateGroupConversation"); err != nil {
+		return nil, err
+	}
+	return h.memStore.CreateGroupConversation(ctx, conv, members)
+}
+func (h *hookStore) DisbandGroupConversation(ctx context.Context, groupID uint64, now time.Time) error {
+	if err := h.fail("DisbandGroupConversation"); err != nil {
+		return err
+	}
+	return h.memStore.DisbandGroupConversation(ctx, groupID, now)
+}
+func (h *hookStore) UpsertMemberActive(ctx context.Context, convID, userID uint64, now time.Time) error {
+	if err := h.fail("UpsertMemberActive"); err != nil {
+		return err
+	}
+	return h.memStore.UpsertMemberActive(ctx, convID, userID, now)
+}
+func (h *hookStore) ListMemberIDsPage(ctx context.Context, convID, cursor uint64, limit int) ([]uint64, error) {
+	if err := h.fail("ListMemberIDsPage"); err != nil {
+		return nil, err
+	}
+	return h.memStore.ListMemberIDsPage(ctx, convID, cursor, limit)
+}
 func (h *hookStore) GetMember(ctx context.Context, convID, userID uint64) (*model.ConversationMember, error) {
 	if err := h.fail("GetMember"); err != nil {
 		return nil, err

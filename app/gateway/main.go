@@ -6,6 +6,7 @@ import (
 	"flag"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/logx"
@@ -16,15 +17,18 @@ import (
 
 	authclient "fim/app/auth/rpc/client"
 	convclient "fim/app/conversation/rpc/client"
-	"fim/app/gateway/config"
+	convpb "fim/app/conversation/rpc/pb"
+	gatewaycfg "fim/app/gateway/config"
 	"fim/app/gateway/hub"
 	"fim/app/gateway/push"
 	"fim/app/gateway/rpcapi"
 	"fim/app/gateway/server"
+	groupclient "fim/app/group/rpc/client"
 	userclient "fim/app/user/rpc/client"
 	userpb "fim/app/user/rpc/pb"
 	"fim/pkg/jwtx"
 	pkgkafka "fim/pkg/kafka"
+	"fim/pkg/lifecycle"
 	"fim/pkg/logging"
 	"fim/pkg/ratelimit"
 	"fim/pkg/rpcboot"
@@ -36,7 +40,7 @@ func main() {
 	if *configPath == "" {
 		*configPath = "configs/gateway.yaml"
 	}
-	cfg, err := config.Load(*configPath)
+	cfg, err := gatewaycfg.Load(*configPath)
 	if err != nil {
 		panic(err)
 	}
@@ -91,6 +95,28 @@ func (a friendAdapter) ListFriendIDs(ctx context.Context, userID int64) ([]int64
 	return resp.UserIDs, nil
 }
 
+// groupMembersAdapter pages conversation member ids for large-group events.
+type groupMembersAdapter struct{ conv *convclient.Client }
+
+func (a groupMembersAdapter) list(ctx context.Context, _, conversationID int64) ([]int64, error) {
+	const pageSize = 500
+	out := make([]int64, 0)
+	var cursor int64
+	for {
+		resp, err := a.conv.ListMemberIDs(ctx, &convpb.ListMemberIDsReq{
+			ConversationID: conversationID, Cursor: cursor, Limit: pageSize,
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, resp.UserIDs...)
+		if resp.NextCursor <= cursor || len(resp.UserIDs) == 0 {
+			return out, nil
+		}
+		cursor = resp.NextCursor
+	}
+}
+
 type presenceAdapter struct {
 	presence *push.Presence
 	friends  push.FriendResolver
@@ -125,7 +151,7 @@ func (a pushConsumerAdapter) Commit(ctx context.Context, m push.Message) error {
 }
 func (a pushConsumerAdapter) Close() error { return a.c.Close() }
 
-func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, func(), error) {
+func buildApp(cfg gatewaycfg.Config, logger *slog.Logger) (*server.App, *hub.Hub, func(), error) {
 	var closers []func()
 	addClose := func(fn func()) { closers = append(closers, fn) }
 	cleanup := func() {
@@ -159,6 +185,11 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 		return fail(err)
 	}
 	addClose(func() { _ = convCli.Close() })
+	groupCli, err := groupclient.New(cfg.GroupRPC.Endpoints, cfg.GroupRPC.Timeout)
+	if err != nil {
+		return fail(err)
+	}
+	addClose(func() { _ = groupCli.Close() })
 	kProducer := pkgkafka.NewProducer(cfg.Kafka.Brokers)
 	addClose(func() { _ = kProducer.Close() })
 
@@ -196,8 +227,12 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	}
 	loop, err := push.NewConsumerLoop(push.ConsumerOptions{
 		Broker: pushConsumerAdapter{c: kConsumer}, Producer: producer,
-		Translator: &push.Translator{Friends: friends}, Router: router,
-		Redis: rdb, Retry: cfg.Kafka.Consumer.Retry, RetryBackoff: cfg.Kafka.Consumer.RetryBackoff,
+		Translator: &push.Translator{
+			Friends:      friends,
+			GroupMembers: groupMembersAdapter{conv: convCli}.list,
+		},
+		Router: router,
+		Redis:  rdb, Retry: cfg.Kafka.Consumer.Retry, RetryBackoff: cfg.Kafka.Consumer.RetryBackoff,
 		Timeout: cfg.Kafka.Consumer.Timeout, DedupTTL: cfg.Push.DedupTTL,
 		DLQTopic: cfg.Kafka.DLQTopic, Logger: logger,
 	})
@@ -206,16 +241,16 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	}
 	app, err := server.New(server.Options{
 		Config: cfg, Redis: rdb, Auth: authCli, Users: userCli,
-		Conv: convCli, Presence: presenceAdapter{presence: presence, friends: friends},
+		Conv: convCli, Group: groupCli, Presence: presenceAdapter{presence: presence, friends: friends},
 		PublicKey: pub, Logger: logger, Limiter: limiter, WSHandler: wsHub,
 	})
 	if err != nil {
 		return fail(err)
 	}
 	wsHub.SetFrameHandler(app)
-	ctx, cancel := context.WithCancel(context.Background())
-	addClose(cancel)
-	go loop.Run(ctx)
+	bg := lifecycle.New(context.Background(), logger)
+	addClose(func() { bg.Stop(5 * time.Second) })
+	bg.Go("push consumer loop", func(ctx context.Context) { loop.Run(ctx) })
 	pushSrv, rpcErr := rpcboot.NewServer(rpcboot.ServerConfig{
 		Name: cfg.Name + "-push", ListenOn: cfg.GatewayRPC.ListenOn,
 		Timeout: cfg.GatewayRPC.Timeout.Milliseconds(),
@@ -225,7 +260,14 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	if rpcErr != nil {
 		logger.Warn("gateway push rpc disabled", slog.Any("error", rpcErr))
 	} else {
-		go pushSrv.Start()
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.Error("push rpc panic", slog.Any("panic", r))
+				}
+			}()
+			pushSrv.Start()
+		}()
 		addClose(pushSrv.Stop)
 	}
 	return app, wsHub, cleanup, nil

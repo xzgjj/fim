@@ -1,25 +1,30 @@
-// Command fim-user exposes the FIM user profile gRPC service (go-zero zRPC).
+// Command fim-user exposes the FIM user profile and social graph gRPC service (go-zero zRPC).
 package main
 
 import (
+	"context"
 	"flag"
 	"log/slog"
 	"os"
+	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/discov"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/service"
 	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
-	gormmysql "gorm.io/driver/mysql"
-	"gorm.io/gorm"
-	glog "gorm.io/gorm/logger"
 
 	usercfg "fim/app/user/rpc/config"
 	"fim/app/user/rpc/logic"
 	"fim/app/user/rpc/model"
 	userpb "fim/app/user/rpc/pb"
+	"fim/pkg/idgen"
+	"fim/pkg/kafka"
+	"fim/pkg/lifecycle"
 	"fim/pkg/logging"
+	"fim/pkg/outbox"
+	"fim/pkg/rpcboot"
 	"fim/pkg/rpccodec"
 )
 
@@ -41,12 +46,18 @@ func main() {
 	defer func() { _ = logCloser.Close() }()
 	logx.Disable()
 
-	svc, cleanup, err := buildService(cfg, logger)
+	svc, relayer, cleanup, err := buildService(cfg, logger)
 	if err != nil {
 		logger.Error("user init failed", slog.Any("error", err))
 		os.Exit(1)
 	}
 	defer cleanup()
+
+	bg := lifecycle.New(context.Background(), logger)
+	defer bg.Stop(5 * time.Second)
+	bg.Go("outbox relay", func(ctx context.Context) { outbox.RunRelay(ctx, relayer, cfg.Outbox.RelayInterval, logger) })
+	bg.Go("friend request sweep", func(ctx context.Context) { expireLoop(ctx, svc, cfg.Friend.SweepInterval, logger) })
+	bg.Go("auth event consumer", func(ctx context.Context) { consumeAuthLoop(ctx, cfg, svc, logger) })
 
 	srv, err := zrpc.NewServer(zrpc.RpcServerConf{
 		ServiceConf: service.ServiceConf{
@@ -71,26 +82,78 @@ func main() {
 	srv.Start()
 }
 
-func buildService(cfg usercfg.Config, logger *slog.Logger) (*logic.Service, func(), error) {
-	db, err := gorm.Open(gormmysql.Open(cfg.MySQL.DataSource), &gorm.Config{Logger: glog.Default.LogMode(glog.Silent)})
-	if err != nil {
-		return nil, nil, err
+func buildService(cfg usercfg.Config, logger *slog.Logger) (*logic.Service, *outbox.Relayer, func(), error) {
+	if err := idgen.InitDefault(cfg.NodeID); err != nil {
+		return nil, nil, nil, err
 	}
-	sqlDB, err := db.DB()
+	db, sqlDB, err := rpcboot.OpenMySQL(cfg.MySQL.DataSource)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	rdb := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB})
+	store := model.NewGormStore(db)
 	svc, err := logic.New(logic.Options{
-		Store:        model.NewGormStore(db),
-		NicknameMin:  cfg.User.NicknameMin,
-		NicknameMax:  cfg.User.NicknameMax,
-		SignatureMax: cfg.User.SignatureMax,
-		AvatarMax:    cfg.User.AvatarFileIDMax,
-		Logger:       logger,
+		Store:            store,
+		Social:           model.NewGormSocialStore(db),
+		Redis:            rdb,
+		NicknameMin:      cfg.User.NicknameMin,
+		NicknameMax:      cfg.User.NicknameMax,
+		SignatureMax:     cfg.User.SignatureMax,
+		AvatarMax:        cfg.User.AvatarFileIDMax,
+		SearchMax:        cfg.Search.MaxResults,
+		PageMax:          cfg.Page.MaxSize,
+		FriendMessageMax: cfg.Friend.MessageMax,
+		FriendRequestTTL: cfg.Friend.RequestTTL,
+		ConsumedDedupTTL: cfg.Kafka.DedupTTL,
+		Producer:         "user",
+		IDs:              idgen.NextID,
+		Logger:           logger,
 	})
 	if err != nil {
+		_ = rdb.Close()
 		_ = sqlDB.Close()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return svc, func() { _ = sqlDB.Close() }, nil
+	producer := kafka.NewProducer(cfg.Kafka.Brokers)
+	relayer := &outbox.Relayer{
+		DB: db, Sender: producer, BatchSize: cfg.Outbox.RelayBatch,
+		MaxRetry: cfg.Outbox.MaxRetry, DLQTopic: cfg.Kafka.DLQTopic,
+		Logger: logger, Now: time.Now,
+	}
+	cleanup := func() {
+		_ = producer.Close()
+		_ = rdb.Close()
+		_ = sqlDB.Close()
+	}
+	return svc, relayer, cleanup, nil
+}
+
+func expireLoop(ctx context.Context, svc *logic.Service, interval time.Duration, logger *slog.Logger) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			n, err := svc.ExpireFriendRequests(ctx)
+			if err != nil {
+				logger.Warn("expire friend requests failed", slog.Any("error", err))
+			} else if n > 0 {
+				logger.Info("friend requests expired", slog.Int64("count", n))
+			}
+		}
+	}
+}
+
+func consumeAuthLoop(ctx context.Context, cfg usercfg.Config, svc *logic.Service, logger *slog.Logger) {
+	if len(cfg.Kafka.Brokers) == 0 {
+		return
+	}
+	consumer := kafka.NewConsumer(cfg.Kafka.Brokers, cfg.Kafka.Group, []string{cfg.Kafka.AuthTopic})
+	defer func() { _ = consumer.Close() }()
+	dlq := kafka.NewProducer(cfg.Kafka.Brokers)
+	defer func() { _ = dlq.Close() }()
+	opts := kafka.LoopOptions{Wait: cfg.Kafka.ConsumeWait, DLQ: dlq, DLQTopic: cfg.Kafka.DLQTopic}
+	kafka.ConsumeLoop(ctx, consumer, opts, logger, "user auth event", svc.ConsumeAuthEvent)
 }

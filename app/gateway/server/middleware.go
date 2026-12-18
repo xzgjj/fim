@@ -99,7 +99,12 @@ func (a *App) preAuthScope(r *http.Request) (string, string) {
 		}
 	}
 	if strings.HasPrefix(path, "/api/v1/") {
-		sum := sha256.Sum256([]byte(bearerToken(r.Header.Get("Authorization"))))
+		token := bearerToken(r.Header.Get("Authorization"))
+		if token == "" {
+			// Anonymous callers must not share a single bucket (review P2-22).
+			return "api:anon", clientIP(r)
+		}
+		sum := sha256.Sum256([]byte(token))
 		return "api:user", hex.EncodeToString(sum[:16])
 	}
 	return "", ""
@@ -174,8 +179,10 @@ func (a *App) sessionAlive(ctx context.Context, claims *jwtx.AccessClaims) error
 	}
 	resp, err := a.auth.CheckToken(ctx, &authpb.CheckTokenReq{SessionID: claims.SessionID})
 	if err != nil {
-		a.logger.Warn("session fallback failed", slog.Any("error", err))
-		return errno.New(errno.SessionRevoked, "")
+		// Infrastructure failure must not look like a revoked session
+		// (review M-05): clients would force logout on a transient outage.
+		a.logger.Error("session fallback failed", slog.Any("error", err))
+		return errno.New(errno.InternalError, "会话校验失败")
 	}
 	if !resp.Valid || resp.UserID != claims.UserID || resp.DeviceID != claims.DeviceID {
 		return errno.New(errno.SessionRevoked, "")

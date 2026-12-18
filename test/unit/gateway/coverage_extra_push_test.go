@@ -102,8 +102,8 @@ func TestRouterNilDependenciesAndLookupErrors(t *testing.T) {
 	ctx := context.Background()
 	// Nil Redis / nil peers are skipped safely.
 	r := &push.Router{SelfID: "gw-a", Hub: &fakeLocalHub{}}
-	r.Deliver(ctx, 1, "d1", []byte(`{}`))
-	r.Kick(ctx, 1, "d1", "bye")
+	_ = r.Deliver(ctx, 1, "d1", []byte(`{}`))
+	_ = r.Kick(ctx, 1, "d1", "bye")
 
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
@@ -111,9 +111,9 @@ func TestRouterNilDependenciesAndLookupErrors(t *testing.T) {
 	// GetConn error branch: closed miniredis.
 	mr.Close()
 	rErr := &push.Router{SelfID: "gw-a", Redis: rdb, Hub: &fakeLocalHub{}, ScanCount: 5}
-	rErr.Deliver(ctx, 1, "d1", []byte(`{}`))
-	rErr.Deliver(ctx, 1, "", []byte(`{}`))
-	rErr.Kick(ctx, 1, "", "bye")
+	_ = rErr.Deliver(ctx, 1, "d1", []byte(`{}`))
+	_ = rErr.Deliver(ctx, 1, "", []byte(`{}`))
+	_ = rErr.Kick(ctx, 1, "", "bye")
 
 	// Remote delivery with zero Timeout and nil logger + nil peers.
 	mr2 := miniredis.RunT(t)
@@ -122,16 +122,16 @@ func TestRouterNilDependenciesAndLookupErrors(t *testing.T) {
 	mustNoErr(t, rdb2.HSet(ctx, redisx.ConnKey(2, "d1"), "gatewayId", "gw-b", "connId", "c1").Err(), "hset remote conn")
 	hub2 := &fakeLocalHub{}
 	rRemote := &push.Router{SelfID: "gw-a", Redis: rdb2, Hub: hub2}
-	rRemote.Deliver(ctx, 2, "d1", []byte(`{}`)) // nil peers skipped
-	rRemote.Kick(ctx, 2, "d1", "bye")
+	_ = rRemote.Deliver(ctx, 2, "d1", []byte(`{}`)) // nil peers skipped
+	_ = rRemote.Kick(ctx, 2, "d1", "bye")
 	peers := &fakePeerClient{pushErr: errors.New("push failed"), kickErr: errors.New("kick failed")}
 	rRemote.Peers = peers // warn called with nil logger
-	rRemote.Deliver(ctx, 2, "d1", []byte(`{}`))
-	rRemote.Kick(ctx, 2, "d1", "bye")
+	_ = rRemote.Deliver(ctx, 2, "d1", []byte(`{}`))
+	_ = rRemote.Kick(ctx, 2, "d1", "bye")
 	// Local record with hub error and nil logger.
 	hub2.err = errors.New("hub down")
 	rLocal := &push.Router{SelfID: "gw-a", Redis: rdb2, Hub: hub2}
-	rLocal.Deliver(ctx, 2, "d1", []byte(`{}`))
+	_ = rLocal.Deliver(ctx, 2, "d1", []byte(`{}`))
 }
 
 func TestPeerSetAndRPCClientErrors(t *testing.T) {

@@ -67,6 +67,19 @@ func (s *GormStore) GetConversation(ctx context.Context, id uint64) (*Conversati
 // CreateSingleConversation inserts a single-chat conversation and its two
 // member rows idempotently on unique_key.
 func (s *GormStore) CreateSingleConversation(ctx context.Context, conv *Conversation, members []*ConversationMember) (*Conversation, error) {
+	return s.createConversationWithMembers(ctx, conv, members)
+}
+
+// CreateGroupConversation creates one conversation per group (unique_key
+// "g:<groupId>") together with its active members; repeated calls return the
+// existing conversation and ignore duplicate member rows.
+func (s *GormStore) CreateGroupConversation(ctx context.Context, conv *Conversation, members []*ConversationMember) (*Conversation, error) {
+	return s.createConversationWithMembers(ctx, conv, members)
+}
+
+// createConversationWithMembers inserts the conversation idempotently on
+// unique_key, resolves the stored row and attaches every member row.
+func (s *GormStore) createConversationWithMembers(ctx context.Context, conv *Conversation, members []*ConversationMember) (*Conversation, error) {
 	var result Conversation
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(conv).Error; err != nil {
@@ -87,6 +100,60 @@ func (s *GormStore) CreateSingleConversation(ctx context.Context, conv *Conversa
 		return nil, translate(err)
 	}
 	return &result, nil
+}
+
+// DisbandGroupConversation sets a group's conversation status dissolved.
+func (s *GormStore) DisbandGroupConversation(ctx context.Context, groupID uint64, now time.Time) error {
+	return translate(s.db.WithContext(ctx).Model(&Conversation{}).
+		Where("unique_key = ?", groupKey(groupID)).
+		Updates(map[string]any{"status": ConversationDissolved, "updated_at": now}).Error)
+}
+
+// UpsertMemberActive inserts or reactivates a group conversation member.
+func (s *GormStore) UpsertMemberActive(ctx context.Context, convID, userID uint64, now time.Time) error {
+	var m ConversationMember
+	err := s.db.WithContext(ctx).Where("conversation_id = ? AND user_id = ?", convID, userID).First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return translate(s.db.WithContext(ctx).Create(&ConversationMember{
+			ID: uint64(now.UnixNano()) + userID, ConversationID: convID, UserID: userID,
+			Status: MemberActive, JoinedAt: now, UpdatedAt: now,
+		}).Error)
+	}
+	if err != nil {
+		return translate(err)
+	}
+	if m.Status == MemberActive {
+		return nil
+	}
+	return translate(s.db.WithContext(ctx).Model(&ConversationMember{}).Where("id = ?", m.ID).
+		Updates(map[string]any{"status": MemberActive, "updated_at": now}).Error)
+}
+
+// ListMemberIDsPage lists active member ids greater than cursor.
+func (s *GormStore) ListMemberIDsPage(ctx context.Context, convID uint64, cursor uint64, limit int) ([]uint64, error) {
+	var ids []uint64
+	err := s.db.WithContext(ctx).Model(&ConversationMember{}).
+		Where("conversation_id = ? AND status = ? AND user_id > ?", convID, MemberActive, cursor).
+		Order("user_id ASC").Limit(limit).Pluck("user_id", &ids).Error
+	return ids, translate(err)
+}
+
+func groupKey(groupID uint64) string {
+	return "g:" + utoa(groupID)
+}
+
+func utoa(v uint64) string {
+	if v == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for v > 0 {
+		i--
+		buf[i] = byte('0' + v%10)
+		v /= 10
+	}
+	return string(buf[i:])
 }
 
 // GetMember loads one member row.
