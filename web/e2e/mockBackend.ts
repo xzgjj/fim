@@ -807,6 +807,7 @@ export class MockBackend {
     route: Route;
   }): { status: number; body: string } {
     const { method, path, body, route } = req;
+    if (method === "POST" && path === "/auth/register") return this.restRegister(body);
     if (method === "POST" && path === "/auth/login") return this.restLogin(body, route);
     if (method === "POST" && path === "/auth/refresh") return this.restRefresh(body);
     if (method === "POST" && path === "/auth/logout") return this.restLogout(body, route);
@@ -839,6 +840,8 @@ export class MockBackend {
     if (method === "GET" && path === "/users/me") return envelopeOk(this.publicUser(userId));
     if (method === "PUT" && path === "/users/me") return this.restUpdateMe(body, userId);
     if (method === "GET" && path === "/users/search") return this.restSearchUsers(req.query, userId);
+    const avatarMatch = /^\/users\/(\d+)\/avatar$/.exec(path);
+    if (method === "GET" && avatarMatch) return this.restUserAvatar(Number(avatarMatch[1]!), userId);
     const blockMatch = /^\/users\/(\d+)\/block$/.exec(path);
     if (blockMatch) return this.restBlock(method, Number(blockMatch[1]!), userId);
     if (method === "GET" && path === "/friends") return this.restListFriends(req.query, userId);
@@ -889,7 +892,34 @@ export class MockBackend {
     if (!user) return envelopeErr(30001, "用户不存在");
     if (typeof body.nickname === "string") user.nickname = body.nickname.trim();
     if (typeof body.signature === "string") user.signature = body.signature;
+    if (typeof body.avatarFileId === "number") user.avatarFileId = body.avatarFileId;
+    if (typeof body.gender === "number") user.gender = body.gender;
     return envelopeOk(this.publicView(user));
+  }
+
+  private restRegister(body: Json): { status: number; body: string } {
+    const account = String(body.account ?? "").trim();
+    const password = String(body.password ?? "");
+    const nickname = String(body.nickname ?? "").trim();
+    if (account.length < 6 || account.length > 32 || !/^[A-Za-z0-9_.%@-]+$/.test(account)) {
+      return envelopeErr(10001, "账号需为 6-32 位字母数字");
+    }
+    if (password.length < 8 || password.length > 64) return envelopeErr(10001, "密码需为 8-64 位");
+    if (nickname.length < 1 || nickname.length > 32) return envelopeErr(10001, "昵称需为 1-32 个字符");
+    if (this.userByAccount(account)) return envelopeErr(30003, "账号已存在");
+    const userId = Math.max(...this.users.map((u) => u.userId)) + 1;
+    this.users.push({ userId, account, password, nickname, avatarFileId: 0, signature: "", gender: 0 });
+    return envelopeOk({ userId });
+  }
+
+  private restUserAvatar(targetId: number, viewerId: number): { status: number; body: string } {
+    const target = this.users.find((u) => u.userId === targetId);
+    if (!target) return envelopeErr(30001, "用户不存在");
+    if (targetId !== viewerId && !this.friendPairs.some((p) => p.userId === viewerId && p.friendId === targetId)) {
+      return envelopeErr(30008, "无权限查看");
+    }
+    if (!target.avatarFileId) return envelopeOk({ fileId: 0, url: "", expiresAt: 0 });
+    return envelopeOk({ fileId: target.avatarFileId, url: MOCK_IMAGE_URL, expiresAt: nowMs() + 300_000 });
   }
 
   private restSearchUsers(query: URLSearchParams, userId: number): { status: number; body: string } {
@@ -1218,6 +1248,7 @@ export class MockBackend {
   }
 
   private restLogin(body: Json, route: Route): { status: number; body: string } {
+    // register is public; login also public below
     const deviceId = typeof body.deviceId === "string" ? body.deviceId : "";
     const headerDevice = route.request().headers()["x-device-id"] ?? "";
     if (!deviceId || deviceId !== headerDevice) return envelopeErr(10001, "设备标识不一致");

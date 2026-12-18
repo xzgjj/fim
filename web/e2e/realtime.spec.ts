@@ -50,7 +50,7 @@ test("dual browser: realtime delivery, read receipt, recall, pin, dedupe and XSS
 
   // Pin state syncs across both browsers.
   await alice.page.getByTestId("pin-button").click();
-  await expect(alice.page.getByTestId("pin-button")).toHaveText("取消置顶");
+  await expect(alice.page.getByTestId("pin-button")).toHaveAttribute("aria-label", "取消置顶");
   await expect(bob.page.getByTestId("conversation-item")).toContainText("置顶");
 
   // Duplicate push delivery is deduped by messageId.

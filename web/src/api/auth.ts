@@ -2,6 +2,18 @@ import { http } from "./http";
 import type { LoginResult, RefreshResult, WsTicket } from "@/types";
 
 export const authApi = {
+  register(
+    account: string,
+    password: string,
+    nickname: string,
+    deviceId: string
+  ): Promise<{ userId: number }> {
+    return http.post<{ userId: number }>(
+      "/auth/register",
+      { account, password, nickname },
+      { skipAuthRefresh: true, headers: { "X-Device-Id": deviceId } }
+    );
+  },
   login(account: string, password: string, deviceId: string, deviceName: string): Promise<LoginResult> {
     return http.post<LoginResult>(
       "/auth/login",

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElButton, ElMessage } from "element-plus";
+import { ElMessage } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 
@@ -7,6 +7,7 @@ import { createDefaultCallManager, type CallManager } from "@/call/CallManager";
 import CallOverlay from "@/call/CallOverlay.vue";
 import IncomingCallDialog from "@/call/IncomingCallDialog.vue";
 import AppNav from "@/components/AppNav.vue";
+import BaseIcon from "@/components/BaseIcon.vue";
 import Composer, { type ComposerMediaKind } from "@/components/Composer.vue";
 import ConversationList from "@/components/ConversationList.vue";
 import GroupManageDrawer from "@/components/group/GroupManageDrawer.vue";
@@ -76,16 +77,58 @@ const activeBucket = computed(() => (activeId.value === null ? undefined : messa
 const hasMore = computed(() => activeBucket.value?.hasMore ?? false);
 const loadingMore = computed(() => activeBucket.value?.loadingMore ?? false);
 const peerReadSeq = computed(() => activeBucket.value?.peerReadSeq ?? 0);
-const headerTitle = computed(() => (activeConversation.value ? conversation.titleOf(activeConversation.value) : ""));
+const headerTitle = computed(() => {
+  const conv = activeConversation.value;
+  if (!conv) return "";
+  const title = conversation.titleOf(conv);
+  if (title.startsWith("会话 ")) {
+    const groupName = groupStore.allGroups.find((g) => g.conversationId === conv.id)?.name;
+    if (groupName) return groupName;
+  }
+  return title;
+});
 const peerPresence = computed(() => {
   const peerId = activeConversation.value?.peer?.userId;
   return peerId ? conversation.presenceByUser[peerId]?.online : undefined;
 });
+const isGroupChat = computed(() => activeConversation.value?.type === 2);
 const activeGroupId = computed<number | null>(() => {
   const conv = activeConversation.value;
   if (!conv || conv.type !== 2) return null;
   return conv.groupId ?? conv.group?.id ?? null;
 });
+const selfUser = computed(() => ({
+  userId: auth.userId,
+  nickname: auth.user?.nickname || auth.user?.account || "我",
+  account: auth.user?.account,
+  avatarFileId: auth.user?.avatarFileId
+}));
+const peerUser = computed(() => activeConversation.value?.peer);
+const groupSenderMap = computed(() => {
+  const map: Record<number, { userId: number; nickname?: string; account?: string; avatarFileId?: number }> = {};
+  for (const member of groupStore.members) {
+    map[member.userId] = {
+      userId: member.userId,
+      nickname: member.nicknameInGroup || member.nickname,
+      account: member.account,
+      avatarFileId: member.avatarFileId
+    };
+  }
+  return map;
+});
+
+watch(
+  activeGroupId,
+  (groupId) => {
+    if (groupId === null) return;
+    void groupStore.fetchMembers(groupId).catch(() => undefined);
+  },
+  { immediate: true }
+);
+
+function goCreateGroup(): void {
+  void router.push({ name: "groups", query: { create: "1" } });
+}
 
 watch(
   () => groupStore.lastDisbandedGroupId,
@@ -272,6 +315,11 @@ onMounted(async () => {
     warnDebug("conversation list", err);
   }
   try {
+    await Promise.all([groupStore.fetchMine("created"), groupStore.fetchMine("joined")]);
+  } catch (err) {
+    warnDebug("group list", err);
+  }
+  try {
     await messageStore.resyncAll();
   } catch (err) {
     warnDebug("resync", err);
@@ -357,71 +405,77 @@ async function togglePin(): Promise<void> {
   }
 }
 
-async function logout(): Promise<void> {
-  disposeCallManager();
-  getRealtimeClient().disconnect();
-  await auth.logout();
-  messageStore.reset();
-  conversation.$reset();
-  contact.resetData();
-  groupStore.resetData();
-  connection.reset();
-  await router.push({ name: "login" });
-}
 </script>
 
 <template>
   <div class="chat-page" data-testid="chat-view">
-    <StatusBanner />
-    <div class="chat-layout">
+    <div class="shell-layout">
+      <AppNav />
       <ConversationList
         :conversations="conversation.list"
         :active-id="conversation.activeId"
+        :groups="groupStore.allGroups"
         @select="selectConversation"
-      />
+        @create-group="goCreateGroup"
+      >
+        <template #footer>
+          <StatusBanner />
+        </template>
+      </ConversationList>
       <main class="chat-main">
         <header class="chat-header">
-          <AppNav />
           <div class="chat-header-title">
             <strong data-testid="chat-header-title">{{ headerTitle || "请选择会话" }}</strong>
             <span v-if="peerPresence !== undefined" :class="['status-dot', peerPresence ? 'open' : 'closed']" />
           </div>
           <div class="chat-header-actions">
-            <ElButton
+            <button
               v-if="isSingleChat"
-              size="small"
+              type="button"
+              class="icon-button"
+              title="语音通话"
+              aria-label="语音通话"
               data-testid="call-audio-button"
               :disabled="!connection.connected || callState.name !== 'idle'"
               @click="startCall('audio')"
             >
-              语音通话
-            </ElButton>
-            <ElButton
+              <BaseIcon name="phone" :size="19" />
+            </button>
+            <button
               v-if="isSingleChat"
-              size="small"
+              type="button"
+              class="icon-button"
+              title="视频通话"
+              aria-label="视频通话"
               data-testid="call-video-button"
               :disabled="!connection.connected || callState.name !== 'idle'"
               @click="startCall('video')"
             >
-              视频通话
-            </ElButton>
-            <ElButton
+              <BaseIcon name="video-call" :size="19" />
+            </button>
+            <button
               v-if="activeConversation"
-              size="small"
+              type="button"
+              class="icon-button"
+              :class="{ active: isPinned }"
+              :title="isPinned ? '取消置顶' : '置顶会话'"
+              :aria-label="isPinned ? '取消置顶' : '置顶会话'"
               data-testid="pin-button"
               @click="togglePin"
             >
-              {{ isPinned ? "取消置顶" : "置顶" }}
-            </ElButton>
-            <ElButton
+              <BaseIcon name="pin" :size="18" />
+            </button>
+            <button
               v-if="activeGroupId !== null"
-              size="small"
+              type="button"
+              class="icon-button"
+              title="群聊信息与设置"
+              aria-label="群聊信息与设置"
               data-testid="open-group-manage"
               @click="manageVisible = true"
             >
-              群管理
-            </ElButton>
-            <ElButton size="small" data-testid="logout-button" @click="logout">退出登录</ElButton>
+              <BaseIcon name="more" :size="20" />
+            </button>
           </div>
         </header>
         <div v-if="pageError" class="login-error" data-testid="page-error">{{ pageError }}</div>
@@ -429,6 +483,10 @@ async function logout(): Promise<void> {
           <MessageList
             :messages="messages"
             :self-id="auth.userId"
+            :self-user="selfUser"
+            :peer-user="peerUser"
+            :sender-map="isGroupChat ? groupSenderMap : undefined"
+            :show-sender-name="isGroupChat"
             :peer-read-seq="peerReadSeq"
             :has-more="hasMore"
             :loading-more="loadingMore"
@@ -447,7 +505,11 @@ async function logout(): Promise<void> {
             @cancel-reply="replyTarget = null"
           />
         </template>
-        <div v-else class="chat-placeholder">选择一个会话开始聊天</div>
+        <div v-else class="chat-placeholder">
+          <div class="empty-illustration"><BaseIcon name="chat" :size="46" /></div>
+          <strong>选择一个会话开始聊天</strong>
+          <span>从左侧选择好友或群聊，或前往通讯录发起新对话</span>
+        </div>
       </main>
     </div>
     <GroupManageDrawer v-model="manageVisible" :group-id="activeGroupId" />

@@ -86,9 +86,18 @@ export const useAuthStore = defineStore("auth", {
       this.refreshToken = result.refreshToken;
       writeSession({ accessToken: this.accessToken, refreshToken: this.refreshToken, user: this.user });
     },
+    setUser(user: UserDTO): void {
+      this.user = user;
+      writeSession({ accessToken: this.accessToken, refreshToken: this.refreshToken, user: this.user });
+    },
     async login(account: string, password: string): Promise<void> {
       const result = await authApi.login(account, password, this.deviceId, deviceName());
       this.applyLogin(result);
+    },
+    /** Registers a new account and signs it in with the same device id. */
+    async register(account: string, password: string, nickname: string): Promise<void> {
+      await authApi.register(account, password, nickname, this.deviceId);
+      await this.login(account, password);
     },
     async refreshSession(): Promise<boolean> {
       if (!this.refreshToken) return false;

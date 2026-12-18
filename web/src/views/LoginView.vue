@@ -1,18 +1,24 @@
 <script setup lang="ts">
-import { ElButton, ElForm, ElFormItem, ElInput } from "element-plus";
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 
+import BaseIcon from "@/components/BaseIcon.vue";
 import { getRealtimeClient, hasRealtimeClient } from "@/realtime/instance";
 import { useAuthStore } from "@/stores/auth";
 import { useConnectionStore } from "@/stores/connection";
-import { errorMessage, errorCodeOf } from "@/utils/error";
+import { clearAvatarCache } from "@/avatar/avatarCache";
+import { errorCodeOf, errorMessage } from "@/utils/error";
 
 const auth = useAuthStore();
 const connection = useConnectionStore();
 const router = useRouter();
+
+type Mode = "login" | "register";
+const mode = ref<Mode>("login");
 const account = ref("");
 const password = ref("");
+const nickname = ref("");
+const confirmPassword = ref("");
 const submitting = ref(false);
 const error = ref("");
 
@@ -22,21 +28,61 @@ const notice = computed(() => {
   return "";
 });
 
+function switchMode(next: Mode): void {
+  mode.value = next;
+  error.value = "";
+}
+
+async function enterApp(): Promise<void> {
+  connection.setAuthLost(false);
+  connection.setState("idle");
+  clearAvatarCache();
+  try {
+    await getRealtimeClient().start();
+  } catch (err) {
+    console.warn("realtime connect failed", err);
+  }
+  await router.push({ name: "chat" });
+}
+
 async function submit(): Promise<void> {
   error.value = "";
-  if (!account.value.trim() || !password.value) {
+  const acc = account.value.trim();
+  if (!acc || !password.value) {
     error.value = "请输入账号和密码";
     return;
   }
+  if (mode.value === "register") {
+    if (acc.length < 6 || acc.length > 32 || !/^[A-Za-z0-9_.%@-]+$/.test(acc)) {
+      error.value = "账号需为 6-32 位字母、数字或 _ . % @ -";
+      return;
+    }
+    const nick = nickname.value.trim();
+    if (!nick) {
+      error.value = "请输入昵称";
+      return;
+    }
+    if (nick.length > 20) {
+      error.value = "昵称不能超过 20 个字符";
+      return;
+    }
+    if (password.value.length < 8) {
+      error.value = "密码至少需要 8 位";
+      return;
+    }
+    if (password.value !== confirmPassword.value) {
+      error.value = "两次输入的密码不一致";
+      return;
+    }
+  }
   submitting.value = true;
   try {
-    await auth.login(account.value.trim(), password.value);
-    connection.setAuthLost(false);
-    connection.setState("idle");
-    if (hasRealtimeClient()) {
-      void getRealtimeClient().start().catch((err: unknown) => console.warn("realtime connect failed", err));
+    if (mode.value === "register") {
+      await auth.register(acc, password.value, nickname.value.trim());
+    } else {
+      await auth.login(acc, password.value);
     }
-    await router.push({ name: "chat" });
+    await enterApp();
   } catch (err) {
     const code = errorCodeOf(err);
     const message = err instanceof Error ? err.message : "";
@@ -49,33 +95,112 @@ async function submit(): Promise<void> {
 
 <template>
   <div class="login-page">
-    <div class="login-card">
-      <h1>FIM 登录</h1>
-      <div v-if="notice" class="login-notice" data-testid="login-notice">{{ notice }}</div>
-      <ElForm label-position="top" @submit.prevent="submit">
-        <ElFormItem label="账号">
-          <ElInput v-model="account" data-testid="login-account" placeholder="请输入账号" />
-        </ElFormItem>
-        <ElFormItem label="密码">
-          <ElInput
-            v-model="password"
-            data-testid="login-password"
-            type="password"
-            placeholder="请输入密码"
-            @keyup.enter="submit"
-          />
-        </ElFormItem>
-        <ElButton
-          type="primary"
-          :loading="submitting"
-          data-testid="login-submit"
-          style="width: 100%"
-          @click="submit"
-        >
-          登录
-        </ElButton>
-      </ElForm>
-      <div class="login-error" data-testid="login-error">{{ error }}</div>
+    <div class="login-shell">
+      <aside class="login-brand">
+        <div class="brand-mark">
+          <BaseIcon name="chat" :size="34" />
+        </div>
+        <h1>FIM</h1>
+        <p>简单、干净、即时可达的沟通工具</p>
+        <ul class="brand-points">
+          <li><span class="brand-dot" />即时消息与富媒体传输</li>
+          <li><span class="brand-dot" />好友、群聊与个人资料</li>
+          <li><span class="brand-dot" />语音与视频通话</li>
+        </ul>
+      </aside>
+      <section class="login-card">
+        <div class="auth-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="mode === 'login'"
+            :class="{ active: mode === 'login' }"
+            data-testid="auth-tab-login"
+            @click="switchMode('login')"
+          >
+            登录
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="mode === 'register'"
+            :class="{ active: mode === 'register' }"
+            data-testid="auth-tab-register"
+            @click="switchMode('register')"
+          >
+            注册账号
+          </button>
+        </div>
+        <p class="login-subtitle">
+          {{ mode === "login" ? "欢迎回来，请登录你的账号" : "创建账号后即可添加好友并开始聊天" }}
+        </p>
+        <div v-if="notice" class="login-notice" data-testid="login-notice">{{ notice }}</div>
+        <form class="login-form" @submit.prevent="submit">
+          <label class="login-field">
+            <span>账号</span>
+            <input
+              v-model="account"
+              autocomplete="username"
+              placeholder="请输入账号"
+              data-testid="login-account"
+              maxlength="32"
+            />
+          </label>
+          <label v-if="mode === 'register'" class="login-field">
+            <span>昵称</span>
+            <input
+              v-model="nickname"
+              autocomplete="nickname"
+              placeholder="请输入昵称"
+              data-testid="register-nickname"
+              maxlength="20"
+            />
+          </label>
+          <label class="login-field">
+            <span>密码</span>
+            <input
+              v-model="password"
+              autocomplete="current-password"
+              type="password"
+              placeholder="请输入密码"
+              data-testid="login-password"
+              maxlength="64"
+              @keyup.enter="submit"
+            />
+          </label>
+          <label v-if="mode === 'register'" class="login-field">
+            <span>确认密码</span>
+            <input
+              v-model="confirmPassword"
+              autocomplete="new-password"
+              type="password"
+              placeholder="请再次输入密码"
+              data-testid="register-confirm"
+              maxlength="64"
+              @keyup.enter="submit"
+            />
+          </label>
+          <button
+            type="submit"
+            class="primary-button login-submit"
+            :disabled="submitting"
+            data-testid="login-submit"
+          >
+            {{ submitting ? "请稍候…" : mode === "login" ? "登录" : "注册并登录" }}
+          </button>
+        </form>
+        <div class="login-error" data-testid="login-error">{{ error }}</div>
+        <div class="login-switch">
+          <template v-if="mode === 'login'">
+            还没有账号？
+            <button type="button" data-testid="switch-to-register" @click="switchMode('register')">立即注册</button>
+          </template>
+          <template v-else>
+            已有账号？
+            <button type="button" data-testid="switch-to-login" @click="switchMode('login')">返回登录</button>
+          </template>
+        </div>
+      </section>
     </div>
   </div>
 </template>

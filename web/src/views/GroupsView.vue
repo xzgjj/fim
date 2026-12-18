@@ -11,10 +11,12 @@ import {
   ElTag
 } from "element-plus";
 import { computed, onMounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 
 import AppNav from "@/components/AppNav.vue";
+import BaseIcon from "@/components/BaseIcon.vue";
 import GroupManageDrawer from "@/components/group/GroupManageDrawer.vue";
+import UserAvatar from "@/components/UserAvatar.vue";
 import { runtime } from "@/config/runtime";
 import { useAuthStore } from "@/stores/auth";
 import { useContactStore } from "@/stores/contact";
@@ -35,6 +37,7 @@ const contact = useContactStore();
 const conversation = useConversationStore();
 const groupStore = useGroupStore();
 const router = useRouter();
+const route = useRoute();
 
 const activeTab = ref<"created" | "joined">("created");
 const searchKeyword = ref("");
@@ -47,9 +50,13 @@ const joinTarget = ref<GroupDTO | null>(null);
 const joinMessage = ref("");
 const manageVisible = ref(false);
 const manageGroupId = ref<number | null>(null);
+const selectedGroupId = ref<number | null>(null);
 
 const currentList = computed(() =>
   activeTab.value === "created" ? groupStore.mineCreated : groupStore.mineJoined
+);
+const selectedGroup = computed(
+  () => currentList.value.find((g) => g.groupId === selectedGroupId.value) ?? currentList.value[0] ?? null
 );
 const searchResults = computed(() => groupStore.searchResults);
 const availableFriends = computed(() => contact.friends);
@@ -61,7 +68,7 @@ function reportError(err: unknown): void {
 function roleLabel(role: number): string {
   if (role === GROUP_ROLE_OWNER) return "群主";
   if (role === GROUP_ROLE_ADMIN) return "管理员";
-  return "成员";
+  return "群成员";
 }
 
 function statusLabel(status: number): string {
@@ -189,75 +196,147 @@ onMounted(() => {
     } catch (err) {
       pageError.value = errorMessage(-1, err instanceof Error ? err.message : "");
     }
+    if (route.query.create === "1") {
+      await openCreateDialog();
+    }
   })();
 });
 </script>
 
 <template>
-  <div class="social-page" data-testid="groups-view">
-    <header class="social-header">
+  <div class="social-page groups-page" data-testid="groups-view">
+    <div class="shell-layout">
       <AppNav />
-      <strong>群组</strong>
-      <div class="social-header-actions">
-        <ElButton type="primary" size="small" data-testid="create-group" @click="openCreateDialog">创建群聊</ElButton>
-      </div>
-    </header>
-    <div v-if="pageError" class="login-error" data-testid="groups-error">{{ pageError }}</div>
-
-    <div class="social-section search-section">
-      <ElInput
-        :model-value="searchKeyword"
-        placeholder="搜索群名称/群号"
-        clearable
-        data-testid="group-search-input"
-        @update:model-value="onGroupSearchInput"
-      />
-      <div v-if="searchKeyword.trim()" class="search-results" data-testid="group-search-results">
-        <div v-for="group in searchResults" :key="group.groupId" class="group-row" data-testid="group-search-item">
-          <div>
-            <strong>{{ group.name }}</strong>
-            <div class="sub-text">群号 {{ group.groupNo }} · {{ group.memberCount }} 人</div>
-          </div>
-          <ElButton size="small" type="primary" data-testid="apply-join-group" @click="openJoinDialog(group)">申请加入</ElButton>
+      <section class="social-panel">
+        <div class="panel-header">
+          <strong>群聊</strong>
+          <button type="button" class="primary-button compact" data-testid="create-group" @click="openCreateDialog">
+            <BaseIcon name="plus" :size="15" />
+            发起群聊
+          </button>
         </div>
-        <div v-if="searchResults.length === 0" class="empty-hint">未找到群组</div>
-      </div>
-    </div>
-
-    <ElTabs v-model="activeTab" class="social-tabs">
-      <ElTabPane label="我创建的群" name="created" />
-      <ElTabPane label="我加入的群" name="joined" />
-    </ElTabs>
-    <div class="social-section">
-      <div v-for="group in currentList" :key="group.groupId" class="group-row" data-testid="group-item">
-        <div class="group-main">
-          <strong>{{ group.name }}</strong>
-          <div class="sub-text">群号 {{ group.groupNo }} · {{ group.memberCount }}/{{ group.maxMember }} 人</div>
-          <div class="group-tags">
-            <ElTag size="small">{{ roleLabel(group.myRole) }}</ElTag>
-            <ElTag v-if="group.status !== GROUP_STATUS_ACTIVE" type="danger" size="small">{{ statusLabel(group.status) }}</ElTag>
-            <ElTag v-if="group.muteAll" type="info" size="small">全员禁言</ElTag>
+        <div v-if="pageError" class="login-error" data-testid="groups-error">{{ pageError }}</div>
+        <div class="group-search-box">
+          <div class="pane-search">
+            <BaseIcon name="search" :size="15" />
+            <ElInput
+              :model-value="searchKeyword"
+              placeholder="搜索群名称/群号"
+              clearable
+              data-testid="group-search-input"
+              @update:model-value="onGroupSearchInput"
+            />
+          </div>
+          <div v-if="searchKeyword.trim()" class="search-results" data-testid="group-search-results">
+            <div v-for="group in searchResults" :key="group.groupId" class="group-row" data-testid="group-search-item">
+              <div class="group-main">
+                <UserAvatar :group="true" :name="group.name" :size="40" />
+                <div class="friend-text">
+                  <strong>{{ group.name }}</strong>
+                  <div class="sub-text">群号 {{ group.groupNo }} · {{ group.memberCount }} 人</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                class="row-action-button"
+                title="申请加入"
+                aria-label="申请加入"
+                data-testid="apply-join-group"
+                @click="openJoinDialog(group)"
+              >
+                <BaseIcon name="plus" :size="17" />
+              </button>
+            </div>
+            <div v-if="searchResults.length === 0" class="empty-hint">未找到群组</div>
           </div>
         </div>
-        <div class="group-actions">
-          <ElButton
-            size="small"
-            type="primary"
-            :disabled="group.status !== GROUP_STATUS_ACTIVE"
-            data-testid="enter-group"
-            @click="enterGroup(group)"
+
+        <ElTabs v-model="activeTab" class="social-tabs group-tabs">
+          <ElTabPane label="我创建的群" name="created" />
+          <ElTabPane label="我加入的群" name="joined" />
+        </ElTabs>
+        <div class="social-section group-list">
+          <div
+            v-for="group in currentList"
+            :key="group.groupId"
+            class="group-row selectable"
+            :class="{ selected: selectedGroup?.groupId === group.groupId }"
+            data-testid="group-item"
+            @click="selectedGroupId = group.groupId"
           >
-            进入群聊
-          </ElButton>
-          <ElButton size="small" data-testid="manage-group" @click="openManage(group)">管理</ElButton>
+            <div class="group-main">
+              <UserAvatar :group="true" :name="group.name" :size="40" />
+              <div class="friend-text">
+                <strong>{{ group.name }}</strong>
+                <div class="sub-text">群号 {{ group.groupNo }} · {{ group.memberCount }}/{{ group.maxMember }} 人</div>
+                <div class="group-tags">
+                  <ElTag size="small" effect="plain">{{ roleLabel(group.myRole) }}</ElTag>
+                  <ElTag v-if="group.status !== GROUP_STATUS_ACTIVE" type="danger" size="small">{{ statusLabel(group.status) }}</ElTag>
+                  <ElTag v-if="group.muteAll" type="info" size="small">全员禁言</ElTag>
+                </div>
+              </div>
+            </div>
+            <div class="group-actions" @click.stop>
+              <button
+                type="button"
+                class="row-action-button"
+                title="进入群聊"
+                aria-label="进入群聊"
+                :disabled="group.status !== GROUP_STATUS_ACTIVE"
+                data-testid="enter-group"
+                @click="enterGroup(group)"
+              >
+                <BaseIcon name="chat" :size="17" />
+              </button>
+              <button
+                type="button"
+                class="row-action-button"
+                title="管理群聊"
+                aria-label="管理群聊"
+                data-testid="manage-group"
+                @click="openManage(group)"
+              >
+                <BaseIcon name="more" :size="17" />
+              </button>
+            </div>
+          </div>
+          <div v-if="currentList.length === 0" class="empty-hint">
+            {{ activeTab === "created" ? "还没有创建的群聊" : "还没有加入的群聊" }}
+          </div>
         </div>
-      </div>
-      <div v-if="currentList.length === 0" class="empty-hint">
-        {{ activeTab === "created" ? "还没有创建的群聊" : "还没有加入的群聊" }}
-      </div>
+      </section>
+
+      <main class="social-main group-detail" data-testid="group-detail">
+        <template v-if="selectedGroup">
+          <div class="contact-card group-card">
+            <UserAvatar :group="true" :name="selectedGroup.name" :size="84" />
+            <h2>{{ selectedGroup.name }}</h2>
+            <div class="contact-account">群号：{{ selectedGroup.groupNo }}</div>
+            <div class="contact-meta">{{ selectedGroup.memberCount }} / {{ selectedGroup.maxMember }} 人 · {{ roleLabel(selectedGroup.myRole) }}</div>
+            <div class="contact-card-actions">
+              <button
+                type="button"
+                class="primary-button"
+                :disabled="selectedGroup.status !== GROUP_STATUS_ACTIVE"
+                data-testid="detail-enter-group"
+                @click="enterGroup(selectedGroup)"
+              >
+                <BaseIcon name="chat" :size="16" />
+                进入群聊
+              </button>
+              <button type="button" class="ghost-button" @click="openManage(selectedGroup)">群管理</button>
+            </div>
+          </div>
+        </template>
+        <div v-else class="empty-detail">
+          <BaseIcon name="groups" :size="42" />
+          <strong>选择群聊查看详情</strong>
+          <span>创建群聊、搜索加入或管理已有群组</span>
+        </div>
+      </main>
     </div>
 
-    <ElDialog v-model="createVisible" title="创建群聊" width="420px">
+    <ElDialog v-model="createVisible" title="发起群聊" width="440px">
       <div class="form-row">
         <label>群名称</label>
         <ElInput v-model="createName" :maxlength="runtime.group.nameMaxLen" placeholder="输入群名称" data-testid="create-group-name" />

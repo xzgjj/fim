@@ -135,9 +135,9 @@ test.describe("real backend dual browser", () => {
 
     // 4. Pin is per-member: Alice sees her own pin, Bob's membership is unaffected.
     await pageA.getByTestId("pin-button").click();
-    await expect(pageA.getByTestId("pin-button")).toHaveText("取消置顶", { timeout: 10_000 });
+    await expect(pageA.getByTestId("pin-button")).toHaveAttribute("aria-label", "取消置顶", { timeout: 10_000 });
     await expect(pageA.getByTestId("conversation-item")).toContainText("置顶");
-    await expect(pageB.getByTestId("pin-button")).toHaveText("置顶");
+    await expect(pageB.getByTestId("pin-button")).toHaveAttribute("aria-label", "置顶会话");
 
     // 5. Disconnect Bob, send while offline, reconnect and verify missed message resync.
     await wsSwitch.disconnect();

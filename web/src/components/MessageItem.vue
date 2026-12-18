@@ -2,11 +2,13 @@
 import { ElButton } from "element-plus";
 import { computed } from "vue";
 
+import BaseIcon from "@/components/BaseIcon.vue";
 import MessageCallRecord from "@/components/chat/MessageCallRecord.vue";
 import MessageFile from "@/components/chat/MessageFile.vue";
 import MessageImage from "@/components/chat/MessageImage.vue";
 import MessageVideo from "@/components/chat/MessageVideo.vue";
 import MessageVoice from "@/components/chat/MessageVoice.vue";
+import UserAvatar from "@/components/UserAvatar.vue";
 import type { CallRecordContent, LocalMessage } from "@/types";
 import {
   MSG_STATUS_RECALLED,
@@ -20,12 +22,17 @@ import {
 } from "@/types";
 import { formatMessageTime } from "@/utils/time";
 import { messagePreview } from "@/utils/format";
+import type { ChatUserBrief } from "@/types/social";
 
 const props = defineProps<{
   message: LocalMessage;
   selfId: number;
   peerReadSeq: number;
   quotedMessage?: LocalMessage;
+  selfUser?: ChatUserBrief;
+  peerUser?: ChatUserBrief;
+  sender?: ChatUserBrief;
+  showSenderName?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -36,6 +43,16 @@ const emit = defineEmits<{
 }>();
 
 const isSelf = computed(() => props.message.senderId === props.selfId);
+
+const avatarUser = computed<ChatUserBrief>(() => {
+  if (isSelf.value) return props.selfUser ?? { userId: props.selfId, nickname: "我" };
+  if (props.sender) return props.sender;
+  if (props.peerUser) return props.peerUser;
+  return { userId: props.message.senderId, nickname: `用户 ${props.message.senderId}` };
+});
+const avatarName = computed(
+  () => avatarUser.value.nickname || avatarUser.value.account || `用户 ${avatarUser.value.userId}`
+);
 
 function contentRecord(raw: unknown): Record<string, unknown> {
   if (raw && typeof raw === "object") return raw as Record<string, unknown>;
@@ -107,61 +124,77 @@ const canReply = computed(
     <div class="system-tip">{{ text }}</div>
   </div>
   <div v-else :class="['message-row', { self: isSelf }]" data-testid="message-row">
-    <div v-if="quotedPreview" class="message-quote" data-testid="message-quote">引用：{{ quotedPreview }}</div>
-    <div class="message-meta">
-      <span v-if="timeLabel">{{ timeLabel }}</span>
-      <span v-if="message.uploading" data-testid="message-uploading">上传中…</span>
-      <span v-else-if="message.sending" data-testid="message-sending">发送中…</span>
-      <span v-else-if="read" data-testid="message-read">已读</span>
-    </div>
-    <div v-if="message.uploading" class="message-bubble upload-bubble" data-testid="upload-bubble">
-      <span class="upload-name">{{ message.uploadName || "上传中" }}</span>
-      <span class="upload-percent" data-testid="upload-progress">{{ uploadProgress }}%</span>
-      <progress :value="uploadProgress" max="100" />
-      <button
-        type="button"
-        class="upload-cancel"
-        data-testid="upload-cancel"
-        @click="emit('cancel-upload', message.clientMsgId ?? '')"
-      >
-        取消上传
-      </button>
-    </div>
-    <div v-else-if="isText" class="message-bubble" data-testid="message-text">{{ text }}</div>
-    <div v-else-if="message.msgType === MSG_TYPE_IMAGE" class="message-bubble" data-testid="message-image-bubble">
-      <MessageImage :file-id="fileId" :width="numberField('width') || undefined" :height="numberField('height') || undefined" />
-    </div>
-    <div v-else-if="message.msgType === MSG_TYPE_FILE" class="message-bubble" data-testid="message-file-bubble">
-      <MessageFile :file-id="fileId" :name="stringField('name')" :size="numberField('size') || undefined" />
-    </div>
-    <div v-else-if="message.msgType === MSG_TYPE_VOICE" class="message-bubble" data-testid="message-voice-bubble">
-      <MessageVoice :file-id="fileId" :duration="numberField('duration')" />
-    </div>
-    <div v-else-if="message.msgType === MSG_TYPE_VIDEO" class="message-bubble" data-testid="message-video-bubble">
-      <MessageVideo
-        :file-id="fileId"
-        :poster-file-id="posterFileId"
-        :duration="numberField('duration')"
-        :width="numberField('width') || undefined"
-        :height="numberField('height') || undefined"
-      />
-    </div>
-    <div v-else-if="message.msgType === MSG_TYPE_CALL_RECORD" class="message-bubble" data-testid="message-call-bubble">
-      <MessageCallRecord :content="callRecord" />
-    </div>
-    <div v-else class="message-bubble" data-testid="message-other">[暂不支持的消息类型]</div>
-    <div v-if="message.failed" class="message-meta">
-      <button class="message-failed" data-testid="retry-message" @click="emit('retry', message.clientMsgId ?? '')">
-        发送失败，可重试
-      </button>
-    </div>
-    <div v-if="canRecall || canReply" class="message-meta">
-      <ElButton v-if="canReply" link size="small" data-testid="reply-message" @click="emit('reply', message.id)">
-        回复
-      </ElButton>
-      <ElButton v-if="canRecall" link size="small" data-testid="recall-message" @click="emit('recall', message.id)">
-        撤回
-      </ElButton>
+    <UserAvatar
+      class="message-avatar"
+      :user-id="avatarUser.userId"
+      :avatar-file-id="avatarUser.avatarFileId"
+      :name="avatarName"
+      :size="36"
+    />
+    <div class="message-content">
+      <div v-if="!isSelf && showSenderName" class="message-sender-name">{{ avatarName }}</div>
+      <div v-if="quotedPreview" class="message-quote" data-testid="message-quote">
+        <BaseIcon name="reply" :size="12" />
+        引用：{{ quotedPreview }}
+      </div>
+      <div class="message-bubble-line">
+        <div v-if="message.uploading" class="message-bubble upload-bubble" data-testid="upload-bubble">
+          <span class="upload-name">{{ message.uploadName || "上传中" }}</span>
+          <span class="upload-percent" data-testid="upload-progress">{{ uploadProgress }}%</span>
+          <progress :value="uploadProgress" max="100" />
+          <button
+            type="button"
+            class="upload-cancel"
+            data-testid="upload-cancel"
+            @click="emit('cancel-upload', message.clientMsgId ?? '')"
+          >
+            取消上传
+          </button>
+        </div>
+        <div v-else-if="isText" class="message-bubble" data-testid="message-text">{{ text }}</div>
+        <div v-else-if="message.msgType === MSG_TYPE_IMAGE" class="message-bubble media-bubble" data-testid="message-image-bubble">
+          <MessageImage :file-id="fileId" :width="numberField('width') || undefined" :height="numberField('height') || undefined" />
+        </div>
+        <div v-else-if="message.msgType === MSG_TYPE_FILE" class="message-bubble media-bubble" data-testid="message-file-bubble">
+          <MessageFile :file-id="fileId" :name="stringField('name')" :size="numberField('size') || undefined" />
+        </div>
+        <div v-else-if="message.msgType === MSG_TYPE_VOICE" class="message-bubble media-bubble" data-testid="message-voice-bubble">
+          <MessageVoice :file-id="fileId" :duration="numberField('duration')" />
+        </div>
+        <div v-else-if="message.msgType === MSG_TYPE_VIDEO" class="message-bubble media-bubble" data-testid="message-video-bubble">
+          <MessageVideo
+            :file-id="fileId"
+            :poster-file-id="posterFileId"
+            :duration="numberField('duration')"
+            :width="numberField('width') || undefined"
+            :height="numberField('height') || undefined"
+          />
+        </div>
+        <div v-else-if="message.msgType === MSG_TYPE_CALL_RECORD" class="message-bubble" data-testid="message-call-bubble">
+          <MessageCallRecord :content="callRecord" />
+        </div>
+        <div v-else class="message-bubble" data-testid="message-other">[暂不支持的消息类型]</div>
+      </div>
+      <div class="message-meta">
+        <span v-if="timeLabel" class="message-time">{{ timeLabel }}</span>
+        <span v-if="message.uploading" data-testid="message-uploading">上传中…</span>
+        <span v-else-if="message.sending" data-testid="message-sending">发送中…</span>
+        <span v-else-if="read" data-testid="message-read">已读</span>
+        <ElButton v-if="canReply" link size="small" data-testid="reply-message" @click="emit('reply', message.id)">
+          回复
+        </ElButton>
+        <ElButton v-if="canRecall" link size="small" data-testid="recall-message" @click="emit('recall', message.id)">
+          撤回
+        </ElButton>
+        <button
+          v-if="message.failed"
+          class="message-failed"
+          data-testid="retry-message"
+          @click="emit('retry', message.clientMsgId ?? '')"
+        >
+          发送失败，可重试
+        </button>
+      </div>
     </div>
   </div>
 </template>

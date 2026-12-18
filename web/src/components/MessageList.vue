@@ -4,6 +4,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 
 import { runtime } from "@/config/runtime";
 import type { LocalMessage } from "@/types";
+import type { ChatUserBrief } from "@/types/social";
 import MessageItem from "./MessageItem.vue";
 
 const props = defineProps<{
@@ -12,6 +13,10 @@ const props = defineProps<{
   peerReadSeq: number;
   hasMore: boolean;
   loadingMore: boolean;
+  selfUser?: ChatUserBrief;
+  peerUser?: ChatUserBrief;
+  senderMap?: Record<number, ChatUserBrief>;
+  showSenderName?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -107,6 +112,10 @@ watch(
         :self-id="selfId"
         :peer-read-seq="peerReadSeq"
         :quoted-message="quotedById.get(msg.replyToId ?? 0)"
+        :self-user="selfUser"
+        :peer-user="peerUser"
+        :sender="senderMap?.[msg.senderId]"
+        :show-sender-name="showSenderName"
         @retry="emit('retry', $event)"
         @recall="emit('recall', $event)"
         @cancel-upload="emit('cancel-upload', $event)"

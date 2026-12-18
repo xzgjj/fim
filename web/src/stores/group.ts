@@ -36,6 +36,16 @@ export const useGroupStore = defineStore("group", {
     lastDisbandedGroupId: null as number | null
   }),
   getters: {
+    allGroups: (state): GroupDTO[] => {
+      const seen = new Set<number>();
+      const out: GroupDTO[] = [];
+      for (const g of [...state.mineCreated, ...state.mineJoined, ...(state.currentGroup ? [state.currentGroup] : [])]) {
+        if (seen.has(g.groupId)) continue;
+        seen.add(g.groupId);
+        out.push(g);
+      }
+      return out;
+    },
     myRoleInCurrent: (state): number => state.currentGroup?.myRole ?? 0,
     canManageCurrent: (state): boolean => {
       const role = state.currentGroup?.myRole ?? 0;
