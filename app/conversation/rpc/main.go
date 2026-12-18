@@ -196,5 +196,8 @@ func consumeGroupLoop(ctx context.Context, cfg convcfg.Config, svc *logic.Servic
 	}
 	consumer := kafka.NewConsumer(cfg.Kafka.Brokers, group, []string{cfg.Kafka.GroupTopic})
 	defer func() { _ = consumer.Close() }()
-	kafka.ConsumeLoop(ctx, consumer, cfg.Kafka.ConsumeWait, logger, "conversation group event", svc.ConsumeGroupEvent)
+	dlq := kafka.NewProducer(cfg.Kafka.Brokers)
+	defer func() { _ = dlq.Close() }()
+	opts := kafka.LoopOptions{Wait: cfg.Kafka.ConsumeWait, DLQ: dlq, DLQTopic: cfg.Kafka.DLQTopic}
+	kafka.ConsumeLoop(ctx, consumer, opts, logger, "conversation group event", svc.ConsumeGroupEvent)
 }

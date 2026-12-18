@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -37,22 +38,29 @@ type Router struct {
 }
 
 // Deliver routes frame to one device (deviceID non-empty) or every device.
-func (r *Router) Deliver(ctx context.Context, userID int64, deviceID string, frame []byte) {
+// Remote delivery failures are returned so the consumer can retry; local
+// failures mean the connection disappeared or was closed as a slow consumer,
+// which a later reconnect/resync recovers, so they are only logged.
+func (r *Router) Deliver(ctx context.Context, userID int64, deviceID string, frame []byte) error {
 	recs := r.resolve(ctx, userID, deviceID)
+	var errs []error
 	for _, rec := range recs {
-		r.deliverOne(ctx, userID, rec, frame)
+		if err := r.deliverOne(ctx, userID, rec, frame); err != nil {
+			errs = append(errs, err)
+		}
 	}
+	return errors.Join(errs...)
 }
 
-func (r *Router) deliverOne(ctx context.Context, userID int64, rec redisx.DeviceConn, frame []byte) {
+func (r *Router) deliverOne(ctx context.Context, userID int64, rec redisx.DeviceConn, frame []byte) error {
 	if rec.GatewayID == r.SelfID {
 		if err := r.Hub.LocalDeliverChecked(userID, rec.DeviceID, rec.ConnID, frame); err != nil {
 			r.warn("local deliver skipped", userID, slog.Any("error", err))
 		}
-		return
+		return nil
 	}
 	if r.Peers == nil {
-		return
+		return nil
 	}
 	callCtx, cancel := r.withTimeout(ctx)
 	defer cancel()
@@ -62,28 +70,36 @@ func (r *Router) deliverOne(ctx context.Context, userID int64, rec redisx.Device
 	if err != nil {
 		r.warn("remote push failed", userID, slog.String("gatewayId", rec.GatewayID), slog.Any("error", err))
 	}
+	return err
 }
 
 // Kick sends kick{reason} to every matching device connection (then closes).
-func (r *Router) Kick(ctx context.Context, userID int64, deviceID, reason string) {
+// Remote failures are returned so the consumer retries the kick event.
+func (r *Router) Kick(ctx context.Context, userID int64, deviceID, reason string) error {
+	var errs []error
 	for _, rec := range r.resolve(ctx, userID, deviceID) {
-		r.kickOne(ctx, userID, rec, reason)
+		if err := r.kickOne(ctx, userID, rec, reason); err != nil {
+			errs = append(errs, err)
+		}
 	}
+	return errors.Join(errs...)
 }
 
-func (r *Router) kickOne(ctx context.Context, userID int64, rec redisx.DeviceConn, reason string) {
+func (r *Router) kickOne(ctx context.Context, userID int64, rec redisx.DeviceConn, reason string) error {
 	if rec.GatewayID == r.SelfID {
 		r.Hub.Kick(userID, rec.DeviceID, reason)
-		return
+		return nil
 	}
 	if r.Peers == nil {
-		return
+		return nil
 	}
 	callCtx, cancel := r.withTimeout(ctx)
 	defer cancel()
 	if err := r.Peers.Kick(callCtx, rec.GatewayID, &rpcapi.KickReq{UserID: userID, DeviceID: rec.DeviceID, Reason: reason}); err != nil {
 		r.warn("remote kick failed", userID, slog.String("gatewayId", rec.GatewayID), slog.Any("error", err))
+		return err
 	}
+	return nil
 }
 
 func (r *Router) resolve(ctx context.Context, userID int64, deviceID string) []redisx.DeviceConn {

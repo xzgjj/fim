@@ -118,22 +118,24 @@ func (s *Service) ConsumeGroupEvent(ctx context.Context, raw []byte) error {
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return errno.New(errno.InvalidParam, "事件格式错误")
 	}
-	claimed := false
 	if s.o.Redis != nil && env.EventID != "" {
-		ok, err := redisx.ClaimConsumed(ctx, s.o.Redis, env.EventID, s.o.DedupTTL)
+		done, err := redisx.IsConsumed(ctx, s.o.Redis, env.EventID)
 		if err != nil {
 			return err
 		}
-		if !ok {
+		if done {
 			return nil
 		}
-		claimed = true
 	}
-	err := s.applyGroupEvent(ctx, env)
-	if err != nil && claimed && s.o.Redis != nil {
-		_ = s.o.Redis.Del(ctx, redisx.ConsumedKey(env.EventID)).Err()
+	if err := s.applyGroupEvent(ctx, env); err != nil {
+		return err
 	}
-	return err
+	if s.o.Redis != nil && env.EventID != "" {
+		if err := redisx.MarkConsumed(ctx, s.o.Redis, env.EventID, s.o.DedupTTL); err != nil {
+			s.o.Logger.Warn("mark group event consumed failed", slog.Any("error", err))
+		}
+	}
+	return nil
 }
 
 func (s *Service) applyGroupEvent(ctx context.Context, env groupEventEnvelope) error {

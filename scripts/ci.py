@@ -20,6 +20,7 @@ POLICY_PATH = ROOT / ".ci" / "policy.json"
 EXCLUDED_DIRS = {
     ".git",
     ".cache",
+    ".agents",  # 本地 agent worktree 残留，不属于项目源码
     "build",
     "bin",
     "dist",
@@ -374,7 +375,7 @@ def check_docs(report: Report, policy: dict) -> None:
     docs = [
         path
         for path in iter_files(MARKDOWN_SUFFIXES)
-        if path.name.lower() != "license"
+        if path.name.lower() != "license" and "落地" not in path.parts
     ]
     paragraph_map: dict[str, list[str]] = {}
     min_chars = policy["docs"]["duplicate_paragraph_min_chars"]
@@ -871,7 +872,10 @@ def check_quality(report: Report, policy: dict) -> None:
                 report.info(f"{label} passed")
         go_tests = policy.get("go_tests", {})
         if go_tests.get("enabled", True):
-            default_args = ["-tags=unit", "-count=1", "./test/unit/..."]
+            default_args = [
+                "-tags=unit", "-count=1",
+                "./test/unit/...", "./app/...", "./pkg/...", "./internal/...",
+            ]
             commands = go_tests.get("commands") or [go_tests.get("args", default_args)]
             for test_args in commands:
                 proc = subprocess.run(

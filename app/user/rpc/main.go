@@ -151,5 +151,8 @@ func consumeAuthLoop(ctx context.Context, cfg usercfg.Config, svc *logic.Service
 	}
 	consumer := kafka.NewConsumer(cfg.Kafka.Brokers, cfg.Kafka.Group, []string{cfg.Kafka.AuthTopic})
 	defer func() { _ = consumer.Close() }()
-	kafka.ConsumeLoop(ctx, consumer, cfg.Kafka.ConsumeWait, logger, "user auth event", svc.ConsumeAuthEvent)
+	dlq := kafka.NewProducer(cfg.Kafka.Brokers)
+	defer func() { _ = dlq.Close() }()
+	opts := kafka.LoopOptions{Wait: cfg.Kafka.ConsumeWait, DLQ: dlq, DLQTopic: cfg.Kafka.DLQTopic}
+	kafka.ConsumeLoop(ctx, consumer, opts, logger, "user auth event", svc.ConsumeAuthEvent)
 }

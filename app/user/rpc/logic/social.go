@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -533,35 +534,35 @@ func (s *Service) ConsumeAuthEvent(ctx context.Context, raw []byte) error {
 	if env.EventType != EventUserBanned {
 		return nil
 	}
-	claimed := false
 	if s.opts.Redis != nil && env.EventID != "" {
-		ok, err := redisx.ClaimConsumed(ctx, s.opts.Redis, env.EventID, s.opts.ConsumedDedupTTL)
+		done, err := redisx.IsConsumed(ctx, s.opts.Redis, env.EventID)
 		if err != nil {
 			return err
 		}
-		if !ok {
+		if done {
 			return nil
 		}
-		claimed = true
 	}
 	var payload struct {
 		UserID int64 `json:"userId"`
 	}
-	if err := json.Unmarshal(env.Payload, &payload); err != nil || payload.UserID <= 0 {
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		return errno.New(errno.InvalidParam, "事件载荷错误")
+	}
+	if payload.UserID <= 0 {
 		return nil
 	}
 	social, err := s.socialStore()
-	if err == nil {
-		err = social.SetStatus(ctx, uint64(payload.UserID), model.StatusBanned, s.now())
-	} else {
-		err = nil
+	if err != nil {
+		return s.logInternal("ConsumeAuthEvent", err)
 	}
-	if err != nil && !errors.Is(err, model.ErrNotFound) {
-		s.logInternal("ConsumeAuthEvent", err)
-		if claimed {
-			_ = s.opts.Redis.Del(ctx, redisx.ConsumedKey(env.EventID)).Err()
+	if err := social.SetStatus(ctx, uint64(payload.UserID), model.StatusBanned, s.now()); err != nil && !errors.Is(err, model.ErrNotFound) {
+		return s.logInternal("ConsumeAuthEvent", err)
+	}
+	if s.opts.Redis != nil && env.EventID != "" {
+		if err := redisx.MarkConsumed(ctx, s.opts.Redis, env.EventID, s.opts.ConsumedDedupTTL); err != nil {
+			s.opts.Logger.Warn("mark auth event consumed failed", slog.Any("error", err))
 		}
-		return err
 	}
 	return nil
 }
