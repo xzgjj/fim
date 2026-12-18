@@ -486,7 +486,7 @@ export class MockBackend {
     data: Json
   ): Json | null {
     const content = isRecord(data.content) ? data.content : {};
-    const categoryForType: Record<number, number> = { 2: 1, 3: 2, 4: 4, 5: 3 };
+    const categoryForType: Record<number, number> = { 2: 1, 3: 2, 4: 3, 5: 4 };
     const file = this.files.find((f) => f.fileId === Number(content.fileId ?? 0));
     if (!file || file.category !== categoryForType[msgType]) {
       this.sendError(conn, reqId, 10001, "文件参数错误");
@@ -637,7 +637,7 @@ export class MockBackend {
   private fileUrl(file: StoredFile): string {
     if (file.category === 1) return MOCK_IMAGE_URL;
     if (file.category === 2) return `data:text/plain;base64,${Buffer.from("mock-file").toString("base64")}`;
-    if (file.category === 4) return silentWavDataUrl();
+    if (file.category === 3) return silentWavDataUrl();
     return `data:video/mp4;base64,${Buffer.from("mock-video").toString("base64")}`;
   }
 
