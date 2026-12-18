@@ -11,6 +11,7 @@ import AppNav from "@/components/AppNav.vue";
 import BaseIcon from "@/components/BaseIcon.vue";
 import Composer, { type ComposerMediaKind } from "@/components/Composer.vue";
 import ChatDetailDrawer from "@/components/chat/ChatDetailDrawer.vue";
+import GroupDetailDrawer from "@/components/chat/GroupDetailDrawer.vue";
 import ConversationList from "@/components/ConversationList.vue";
 import GroupManageDrawer from "@/components/group/GroupManageDrawer.vue";
 import MessageList from "@/components/MessageList.vue";
@@ -108,7 +109,7 @@ const isGroupChat = computed(() => activeConversation.value?.type === 2);
 const activeGroupId = computed<number | null>(() => {
   const conv = activeConversation.value;
   if (!conv || conv.type !== 2) return null;
-  return conv.groupId ?? conv.group?.id ?? null;
+  return conv.groupId ?? (conv.group as { groupId?: number } | undefined)?.groupId ?? null;
 });
 const selfUser = computed(() => ({
   userId: auth.userId,
@@ -530,6 +531,7 @@ function onDetailLeft(): void {
           <div class="chat-column">
             <template v-if="activeId !== null">
               <MessageList
+                :key="activeId"
                 :messages="messages"
                 :self-id="auth.userId"
                 :self-user="selfUser"
@@ -563,11 +565,18 @@ function onDetailLeft(): void {
               <span>从左侧选择好友或群聊，或前往通讯录发起新对话</span>
             </div>
           </div>
-          <ChatDetailDrawer
+          <GroupDetailDrawer
+            v-if="isGroupChat"
             v-model="detailVisible"
             :conversation-id="activeId"
             :group-id="activeGroupId"
             @left="onDetailLeft"
+            @cleared="onDetailCleared"
+          />
+          <ChatDetailDrawer
+            v-else
+            v-model="detailVisible"
+            :conversation-id="activeId"
             @cleared="onDetailCleared"
             @call="startCall"
           />

@@ -125,4 +125,17 @@ describe("preferences 持久化", () => {
     expect(prefs.ownerId).toBe(0);
     expect(prefs.prefs).toEqual(defaultPreferences());
   });
+
+  it("保存到通讯录开关默认保存，取消后落盘且跨登录恢复", () => {
+    const prefs = usePreferencesStore();
+    prefs.bindAccount(5);
+    expect(prefs.isGroupSaved(5)).toBe(true);
+    expect(defaultPreferences().unsavedGroups).toEqual([]);
+    prefs.setGroupSaved(5, false);
+    expect(prefs.isGroupSaved(5)).toBe(false);
+    expect(readPreferences(5).unsavedGroups).toEqual([5]);
+    prefs.setGroupSaved(5, true);
+    expect(prefs.isGroupSaved(5)).toBe(true);
+    expect(readPreferences(5).unsavedGroups).toEqual([]);
+  });
 });

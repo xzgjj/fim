@@ -22,6 +22,7 @@ import { useAuthStore } from "@/stores/auth";
 import { useContactStore } from "@/stores/contact";
 import { useConversationStore } from "@/stores/conversation";
 import { useGroupStore } from "@/stores/group";
+import { usePreferencesStore } from "@/stores/preferences";
 import {
   GROUP_ROLE_ADMIN,
   GROUP_ROLE_OWNER,
@@ -36,6 +37,7 @@ const auth = useAuthStore();
 const contact = useContactStore();
 const conversation = useConversationStore();
 const groupStore = useGroupStore();
+const prefs = usePreferencesStore();
 const router = useRouter();
 const route = useRoute();
 
@@ -52,8 +54,11 @@ const manageVisible = ref(false);
 const manageGroupId = ref<number | null>(null);
 const selectedGroupId = ref<number | null>(null);
 
+// 「保存到通讯录」关闭的群不再出现在「我加入的群」中（仍保留在会话列表）。
 const currentList = computed(() =>
-  activeTab.value === "created" ? groupStore.mineCreated : groupStore.mineJoined
+  activeTab.value === "created"
+    ? groupStore.mineCreated
+    : groupStore.mineJoined.filter((g) => prefs.isGroupSaved(g.groupId))
 );
 const selectedGroup = computed(
   () => currentList.value.find((g) => g.groupId === selectedGroupId.value) ?? currentList.value[0] ?? null

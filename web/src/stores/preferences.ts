@@ -31,6 +31,8 @@ export interface Preferences {
   cleared: Record<string, number>;
   /** 会话备注（仅自己可见）。 */
   remarks: Record<string, string>;
+  /** 取消「保存到通讯录」的群 id（默认全部已保存）。 */
+  unsavedGroups: number[];
 }
 
 const PREF_KEY_PREFIX = "fim.prefs.";
@@ -43,7 +45,8 @@ export function defaultPreferences(): Preferences {
     notify: { desktop: false, sound: true, preview: true },
     muted: [],
     cleared: {},
-    remarks: {}
+    remarks: {},
+    unsavedGroups: []
   };
 }
 
@@ -98,6 +101,9 @@ export function parsePreferences(raw: string | null): Preferences {
   }
   base.cleared = numberRecord(data.cleared);
   base.remarks = stringRecord(data.remarks);
+  if (Array.isArray(data.unsavedGroups)) {
+    base.unsavedGroups = data.unsavedGroups.filter((id): id is number => typeof id === "number" && Number.isFinite(id));
+  }
   return base;
 }
 
@@ -126,6 +132,7 @@ export const usePreferencesStore = defineStore("preferences", {
     isMuted: (state) => (conversationId: number): boolean => state.prefs.muted.includes(conversationId),
     remarkOf: (state) => (conversationId: number): string => state.prefs.remarks[String(conversationId)] ?? "",
     clearedSeqOf: (state) => (conversationId: number): number => state.prefs.cleared[String(conversationId)] ?? 0,
+    isGroupSaved: (state) => (groupId: number): boolean => !state.prefs.unsavedGroups.includes(groupId),
     isConversationVisible: (state) => (conversationId: number, seq: number): boolean => {
       const cleared = state.prefs.cleared[String(conversationId)] ?? 0;
       return seq > cleared;
@@ -165,6 +172,14 @@ export const usePreferencesStore = defineStore("preferences", {
       this.prefs.muted = [...set];
       this.persist();
       return next;
+    },
+    /** 「保存到通讯录」：关闭后该群不再出现在群聊列表，默认保存。 */
+    setGroupSaved(groupId: number, saved: boolean): void {
+      const set = new Set(this.prefs.unsavedGroups);
+      if (saved) set.delete(groupId);
+      else set.add(groupId);
+      this.prefs.unsavedGroups = [...set];
+      this.persist();
     },
     setRemark(conversationId: number, remark: string): void {
       const key = String(conversationId);

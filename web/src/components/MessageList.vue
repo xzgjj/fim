@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElButton } from "element-plus";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { runtime } from "@/config/runtime";
 import type { LocalMessage } from "@/types";
@@ -29,9 +29,13 @@ const emit = defineEmits<{
 }>();
 
 const scroller = ref<HTMLElement | null>(null);
+const content = ref<HTMLElement | null>(null);
 const scrollTop = ref(0);
 const viewportHeight = ref(0);
-const nearBottom = ref(true);
+// stickBottom：用户停留在底部（或自己刚发出消息）时，新消息与高度变化都自动贴底。
+const stickBottom = ref(true);
+let resizeObserver: ResizeObserver | null = null;
+let rafId = 0;
 
 const virtual = computed(() => props.messages.length > runtime.ui.virtualScrollThreshold);
 const rowHeight = computed(() => runtime.ui.messageRowHeight);
@@ -63,7 +67,7 @@ function onScroll(): void {
   if (!el) return;
   scrollTop.value = el.scrollTop;
   const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-  nearBottom.value = gap <= runtime.ui.scrollBottomThreshold;
+  stickBottom.value = gap <= runtime.ui.scrollBottomThreshold;
 }
 
 function scrollToBottom(): void {
@@ -71,7 +75,7 @@ function scrollToBottom(): void {
   if (!el) return;
   el.scrollTop = el.scrollHeight;
   scrollTop.value = el.scrollTop;
-  nearBottom.value = true;
+  stickBottom.value = true;
 }
 
 async function measure(): Promise<void> {
@@ -79,17 +83,50 @@ async function measure(): Promise<void> {
   if (el) viewportHeight.value = el.clientHeight;
 }
 
+// 内容高度变化（图片/语音等异步撑高、字体回退、字号变化）时保持贴底。
+function onContentResize(): void {
+  if (!stickBottom.value) return;
+  if (typeof requestAnimationFrame === "undefined") {
+    scrollToBottom();
+    return;
+  }
+  cancelAnimationFrame(rafId);
+  rafId = requestAnimationFrame(() => scrollToBottom());
+}
+
 onMounted(async () => {
   await nextTick();
   await measure();
   scrollToBottom();
+  if (typeof ResizeObserver !== "undefined" && content.value) {
+    resizeObserver = new ResizeObserver(onContentResize);
+    resizeObserver.observe(content.value);
+  }
+});
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect();
+  resizeObserver = null;
+  if (typeof cancelAnimationFrame !== "undefined") cancelAnimationFrame(rafId);
+});
+
+const lastMessageKey = computed(() => {
+  const last = props.messages[props.messages.length - 1];
+  return last ? `${last.clientMsgId || last.id}:${last.id}:${last.sending ? 1 : 0}:${last.failed ? 1 : 0}` : "";
+});
+// 末条消息的身份（不含发送中/失败状态），用于区分「追加了新消息」与「加载更早消息」。
+const lastMessageIdentity = computed(() => {
+  const last = props.messages[props.messages.length - 1];
+  return last ? `${last.clientMsgId || last.id}:${last.id}` : "";
 });
 
 watch(
-  () => props.messages.length,
-  async () => {
+  () => [props.messages.length, lastMessageKey.value, lastMessageIdentity.value] as const,
+  async ([, , identity], previous) => {
+    const last = props.messages[props.messages.length - 1];
+    const appendedSelf = previous !== undefined && identity !== "" && identity !== previous[2] && last !== undefined && last.senderId === props.selfId;
     await nextTick();
-    if (nearBottom.value) scrollToBottom();
+    if (appendedSelf || stickBottom.value) scrollToBottom();
     await measure();
   }
 );
@@ -97,34 +134,36 @@ watch(
 
 <template>
   <div ref="scroller" class="message-list" data-testid="message-list" @scroll="onScroll">
-    <div v-if="hasMore" class="load-older">
-      <ElButton size="small" :loading="loadingMore" data-testid="load-more" @click="emit('load-more')">
-        加载更早消息
-      </ElButton>
+    <div ref="content" class="message-list-content">
+      <div v-if="hasMore" class="load-older">
+        <ElButton size="small" :loading="loadingMore" data-testid="load-more" @click="emit('load-more')">
+          加载更早消息
+        </ElButton>
+      </div>
+      <div v-if="topSpacer > 0" class="virtual-spacer" :style="{ height: `${topSpacer}px` }" />
+      <div
+        v-for="msg in visibleMessages"
+        :key="msg.clientMsgId || msg.id"
+        :style="{ minHeight: virtual ? `${rowHeight}px` : undefined }"
+      >
+        <MessageItem
+          :message="msg"
+          :self-id="selfId"
+          :peer-read-seq="peerReadSeq"
+          :quoted-message="quotedById.get(msg.replyToId ?? 0)"
+          :self-user="selfUser"
+          :peer-user="peerUser"
+          :sender="senderMap?.[msg.senderId]"
+          :show-sender-name="showSenderName"
+          @retry="emit('retry', $event)"
+          @recall="emit('recall', $event)"
+          @cancel-upload="emit('cancel-upload', $event)"
+          @reply="emit('reply', $event)"
+          @favorite="emit('favorite', $event)"
+        />
+      </div>
+      <div v-if="bottomSpacer > 0" class="virtual-spacer" :style="{ height: `${bottomSpacer}px` }" />
+      <div v-if="messages.length === 0" class="chat-placeholder">暂无消息</div>
     </div>
-    <div v-if="topSpacer > 0" class="virtual-spacer" :style="{ height: `${topSpacer}px` }" />
-    <div
-      v-for="msg in visibleMessages"
-      :key="msg.clientMsgId || msg.id"
-      :style="{ minHeight: virtual ? `${rowHeight}px` : undefined }"
-    >
-      <MessageItem
-        :message="msg"
-        :self-id="selfId"
-        :peer-read-seq="peerReadSeq"
-        :quoted-message="quotedById.get(msg.replyToId ?? 0)"
-        :self-user="selfUser"
-        :peer-user="peerUser"
-        :sender="senderMap?.[msg.senderId]"
-        :show-sender-name="showSenderName"
-        @retry="emit('retry', $event)"
-        @recall="emit('recall', $event)"
-        @cancel-upload="emit('cancel-upload', $event)"
-        @reply="emit('reply', $event)"
-        @favorite="emit('favorite', $event)"
-      />
-    </div>
-    <div v-if="bottomSpacer > 0" class="virtual-spacer" :style="{ height: `${bottomSpacer}px` }" />
-    <div v-if="messages.length === 0" class="chat-placeholder">暂无消息</div>
   </div>
 </template>

@@ -198,6 +198,8 @@ export class MockBackend {
 
   private accessTokens = new Map<string, TokenRecord>();
   private refreshTokens = new Map<string, TokenRecord>();
+  /** 同账号同设备活跃会话（userId:deviceId），对齐后端 30009 拦截。 */
+  private activeDeviceSessions = new Set<string>();
   private tickets = new Map<string, number>();
   private conns = new Set<Conn>();
   private tokenSeq = 0;
@@ -308,9 +310,17 @@ export class MockBackend {
       lastSeq: conv.lastSeq,
       pinned: conv.pinned,
       pinnedAt: conv.pinnedAt,
-      unreadCount: 0,
-      peer: this.publicUser(peerId)
+      unreadCount: 0
     };
+    if (conv.type === 2) {
+      const group = this.groups.find((g) => Number(g.conversationId) === conv.id);
+      if (group) {
+        result.groupId = group.groupId;
+        result.group = this.groupView(group, userId) as unknown as ConversationDTO["group"];
+      }
+    } else {
+      result.peer = this.publicUser(peerId);
+    }
     if (last) {
       result.lastMessageId = last.id;
       result.lastMessageAt = last.createdAt;
@@ -1200,7 +1210,7 @@ export class MockBackend {
       return envelopeOk({ items, hasMore: false });
     }
     if (path.endsWith("/members") && method === "POST") {
-      if (!isOwner) return envelopeErr(50004, "无操作权限");
+      if (!isMember) return envelopeErr(50002, "非群成员");
       const ids = Array.isArray(body.userIds) ? body.userIds.map(Number) : [];
       let added = 0;
       for (const id of ids) {
@@ -1279,6 +1289,11 @@ export class MockBackend {
     if (!deviceId || deviceId !== headerDevice) return envelopeErr(10001, "设备标识不一致");
     const user = this.userByAccount(String(body.account ?? ""));
     if (!user || user.password !== String(body.password ?? "")) return envelopeErr(30002, "账号或密码错误");
+    const deviceKey = `${user.userId}:${deviceId}`;
+    if (this.activeDeviceSessions.has(deviceKey)) {
+      return envelopeErr(30009, "该账号已在本设备登录，请先退出登录");
+    }
+    this.activeDeviceSessions.add(deviceKey);
     const tokens = this.nextTokens(user.userId, deviceId);
     return envelopeOk({ ...tokens, user: this.publicUser(user.userId) });
   }
@@ -1301,9 +1316,17 @@ export class MockBackend {
     void body;
     const userId = this.authUser(route);
     if (userId !== undefined) {
+      const deviceIds = new Set<string>();
       for (const [token, rec] of this.accessTokens) {
-        if (rec.userId === userId) this.accessTokens.delete(token);
+        if (rec.userId === userId) {
+          deviceIds.add(rec.deviceId);
+          this.accessTokens.delete(token);
+        }
       }
+      if (deviceIds.size === 0 && typeof body.deviceId === "string" && body.deviceId) {
+        deviceIds.add(body.deviceId);
+      }
+      for (const deviceId of deviceIds) this.activeDeviceSessions.delete(`${userId}:${deviceId}`);
     }
     return envelopeOk({});
   }

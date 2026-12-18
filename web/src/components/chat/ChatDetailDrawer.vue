@@ -1,45 +1,32 @@
 <script setup lang="ts">
-import { ElDialog, ElMessage, ElMessageBox } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
-import { fileApi } from "@/api/file";
-import { clearGroupAvatarCache, invalidateGroupAvatar } from "@/avatar/groupAvatarCache";
 import BaseIcon from "@/components/BaseIcon.vue";
-import GroupAvatar from "@/components/GroupAvatar.vue";
 import UserAvatar from "@/components/UserAvatar.vue";
 import WxSwitch from "@/components/WxSwitch.vue";
-import { runtime } from "@/config/runtime";
-import { useAuthStore } from "@/stores/auth";
 import { useConversationStore } from "@/stores/conversation";
-import { useGroupStore } from "@/stores/group";
 import { useMessageStore } from "@/stores/message";
 import { usePreferencesStore } from "@/stores/preferences";
-import { FILE_CATEGORY_IMAGE } from "@/types";
-import {
-  GROUP_ROLE_ADMIN,
-  GROUP_ROLE_OWNER,
-  type GroupMemberDTO
-} from "@/types/social";
-import { validateLocalFile } from "@/media/uploader";
 import { errorMessage } from "@/utils/error";
 
+/**
+ * 单聊好友详情面板（只承载好友相关能力：资料卡、语音/视频通话、备注、
+ * 聊天文件、免打扰、置顶、清空记录）。群聊请使用 GroupDetailDrawer。
+ */
 const props = defineProps<{
   modelValue: boolean;
   conversationId: number | null;
-  groupId: number | null;
 }>();
 
 const emit = defineEmits<{
   (e: "update:modelValue", value: boolean): void;
-  (e: "left"): void;
   (e: "call", media: "audio" | "video"): void;
   (e: "cleared", conversationId: number): void;
 }>();
 
-const auth = useAuthStore();
 const conversation = useConversationStore();
-const groupStore = useGroupStore();
 const messageStore = useMessageStore();
 const prefs = usePreferencesStore();
 const router = useRouter();
@@ -49,63 +36,28 @@ const visible = computed({
   set: (value: boolean) => emit("update:modelValue", value)
 });
 
-const isGroup = computed(() => props.groupId !== null);
-const group = computed(() => groupStore.currentGroup);
-const members = computed(() => groupStore.members.slice(0, 15));
-const memberTotal = computed(() => group.value?.memberCount ?? groupStore.members.length);
-const canManage = computed(
-  () => group.value?.myRole === GROUP_ROLE_OWNER || group.value?.myRole === GROUP_ROLE_ADMIN
-);
-const isOwner = computed(() => group.value?.myRole === GROUP_ROLE_OWNER);
-const meMember = computed<GroupMemberDTO | undefined>(() =>
-  groupStore.members.find((member) => member.userId === auth.userId)
-);
 const conversationItem = computed(() =>
   conversation.list.find((item) => item.id === props.conversationId)
 );
 const peer = computed(() => conversationItem.value?.peer);
 const peerTitle = computed(() => (conversationItem.value ? conversation.titleOf(conversationItem.value) : "会话"));
 const remark = ref("");
-const editingName = ref(false);
 const editingRemark = ref(false);
-const nameDraft = ref("");
-const noticeVisible = ref(false);
-const noticeDraft = ref("");
-const removing = ref(false);
-const avatarInput = ref<HTMLInputElement | null>(null);
-const uploading = ref(false);
 const pinned = computed(() => Boolean(conversationItem.value?.pinned));
 const muted = computed(() => (props.conversationId ? prefs.isMuted(props.conversationId) : false));
-const latestNotice = computed(() => groupStore.notices[0]);
-const groupAvatarId = computed(() => group.value?.avatarFileId ?? 0);
 
 function reportError(err: unknown): void {
   ElMessage.error(errorMessage(-1, err instanceof Error ? err.message : ""));
-}
-
-async function loadGroup(): Promise<void> {
-  const gid = props.groupId;
-  if (gid === null) return;
-  try {
-    await groupStore.fetchGroup(gid);
-    await Promise.all([groupStore.fetchMembers(gid), groupStore.fetchNotices(gid)]);
-    nameDraft.value = groupStore.currentGroup?.name ?? "";
-  } catch (err) {
-    reportError(err);
-  }
 }
 
 watch(
   () => [props.modelValue, props.conversationId] as const,
   ([open, convId]) => {
     if (!open) {
-      editingName.value = false;
       editingRemark.value = false;
-      removing.value = false;
       return;
     }
     remark.value = convId ? prefs.remarkOf(convId) : "";
-    if (props.groupId !== null) void loadGroup();
   },
   { immediate: true }
 );
@@ -114,56 +66,6 @@ function openFiles(): void {
   if (!props.conversationId) return;
   visible.value = false;
   void router.push({ name: "files", query: { conversationId: String(props.conversationId) } });
-}
-
-async function saveName(): Promise<void> {
-  const gid = props.groupId;
-  if (gid === null) return;
-  const name = nameDraft.value.trim();
-  if (!name) {
-    ElMessage.error("群聊名称不能为空");
-    return;
-  }
-  if ([...name].length > runtime.group.nameMaxLen) {
-    ElMessage.error(`群聊名称不能超过 ${runtime.group.nameMaxLen} 个字符`);
-    return;
-  }
-  try {
-    await groupStore.updateGroup(gid, { name });
-    editingName.value = false;
-    ElMessage.success("群聊名称已更新");
-  } catch (err) {
-    reportError(err);
-  }
-}
-
-function pickAvatar(): void {
-  if (!canManage.value) return;
-  avatarInput.value?.click();
-}
-
-async function onAvatarChange(event: Event): Promise<void> {
-  const gid = props.groupId;
-  const input = event.target as HTMLInputElement | null;
-  const file = input?.files?.[0];
-  if (input) input.value = "";
-  if (!gid || !file) return;
-  const invalid = validateLocalFile(file);
-  if (invalid) {
-    ElMessage.error(invalid);
-    return;
-  }
-  uploading.value = true;
-  try {
-    const uploaded = await fileApi.upload(file, file.name || "group.png", FILE_CATEGORY_IMAGE);
-    await groupStore.updateGroup(gid, { avatarFileId: uploaded.fileId });
-    invalidateGroupAvatar(gid);
-    ElMessage.success("群头像已更新");
-  } catch (err) {
-    reportError(err);
-  } finally {
-    uploading.value = false;
-  }
 }
 
 function saveRemark(): void {
@@ -187,55 +89,6 @@ async function togglePin(next: boolean): Promise<void> {
   }
 }
 
-async function publishNotice(): Promise<void> {
-  const gid = props.groupId;
-  if (!gid) return;
-  const content = noticeDraft.value.trim();
-  if (!content) {
-    ElMessage.error("公告内容不能为空");
-    return;
-  }
-  if ([...content].length > runtime.group.noticeMaxLen) {
-    ElMessage.error(`公告不能超过 ${runtime.group.noticeMaxLen} 个字符`);
-    return;
-  }
-  try {
-    await groupStore.publishNotice(gid, content);
-    noticeDraft.value = "";
-    ElMessage.success("公告已发布");
-  } catch (err) {
-    reportError(err);
-  }
-}
-
-async function onMemberClick(member: GroupMemberDTO): Promise<void> {
-  if (!removing.value || !canManage.value || member.userId === auth.userId) return;
-  if (member.role === GROUP_ROLE_OWNER) {
-    ElMessage.warning("不能移出群主");
-    return;
-  }
-  if (member.role === GROUP_ROLE_ADMIN && !isOwner.value) {
-    ElMessage.warning("只有群主可以移出管理员");
-    return;
-  }
-  const gid = props.groupId;
-  if (!gid) return;
-  try {
-    await ElMessageBox.confirm(`确定将「${member.nicknameInGroup || member.nickname || member.account}」移出群聊？`, "移出成员", {
-      type: "warning"
-    });
-  } catch {
-    return;
-  }
-  try {
-    await groupStore.kickMember(gid, member.userId);
-    await groupStore.fetchMembers(gid);
-    ElMessage.success("已移出该成员");
-  } catch (err) {
-    reportError(err);
-  }
-}
-
 async function clearHistory(): Promise<void> {
   const convId = props.conversationId;
   if (!convId) return;
@@ -253,45 +106,6 @@ async function clearHistory(): Promise<void> {
   ElMessage.success("已清空本机聊天记录");
 }
 
-async function leaveGroup(): Promise<void> {
-  const gid = props.groupId;
-  if (!gid) return;
-  if (isOwner.value) {
-    ElMessage.warning("群主不能直接退出，请先解散群聊");
-    return;
-  }
-  try {
-    await ElMessageBox.confirm("退出后不再接收该群消息，确定退出？", "退出群聊", { type: "warning" });
-  } catch {
-    return;
-  }
-  try {
-    await groupStore.leaveGroup(gid);
-    clearGroupAvatarCache();
-    visible.value = false;
-    emit("left");
-  } catch (err) {
-    reportError(err);
-  }
-}
-
-async function disbandGroup(): Promise<void> {
-  const gid = props.groupId;
-  if (!gid) return;
-  try {
-    await ElMessageBox.confirm("解散后群聊不可恢复，确定解散并退出？", "解散群聊", { type: "warning" });
-  } catch {
-    return;
-  }
-  try {
-    await groupStore.disbandGroup(gid);
-    visible.value = false;
-    emit("left");
-  } catch (err) {
-    reportError(err);
-  }
-}
-
 function startCall(media: "audio" | "video"): void {
   visible.value = false;
   emit("call", media);
@@ -299,244 +113,73 @@ function startCall(media: "audio" | "video"): void {
 </script>
 
 <template>
-  <aside v-if="visible" class="chat-detail" data-testid="chat-detail">
+  <aside v-if="visible" class="chat-detail friend-detail" data-testid="chat-detail">
     <div class="detail-scroll">
-      <template v-if="isGroup && group">
-        <div class="group-avatar-line">
-          <button
-            type="button"
-            class="group-avatar-edit"
-            :aria-label="canManage ? '修改群头像' : '群头像'"
-            data-testid="group-avatar-button"
-            @click="pickAvatar"
-          >
-            <GroupAvatar :group-id="group.groupId" :avatar-file-id="groupAvatarId" :name="group.name" :size="60" />
-            <span v-if="canManage" class="avatar-tip">{{ uploading ? "上传中" : "更换" }}</span>
-          </button>
-          <div class="group-meta">
-            <strong data-testid="detail-group-name">{{ group.name }}</strong>
-            <span>{{ memberTotal }} 位成员 · 群号 {{ group.groupNo }}</span>
-          </div>
-          <input ref="avatarInput" class="hidden-input" type="file" accept="image/*" data-testid="group-avatar-input" @change="onAvatarChange" />
-        </div>
-
-        <div class="detail-members" data-testid="detail-member-grid">
-          <button
-            v-for="member in members"
-            :key="member.userId"
-            type="button"
-            class="detail-member"
-            :data-testid="`detail-member-${member.userId}`"
-            @click="onMemberClick(member)"
-          >
-            <UserAvatar :user-id="member.userId" :avatar-file-id="member.avatarFileId" :name="member.nickname" :size="44" />
-            <span class="member-name">{{ member.nicknameInGroup || member.nickname || member.account }}</span>
-          </button>
-          <button
-            v-if="canManage"
-            type="button"
-            class="detail-member"
-            :class="{ removing }"
-            data-testid="detail-member-remove"
-            @click="removing = !removing"
-          >
-            <span class="detail-member-add"><BaseIcon name="minus" :size="16" /></span>
-            <span class="member-name">{{ removing ? "选择成员" : "移出" }}</span>
-          </button>
-        </div>
-
-        <div class="detail-section">
-          <button type="button" class="detail-row clickable" data-testid="detail-group-name-row" @click="canManage && (editingName = !editingName)">
-            <span class="detail-row-label">群聊名称</span>
-            <span class="detail-row-value">{{ group.name }}<BaseIcon v-if="canManage" name="chevron" :size="12" /></span>
-          </button>
-          <div v-if="editingName && canManage" class="detail-actions">
-            <input
-              v-model="nameDraft"
-              class="detail-inline-input"
-              :maxlength="runtime.group.nameMaxLen"
-              data-testid="detail-group-name-input"
-              @keyup.enter="saveName"
-            />
-            <button type="button" class="ghost-button compact" data-testid="detail-group-name-save" @click="saveName">保存</button>
-          </div>
-          <button type="button" class="detail-row clickable" data-testid="detail-notice-row" @click="noticeVisible = true">
-            <span class="detail-row-label">群公告</span>
-            <span class="detail-row-value">{{ latestNotice?.content || "未设置" }}<BaseIcon name="chevron" :size="12" /></span>
-          </button>
-          <div class="detail-row">
-            <span class="detail-row-label">备注</span>
-            <input
-              v-if="editingRemark"
-              v-model="remark"
-              class="detail-inline-input"
-              maxlength="32"
-              placeholder="群聊的备注仅自己可见"
-              data-testid="detail-remark-input"
-              @keyup.enter="saveRemark"
-              @blur="saveRemark"
-            />
-            <button v-else type="button" class="detail-row-value" data-testid="detail-remark-edit" @click="editingRemark = true">
-              {{ remark || "群聊的备注仅自己可见" }}
-            </button>
-          </div>
-          <div class="detail-row">
-            <span class="detail-row-label">我在本群的昵称</span>
-            <span class="detail-row-value" data-testid="detail-my-nickname">
-              {{ meMember?.nicknameInGroup || auth.user?.nickname || auth.user?.account }}
-            </span>
-          </div>
-          <button type="button" class="detail-row clickable" data-testid="detail-history-row" @click="openFiles">
-            <span class="detail-row-label">聊天记录</span>
-            <span class="detail-row-value">查看聊天文件<BaseIcon name="chevron" :size="12" /></span>
-          </button>
-        </div>
-
-        <div class="detail-section">
-          <div class="detail-row">
-            <span class="detail-row-label">显示群成员昵称</span>
-            <WxSwitch
-              :model-value="prefs.prefs.showSenderName"
-              aria-label="显示群成员昵称"
-              data-testid="detail-switch-sender-name"
-              @update:model-value="prefs.setShowSenderName"
-            />
-          </div>
-          <div class="detail-row">
-            <span class="detail-row-label">消息免打扰</span>
-            <WxSwitch
-              :model-value="muted"
-              aria-label="消息免打扰"
-              data-testid="detail-switch-mute"
-              @update:model-value="toggleMute"
-            />
-          </div>
-          <div class="detail-row">
-            <span class="detail-row-label">置顶聊天</span>
-            <WxSwitch
-              :model-value="pinned"
-              aria-label="置顶聊天"
-              data-testid="detail-switch-pin"
-              @update:model-value="togglePin"
-            />
-          </div>
-        </div>
-
-        <button type="button" class="detail-danger" data-testid="detail-clear-history" @click="clearHistory">清空聊天记录</button>
-        <button v-if="!isOwner" type="button" class="detail-danger" data-testid="detail-leave-group" @click="leaveGroup">退出群聊</button>
-        <button v-else type="button" class="detail-danger" data-testid="detail-disband-group" @click="disbandGroup">解散群聊</button>
-      </template>
-
-      <template v-else>
-        <div class="detail-profile">
-          <UserAvatar
-            :user-id="peer?.userId"
-            :avatar-file-id="peer?.avatarFileId"
-            :name="peerTitle"
-            :size="64"
-          />
-          <strong data-testid="detail-peer-name">{{ peerTitle }}</strong>
-          <span>账号：{{ peer?.account || "—" }}</span>
-          <span v-if="peer?.signature">{{ peer.signature }}</span>
-        </div>
-
-        <div class="detail-actions">
-          <button type="button" class="ghost-button" data-testid="detail-call-audio" @click="startCall('audio')">
-            <BaseIcon name="phone" :size="14" />语音通话
-          </button>
-          <button type="button" class="ghost-button" data-testid="detail-call-video" @click="startCall('video')">
-            <BaseIcon name="video" :size="14" />视频通话
-          </button>
-        </div>
-
-        <div class="detail-section">
-          <div class="detail-row">
-            <span class="detail-row-label">备注</span>
-            <input
-              v-if="editingRemark"
-              v-model="remark"
-              class="detail-inline-input"
-              maxlength="32"
-              placeholder="仅自己可见"
-              data-testid="detail-peer-remark-input"
-              @keyup.enter="saveRemark"
-              @blur="saveRemark"
-            />
-            <button v-else type="button" class="detail-row-value" data-testid="detail-peer-remark-edit" @click="editingRemark = true">
-              {{ remark || "仅自己可见" }}
-            </button>
-          </div>
-          <button type="button" class="detail-row clickable" data-testid="detail-peer-files" @click="openFiles">
-            <span class="detail-row-label">聊天文件</span>
-            <span class="detail-row-value">查看<BaseIcon name="chevron" :size="12" /></span>
-          </button>
-        </div>
-
-        <div class="detail-section">
-          <div class="detail-row">
-            <span class="detail-row-label">消息免打扰</span>
-            <WxSwitch
-              :model-value="muted"
-              aria-label="消息免打扰"
-              data-testid="detail-peer-switch-mute"
-              @update:model-value="toggleMute"
-            />
-          </div>
-          <div class="detail-row">
-            <span class="detail-row-label">置顶聊天</span>
-            <WxSwitch
-              :model-value="pinned"
-              aria-label="置顶聊天"
-              data-testid="detail-peer-switch-pin"
-              @update:model-value="togglePin"
-            />
-          </div>
-        </div>
-        <button type="button" class="detail-danger" data-testid="detail-peer-clear-history" @click="clearHistory">清空聊天记录</button>
-      </template>
-    </div>
-
-    <ElDialog v-model="noticeVisible" title="群公告" width="420px" data-testid="notice-dialog">
-      <div class="notice-list" data-testid="detail-notice-list">
-        <div v-for="notice in groupStore.notices" :key="notice.noticeId" class="notice-item">
-          <div>{{ notice.content }}</div>
-          <small>{{ new Date(notice.createdAt).toLocaleString() }}</small>
-        </div>
-        <div v-if="groupStore.notices.length === 0" class="empty-hint">暂无公告</div>
+      <div class="detail-profile">
+        <UserAvatar
+          :user-id="peer?.userId"
+          :avatar-file-id="peer?.avatarFileId"
+          :name="peerTitle"
+          :size="64"
+        />
+        <strong data-testid="detail-peer-name">{{ peerTitle }}</strong>
+        <span>账号：{{ peer?.account || "—" }}</span>
+        <span v-if="peer?.signature">{{ peer.signature }}</span>
       </div>
-      <textarea
-        v-if="canManage"
-        v-model="noticeDraft"
-        class="detail-inline-input notice-textarea"
-        rows="3"
-        :maxlength="runtime.group.noticeMaxLen"
-        placeholder="发布新的群公告"
-        data-testid="detail-notice-input"
-      />
-      <template #footer>
-        <button type="button" class="ghost-button" @click="noticeVisible = false">关闭</button>
-        <button v-if="canManage" type="button" class="primary-button" data-testid="detail-notice-publish" @click="publishNotice">发布</button>
-      </template>
-    </ElDialog>
+
+      <div class="detail-actions">
+        <button type="button" class="ghost-button" data-testid="detail-call-audio" @click="startCall('audio')">
+          <BaseIcon name="phone" :size="14" />语音通话
+        </button>
+        <button type="button" class="ghost-button" data-testid="detail-call-video" @click="startCall('video')">
+          <BaseIcon name="video" :size="14" />视频通话
+        </button>
+      </div>
+
+      <div class="detail-section">
+        <div class="detail-row">
+          <span class="detail-row-label">备注</span>
+          <input
+            v-if="editingRemark"
+            v-model="remark"
+            class="detail-inline-input"
+            maxlength="32"
+            placeholder="仅自己可见"
+            data-testid="detail-peer-remark-input"
+            @keyup.enter="saveRemark"
+            @blur="saveRemark"
+          />
+          <button v-else type="button" class="detail-row-value" data-testid="detail-peer-remark-edit" @click="editingRemark = true">
+            {{ remark || "仅自己可见" }}
+          </button>
+        </div>
+        <button type="button" class="detail-row clickable" data-testid="detail-peer-files" @click="openFiles">
+          <span class="detail-row-label">聊天文件</span>
+          <span class="detail-row-value">查看<BaseIcon name="chevron" :size="12" /></span>
+        </button>
+      </div>
+
+      <div class="detail-section">
+        <div class="detail-row">
+          <span class="detail-row-label">消息免打扰</span>
+          <WxSwitch
+            :model-value="muted"
+            aria-label="消息免打扰"
+            data-testid="detail-peer-switch-mute"
+            @update:model-value="toggleMute"
+          />
+        </div>
+        <div class="detail-row">
+          <span class="detail-row-label">置顶聊天</span>
+          <WxSwitch
+            :model-value="pinned"
+            aria-label="置顶聊天"
+            data-testid="detail-peer-switch-pin"
+            @update:model-value="togglePin"
+          />
+        </div>
+      </div>
+      <button type="button" class="detail-danger" data-testid="detail-peer-clear-history" @click="clearHistory">清空聊天记录</button>
+    </div>
   </aside>
 </template>
-
-<style scoped>
-.notice-textarea {
-  width: 100%;
-  height: auto;
-  margin-top: 10px;
-  padding: 8px;
-  resize: vertical;
-  font-family: inherit;
-}
-
-.notice-item small {
-  color: #999;
-}
-
-.detail-member.removing .detail-member-add {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-</style>
