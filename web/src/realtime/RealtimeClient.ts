@@ -92,6 +92,7 @@ export class RealtimeClient {
   private manualClosed = false;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
   private heartbeatTimer?: ReturnType<typeof setInterval>;
+  private awaitingPong = false;
   private refreshPromise?: Promise<void>;
   private generation = 0;
   private connState: ConnectionState = "idle";
@@ -243,6 +244,8 @@ export class RealtimeClient {
   }
 
   private routeFrame(frame: Frame): void {
+    // Any inbound frame proves the link is alive (review P2-28).
+    this.awaitingPong = false;
     if (frame.cmd === Cmd.kick) {
       const data = dataRecord(frame);
       this.handleKick(String(data.reason ?? ""), String(data.message ?? "你已被下线"));
@@ -321,6 +324,12 @@ export class RealtimeClient {
     const interval = runtime.ws.heartbeatInterval;
     if (interval <= 0) return;
     this.heartbeatTimer = setInterval(() => {
+      if (this.awaitingPong) {
+        // Previous ping got no frame back: treat the socket as dead.
+        this.forceReconnect(0);
+        return;
+      }
+      this.awaitingPong = true;
       this.send(Cmd.ping, {});
     }, interval);
   }
@@ -328,6 +337,7 @@ export class RealtimeClient {
   private stopHeartbeat(): void {
     if (this.heartbeatTimer !== undefined) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = undefined;
+    this.awaitingPong = false;
   }
 
   private clearReconnectTimer(): void {

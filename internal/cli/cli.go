@@ -110,71 +110,40 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
+type configKey interface {
+	ApplyEnv(lookup func(string) string)
+	Check() error
+}
+
+// checkConfig validates any service config through the shared key methods.
+func checkConfig[T any, P interface {
+	*T
+	configKey
+}](path string, load func(string) (T, error)) error {
+	cfg, err := load(path)
+	if err != nil {
+		return err
+	}
+	p := P(&cfg)
+	p.ApplyEnv(os.Getenv)
+	return p.Check()
+}
+
 // checkGateway loads, applies env overrides and validates the gateway config.
 // It returns wrapped errors from load or Check without panicking.
-func checkGateway(path string) error {
-	cfg, err := gwcfg.Load(path)
-	if err != nil {
-		return err
-	}
-	cfg.ApplyEnv(os.Getenv)
-	if err := cfg.Check(); err != nil {
-		return err
-	}
-	return nil
-}
+func checkGateway(path string) error { return checkConfig[gwcfg.Config](path, gwcfg.Load) }
 
 // checkAuth validates the auth service configuration.
-func checkAuth(path string) error {
-	cfg, err := authcfg.Load(path)
-	if err != nil {
-		return err
-	}
-	cfg.ApplyEnv(os.Getenv)
-	if err := cfg.Check(); err != nil {
-		return err
-	}
-	return nil
-}
+func checkAuth(path string) error { return checkConfig[authcfg.Config](path, authcfg.Load) }
 
 // checkUser validates the user service configuration.
-func checkUser(path string) error {
-	cfg, err := usercfg.Load(path)
-	if err != nil {
-		return err
-	}
-	cfg.ApplyEnv(os.Getenv)
-	if err := cfg.Check(); err != nil {
-		return err
-	}
-	return nil
-}
+func checkUser(path string) error { return checkConfig[usercfg.Config](path, usercfg.Load) }
 
 // checkConversation validates the conversation service configuration.
-func checkConversation(path string) error {
-	cfg, err := convcfg.Load(path)
-	if err != nil {
-		return err
-	}
-	cfg.ApplyEnv(os.Getenv)
-	if err := cfg.Check(); err != nil {
-		return err
-	}
-	return nil
-}
+func checkConversation(path string) error { return checkConfig[convcfg.Config](path, convcfg.Load) }
 
 // checkGroup validates the group service configuration.
-func checkGroup(path string) error {
-	cfg, err := groupcfg.Load(path)
-	if err != nil {
-		return err
-	}
-	cfg.ApplyEnv(os.Getenv)
-	if err := cfg.Check(); err != nil {
-		return err
-	}
-	return nil
-}
+func checkGroup(path string) error { return checkConfig[groupcfg.Config](path, groupcfg.Load) }
 
 func runHealth(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("health", flag.ContinueOnError)

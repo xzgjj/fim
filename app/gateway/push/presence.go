@@ -31,12 +31,13 @@ type PresenceOptions struct {
 // Presence tracks online/offline transitions with a debounce window and
 // publishes im.event.presence events via the producer.
 type Presence struct {
-	opts    PresenceOptions
-	mu      sync.Mutex
-	flushMu sync.Mutex
-	timers  map[int64]*time.Timer
-	cached  map[int64]bool
-	stopped bool
+	opts     PresenceOptions
+	mu       sync.Mutex
+	flushMu  sync.Mutex
+	timers   map[int64]*time.Timer
+	cached   map[int64]bool
+	cachedAt map[int64]time.Time
+	stopped  bool
 }
 
 // NewPresence validates options and builds the manager.
@@ -59,7 +60,7 @@ func NewPresence(opts PresenceOptions) (*Presence, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Presence{opts: opts, timers: map[int64]*time.Timer{}, cached: map[int64]bool{}}, nil
+	return &Presence{opts: opts, timers: map[int64]*time.Timer{}, cached: map[int64]bool{}, cachedAt: map[int64]time.Time{}}, nil
 }
 
 // OnOpen refreshes the presence TTL and schedules an online check.
@@ -123,8 +124,27 @@ func (p *Presence) flush(userID int64) {
 		return
 	}
 	p.mu.Lock()
-	p.cached[userID] = online
+	p.storeCachedLocked(userID, online)
 	p.mu.Unlock()
+}
+
+const maxPresenceCache = 4096
+
+// storeCachedLocked records the last published state and bounds cache growth
+// by evicting entries older than the presence TTL when the cap is reached
+// (review P2-20).
+func (p *Presence) storeCachedLocked(userID int64, online bool) {
+	now := p.opts.Now()
+	if len(p.cached) >= maxPresenceCache {
+		for id, at := range p.cachedAt {
+			if now.Sub(at) > p.opts.TTL {
+				delete(p.cached, id)
+				delete(p.cachedAt, id)
+			}
+		}
+	}
+	p.cached[userID] = online
+	p.cachedAt[userID] = now
 }
 
 func (p *Presence) publish(ctx context.Context, userID int64, online bool, conns []redisx.DeviceConn) error {
