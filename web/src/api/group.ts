@@ -83,3 +83,7 @@ export const groupApi = {
     return http.get<ListResult<GroupNoticeDTO>>(`/groups/${groupId}/notices?${query.toString()}`);
   }
 };
+/** 群头像短期签名地址（仅群成员可取）。 */
+export function groupAvatar(groupId: number): Promise<{ fileId: number; url: string; expiresAt: number }> {
+  return http.get<{ fileId: number; url: string; expiresAt: number }>(`/groups/${groupId}/avatar`);
+}

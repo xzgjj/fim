@@ -4,6 +4,7 @@ import "element-plus/dist/index.css";
 
 import App from "./App.vue";
 import { configureHttpHooks } from "./api/http";
+import { installUiScale } from "./composables/uiScale";
 import { initRuntime } from "./config/runtime";
 import { RealtimeClient } from "./realtime/RealtimeClient";
 import { setRealtimeClient } from "./realtime/instance";
@@ -14,7 +15,9 @@ import { useContactStore } from "./stores/contact";
 import { useConversationStore } from "./stores/conversation";
 import { useGroupStore } from "./stores/group";
 import { useMessageStore } from "./stores/message";
+import { usePreferencesStore } from "./stores/preferences";
 import "./styles.css";
+import "./styles/wechat.css";
 
 async function bootstrap(): Promise<void> {
   await initRuntime();
@@ -28,6 +31,9 @@ async function bootstrap(): Promise<void> {
   const messageStore = useMessageStore(pinia);
   const contactStore = useContactStore(pinia);
   const groupStore = useGroupStore(pinia);
+  const preferences = usePreferencesStore(pinia);
+  preferences.bindAccount(auth.userId);
+  installUiScale(preferences.prefs.uiScale);
 
   const clearSessionState = (): void => {
     messageStore.reset();

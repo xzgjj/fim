@@ -52,6 +52,17 @@ interface StoredCall {
   acceptedAt: number;
 }
 
+interface StoredFavorite {
+  favoriteId: number;
+  userId: number;
+  messageId: number;
+  conversationId: number;
+  senderId: number;
+  msgType: number;
+  content: unknown;
+  createdAt: number;
+}
+
 interface ParsedUpload {
   fields: Record<string, string>;
   file?: { filename: string; mime: string; size: number };
@@ -173,10 +184,12 @@ export class MockBackend {
   readonly groups: Array<Record<string, unknown> & { groupId: number; ownerId: number; memberIds: number[] }> = [];
   readonly groupNotices: Array<{ noticeId: number; groupId: number; publisherId: number; content: string; createdAt: number }> = [];
   readonly joinRequests: Array<{ requestId: number; groupId: number; userId: number; message: string; status: number; createdAt: number }> = [];
+  readonly favorites: StoredFavorite[] = [];
   private friendSeq = 0;
   private groupSeq = 0;
   private noticeSeq = 0;
   private joinSeq = 0;
+  private favoriteSeq = 0;
   private convSeq = 300;
   private groupMutes = new Map<string, number>();
   refreshCalls = 0;
@@ -853,6 +866,11 @@ export class MockBackend {
     }
     const friendMatch = /^\/friends\/(\d+)$/.exec(path);
     if (method === "DELETE" && friendMatch) return this.restDeleteFriend(Number(friendMatch[1]!), userId);
+    if (method === "GET" && path === "/chat-files") return this.restListChatFiles(req.query, userId);
+    if (method === "GET" && path === "/favorites") return this.restListFavorites(req.query, userId);
+    if (method === "POST" && path === "/favorites") return this.restAddFavorite(body, userId);
+    const favoriteMatch = /^\/favorites\/(\d+)$/.exec(path);
+    if (method === "DELETE" && favoriteMatch) return this.restDeleteFavorite(Number(favoriteMatch[1]!), userId);
     if (path.startsWith("/groups")) return this.restGroups(req, userId);
     const presenceMatch = /^\/users\/(\d+)\/presence$/.exec(path);
     if (method === "GET" && presenceMatch) {
@@ -1154,9 +1172,16 @@ export class MockBackend {
     const isOwner = group.ownerId === userId;
     const isMember = group.memberIds.includes(userId);
     if (method === "GET" && tail === "") return envelopeOk({ group: this.groupView(group, userId) });
+    if (method === "GET" && tail === "/avatar") {
+      if (!isMember) return envelopeErr(50002, "非群成员");
+      const avatarFileId = Number(group.avatarFileId ?? 0);
+      if (!avatarFileId) return envelopeOk({ fileId: 0, url: "", expiresAt: 0 });
+      return envelopeOk({ fileId: avatarFileId, url: MOCK_IMAGE_URL, expiresAt: nowMs() + 300_000 });
+    }
     if (method === "PUT" && tail === "") {
       if (!isOwner) return envelopeErr(50004, "无操作权限");
       if (typeof body.name === "string") group.name = body.name.trim();
+      if (typeof body.avatarFileId === "number") group.avatarFileId = body.avatarFileId;
       return envelopeOk({ group: this.groupView(group, userId) });
     }
     if (method === "DELETE" && tail === "") {
@@ -1311,6 +1336,99 @@ export class MockBackend {
     };
     this.conversations.push(conv);
     return envelopeOk({ conversationId: conv.id });
+  }
+
+  /** 聊天文件：仅图片/文件/语音/视频，按消息 id 倒序分页。 */
+  private restListChatFiles(query: URLSearchParams, userId: number): { status: number; body: string } {
+    const conversationId = Number(query.get("conversationId") ?? 0) || 0;
+    const keyword = (query.get("keyword") ?? "").trim().toLowerCase();
+    const beforeId = Number(query.get("beforeId") ?? 0) || 0;
+    const limitRaw = Number(query.get("limit") ?? 0);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 50) : DEFAULT_PAGE_SIZE;
+    if (conversationId > 0) {
+      const conv = this.findConversation(conversationId);
+      if (!conv || !this.isMember(conv, userId)) return envelopeErr(40002, "你不在该会话中");
+    }
+    const rows = this.conversations
+      .filter((c) => this.isMember(c, userId) && (conversationId === 0 || c.id === conversationId))
+      .flatMap((c) => c.messages)
+      .filter((m) => [2, 3, 4, 5].includes(m.msgType) && m.status !== 1)
+      .filter((m) => beforeId === 0 || m.id < beforeId)
+      .filter((m) => {
+        if (!keyword) return true;
+        const content = isRecord(m.content) ? m.content : {};
+        return String(content.name ?? "").toLowerCase().includes(keyword);
+      })
+      .sort((a, b) => b.id - a.id);
+    const slice = rows.slice(0, limit);
+    const items = slice.map((m) => ({
+      messageId: m.id,
+      conversationId: m.conversationId,
+      senderId: m.senderId,
+      msgType: m.msgType,
+      content: m.content,
+      createdAt: m.createdAt
+    }));
+    return envelopeOk({
+      items,
+      hasMore: rows.length > slice.length,
+      nextCursor: slice.length > 0 ? slice[slice.length - 1]!.id : 0
+    });
+  }
+
+  /** 收藏列表：按 favoriteId 倒序，cursor 为上一页最后一条 id。 */
+  private restListFavorites(query: URLSearchParams, userId: number): { status: number; body: string } {
+    const cursor = Number(query.get("cursor") ?? 0) || 0;
+    const limitRaw = Number(query.get("limit") ?? 0);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 50) : DEFAULT_PAGE_SIZE;
+    const rows = this.favorites
+      .filter((f) => f.userId === userId && (cursor === 0 || f.favoriteId < cursor))
+      .sort((a, b) => b.favoriteId - a.favoriteId);
+    const slice = rows.slice(0, limit);
+    const items = slice.map((f) => ({
+      favoriteId: f.favoriteId,
+      messageId: f.messageId,
+      conversationId: f.conversationId,
+      senderId: f.senderId,
+      msgType: f.msgType,
+      content: f.content,
+      createdAt: f.createdAt
+    }));
+    return envelopeOk({
+      items,
+      hasMore: rows.length > slice.length,
+      nextCursor: slice.length > 0 ? slice[slice.length - 1]!.favoriteId : 0
+    });
+  }
+
+  /** 收藏消息（幂等）：快照写入收藏表，重复收藏返回同一条记录。 */
+  private restAddFavorite(body: Json, userId: number): { status: number; body: string } {
+    const messageId = Number(body.messageId ?? 0);
+    if (!Number.isFinite(messageId) || messageId <= 0) return envelopeErr(10001, "收藏参数无效");
+    const found = this.findMessage(messageId);
+    if (!found) return envelopeErr(40003, "消息不存在");
+    if (!this.isMember(found.conv, userId)) return envelopeErr(40002, "你不在该会话中");
+    const existing = this.favorites.find((f) => f.userId === userId && f.messageId === messageId);
+    if (existing) return envelopeOk({ favorite: existing });
+    const favorite: StoredFavorite = {
+      favoriteId: ++this.favoriteSeq,
+      userId,
+      messageId,
+      conversationId: found.conv.id,
+      senderId: found.message.senderId,
+      msgType: found.message.msgType,
+      content: found.message.content,
+      createdAt: nowMs()
+    };
+    this.favorites.push(favorite);
+    return envelopeOk({ favorite });
+  }
+
+  private restDeleteFavorite(favoriteId: number, userId: number): { status: number; body: string } {
+    const index = this.favorites.findIndex((f) => f.favoriteId === favoriteId && f.userId === userId);
+    if (index < 0) return envelopeErr(40006, "收藏不存在");
+    this.favorites.splice(index, 1);
+    return envelopeOk({ favoriteId });
   }
 
   private restListConversations(userId: number): { status: number; body: string } {

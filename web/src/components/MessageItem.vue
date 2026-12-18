@@ -41,6 +41,7 @@ const emit = defineEmits<{
   (e: "recall", messageId: number): void;
   (e: "cancel-upload", clientMsgId: string): void;
   (e: "reply", messageId: number): void;
+  (e: "favorite", messageId: number): void;
 }>();
 
 const isSelf = computed(() => props.message.senderId === props.selfId);
@@ -121,6 +122,9 @@ const quotedPreview = computed(() =>
 const canReply = computed(
   () => !isRecalled.value && !props.message.uploading && !props.message.sending && !props.message.failed && props.message.id > 0
 );
+const canFavorite = computed(
+  () => !isRecalled.value && !props.message.uploading && !props.message.sending && !props.message.failed && props.message.id > 0
+);
 </script>
 
 <template>
@@ -195,6 +199,9 @@ const canReply = computed(
         <span v-else-if="read" data-testid="message-read">已读</span>
         <ElButton v-if="canReply" link size="small" data-testid="reply-message" @click="emit('reply', message.id)">
           回复
+        </ElButton>
+        <ElButton v-if="canFavorite" link size="small" data-testid="favorite-message" @click="emit('favorite', message.id)">
+          收藏
         </ElButton>
         <ElButton v-if="canRecall" link size="small" data-testid="recall-message" @click="emit('recall', message.id)">
           撤回

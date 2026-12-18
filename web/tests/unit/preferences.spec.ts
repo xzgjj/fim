@@ -1,0 +1,128 @@
+import { setActivePinia, createPinia } from "pinia";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { useAuthStore } from "@/stores/auth";
+import {
+  defaultPreferences,
+  parsePreferences,
+  prefsStorageKey,
+  readPreferences,
+  usePreferencesStore,
+  writePreferences
+} from "@/stores/preferences";
+
+function loginAs(userId: number, account: string): void {
+  useAuthStore().applyLogin({
+    accessToken: `token-${userId}`,
+    refreshToken: `refresh-${userId}`,
+    expiresIn: 3600,
+    user: { userId, account, nickname: account }
+  });
+}
+
+describe("parsePreferences", () => {
+  it("空值与损坏 JSON 回退默认值", () => {
+    expect(parsePreferences(null)).toEqual(defaultPreferences());
+    expect(parsePreferences("{oops")).toEqual(defaultPreferences());
+    expect(parsePreferences("null")).toEqual(defaultPreferences());
+    expect(parsePreferences("[]")).toEqual(defaultPreferences());
+  });
+
+  it("逐字段校验，丢弃错误类型", () => {
+    const parsed = parsePreferences(
+      JSON.stringify({
+        uiScale: "auto",
+        showSenderName: "yes",
+        notify: { desktop: true, sound: "no", preview: 1 },
+        muted: [3, "4", null],
+        cleared: { "7": 12, "8": -1, "9": "x" },
+        remarks: { "7": "项目组", "8": "   " }
+      })
+    );
+    expect(parsed.uiScale).toBe("auto");
+    expect(parsed.showSenderName).toBe(true);
+    expect(parsed.notify).toEqual({ desktop: true, sound: true, preview: true });
+    expect(parsed.muted).toEqual([3]);
+    expect(parsed.cleared).toEqual({ "7": 12 });
+    expect(parsed.remarks).toEqual({ "7": "项目组" });
+  });
+
+  it("缩放数字被限制在 0.75 - 1.5", () => {
+    expect(parsePreferences(JSON.stringify({ uiScale: 3 })).uiScale).toBe(1.5);
+    expect(parsePreferences(JSON.stringify({ uiScale: 0.1 })).uiScale).toBe(0.75);
+  });
+});
+
+describe("preferences 持久化", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    setActivePinia(createPinia());
+  });
+
+  it("按账号隔离存储", () => {
+    const a = defaultPreferences();
+    a.showSenderName = false;
+    writePreferences(7, a);
+    expect(readPreferences(7).showSenderName).toBe(false);
+    expect(readPreferences(8).showSenderName).toBe(true);
+    expect(prefsStorageKey(7)).toBe("fim.prefs.7");
+    expect(prefsStorageKey(0)).toBe("fim.prefs.guest");
+  });
+
+  it("bindAccount 切换账号时整块替换偏好", () => {
+    const prefs = usePreferencesStore();
+    loginAs(1, "alice");
+    prefs.bindAccount(1);
+    prefs.toggleMute(100, true);
+    prefs.setRemark(100, "甲方群");
+
+    loginAs(2, "bob");
+    prefs.bindAccount(2);
+    expect(prefs.isMuted(100)).toBe(false);
+    expect(prefs.remarkOf(100)).toBe("");
+
+    prefs.bindAccount(1);
+    expect(prefs.isMuted(100)).toBe(true);
+    expect(prefs.remarkOf(100)).toBe("甲方群");
+  });
+
+  it("免打扰开关可显式指定目标值", () => {
+    const prefs = usePreferencesStore();
+    prefs.bindAccount(1);
+    expect(prefs.toggleMute(5)).toBe(true);
+    expect(prefs.isMuted(5)).toBe(true);
+    expect(prefs.toggleMute(5, false)).toBe(false);
+    expect(prefs.isMuted(5)).toBe(false);
+  });
+
+  it("清空水位只增不减，并驱动消息可见性判断", () => {
+    const prefs = usePreferencesStore();
+    prefs.bindAccount(1);
+    expect(prefs.clearConversation(9, 20)).toBe(20);
+    expect(prefs.clearConversation(9, 5)).toBe(20);
+    expect(prefs.clearedSeqOf(9)).toBe(20);
+    expect(prefs.isConversationVisible(9, 21)).toBe(true);
+    expect(prefs.isConversationVisible(9, 20)).toBe(false);
+  });
+
+  it("备注去空格，空备注会删除", () => {
+    const prefs = usePreferencesStore();
+    prefs.bindAccount(1);
+    prefs.setRemark(3, "  客户 A  ");
+    expect(prefs.remarkOf(3)).toBe("客户 A");
+    prefs.setRemark(3, "   ");
+    expect(prefs.remarkOf(3)).toBe("");
+  });
+
+  it("setUiScale / setNotify 落盘", () => {
+    const prefs = usePreferencesStore();
+    prefs.bindAccount(4);
+    prefs.setUiScale(1.1);
+    prefs.setNotify({ desktop: true });
+    expect(readPreferences(4).uiScale).toBe(1.1);
+    expect(readPreferences(4).notify.desktop).toBe(true);
+    prefs.reset();
+    expect(prefs.ownerId).toBe(0);
+    expect(prefs.prefs).toEqual(defaultPreferences());
+  });
+});

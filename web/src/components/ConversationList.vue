@@ -3,9 +3,11 @@ import { computed, ref } from "vue";
 import dayjs from "dayjs";
 
 import BaseIcon from "@/components/BaseIcon.vue";
+import GroupAvatar from "@/components/GroupAvatar.vue";
 import UserAvatar from "@/components/UserAvatar.vue";
 import type { ConversationDTO } from "@/types";
 import type { GroupDTO } from "@/types/social";
+import { usePreferencesStore } from "@/stores/preferences";
 import { messagePreview } from "@/utils/format";
 
 const props = defineProps<{
@@ -19,7 +21,20 @@ const emit = defineEmits<{
   (e: "create-group"): void;
 }>();
 
+const prefs = usePreferencesStore();
 const keyword = ref("");
+
+function groupIdOf(conv: ConversationDTO): number {
+  return props.groups?.find((g) => g.conversationId === conv.id)?.groupId ?? conv.groupId ?? 0;
+}
+
+function groupAvatarOf(conv: ConversationDTO): number {
+  return props.groups?.find((g) => g.conversationId === conv.id)?.avatarFileId ?? conv.group?.avatarFileId ?? 0;
+}
+
+function isMuted(conv: ConversationDTO): boolean {
+  return prefs.isMuted(conv.id);
+}
 
 function titleOf(conv: ConversationDTO): string {
   const groupName = conv.group?.name || props.groups?.find((g) => g.conversationId === conv.id)?.name;
@@ -88,12 +103,14 @@ const filtered = computed(() => {
             :name="titleOf(conv)"
             :size="44"
           />
-          <UserAvatar
+          <GroupAvatar
             v-else
-            :group="true"
+            :group-id="groupIdOf(conv)"
+            :avatar-file-id="groupAvatarOf(conv)"
             :name="titleOf(conv)"
             :size="44"
           />
+          <span v-if="isMuted(conv)" class="muted-mark" title="消息免打扰" data-testid="muted-mark"><BaseIcon name="bell" :size="11" /></span>
           <span v-if="(conv.unreadCount ?? 0) > 0" class="unread-badge" data-testid="unread-badge">
             {{ (conv.unreadCount ?? 0) > 99 ? "99+" : conv.unreadCount }}
           </span>

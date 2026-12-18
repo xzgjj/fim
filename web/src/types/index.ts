@@ -90,6 +90,36 @@ export interface WsTicket {
   expiresIn: number;
 }
 
+/** 已登录设备（GET /api/v1/auth/sessions）。 */
+export interface SessionDTO {
+  deviceId: string;
+  deviceName: string;
+  ip: string;
+  lastActiveAt: number;
+  current: boolean;
+}
+
+/** 聊天文件条目：只包含图片/文件/语音/视频四类消息的快照。 */
+export interface ChatFileDTO {
+  messageId: number;
+  conversationId: number;
+  senderId: number;
+  msgType: number;
+  content: Record<string, unknown>;
+  createdAt: number;
+}
+
+/** 收藏条目：收藏时写入的消息快照，不随原消息撤回而消失。 */
+export interface FavoriteDTO {
+  favoriteId: number;
+  messageId: number;
+  conversationId: number;
+  senderId: number;
+  msgType: number;
+  content: Record<string, unknown>;
+  createdAt: number;
+}
+
 export interface PresenceState {
   userId: number;
   online: boolean;

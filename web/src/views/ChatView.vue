@@ -3,12 +3,14 @@ import { ElMessage } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 
+import { addFavorite } from "@/api/archive";
 import { createDefaultCallManager, type CallManager } from "@/call/CallManager";
 import CallOverlay from "@/call/CallOverlay.vue";
 import IncomingCallDialog from "@/call/IncomingCallDialog.vue";
 import AppNav from "@/components/AppNav.vue";
 import BaseIcon from "@/components/BaseIcon.vue";
 import Composer, { type ComposerMediaKind } from "@/components/Composer.vue";
+import ChatDetailDrawer from "@/components/chat/ChatDetailDrawer.vue";
 import ConversationList from "@/components/ConversationList.vue";
 import GroupManageDrawer from "@/components/group/GroupManageDrawer.vue";
 import MessageList from "@/components/MessageList.vue";
@@ -23,6 +25,7 @@ import { useContactStore } from "@/stores/contact";
 import { useConversationStore } from "@/stores/conversation";
 import { useGroupStore } from "@/stores/group";
 import { useMessageStore } from "@/stores/message";
+import { usePreferencesStore } from "@/stores/preferences";
 import {
   CONV_TYPE_SINGLE,
   FILE_CATEGORY_FILE,
@@ -46,9 +49,11 @@ const contact = useContactStore();
 const conversation = useConversationStore();
 const groupStore = useGroupStore();
 const messageStore = useMessageStore();
+const prefs = usePreferencesStore();
 const router = useRouter();
 const pageError = ref("");
 const manageVisible = ref(false);
+const detailVisible = ref(false);
 let callManager: CallManager | undefined;
 const callState = shallowRef<CallState>({ name: "idle" });
 const localStream = shallowRef<MediaStream | null>(null);
@@ -72,7 +77,15 @@ const callPeerName = computed(() => {
 const activeId = computed(() => conversation.activeId);
 const activeConversation = computed(() => conversation.activeConversation);
 const isPinned = computed(() => Boolean(activeConversation.value?.pinned));
-const messages = computed(() => (activeId.value === null ? [] : messageStore.sortedMessages(activeId.value)));
+const clearedSeq = computed(() => (activeId.value === null ? 0 : prefs.clearedSeqOf(activeId.value)));
+const messages = computed(() => {
+  if (activeId.value === null) return [];
+  const all = messageStore.sortedMessages(activeId.value);
+  const floor = clearedSeq.value;
+  if (!floor) return all;
+  // 清空聊天记录是账号级本地行为：只隐藏水位之前的服务端消息，未发送成功的本地消息仍要显示。
+  return all.filter((msg) => msg.seq <= 0 || msg.seq > floor);
+});
 const activeBucket = computed(() => (activeId.value === null ? undefined : messageStore.buckets[activeId.value]));
 const hasMore = computed(() => activeBucket.value?.hasMore ?? false);
 const loadingMore = computed(() => activeBucket.value?.loadingMore ?? false);
@@ -405,6 +418,28 @@ async function togglePin(): Promise<void> {
   }
 }
 
+async function favoriteMessage(messageId: number): Promise<void> {
+  if (!messageId) return;
+  try {
+    await addFavorite(messageId);
+    ElMessage.success("已收藏");
+  } catch (err) {
+    ElMessage.error(errorMessage(-1, err instanceof Error ? err.message : ""));
+  }
+}
+
+function onDetailCleared(conversationId: number): void {
+  if (conversationId !== activeId.value) return;
+  replyTarget.value = null;
+}
+
+function onDetailLeft(): void {
+  detailVisible.value = false;
+  manageVisible.value = false;
+  conversation.activeId = null;
+  void router.push({ name: "chat" });
+}
+
 </script>
 
 <template>
@@ -469,48 +504,73 @@ async function togglePin(): Promise<void> {
               v-if="activeGroupId !== null"
               type="button"
               class="icon-button"
-              title="群聊信息与设置"
-              aria-label="群聊信息与设置"
+              title="群成员管理"
+              aria-label="群成员管理"
               data-testid="open-group-manage"
               @click="manageVisible = true"
+            >
+              <BaseIcon name="contacts" :size="18" />
+            </button>
+            <button
+              v-if="activeConversation && activeId !== null"
+              type="button"
+              class="icon-button"
+              :class="{ active: detailVisible }"
+              title="聊天信息"
+              aria-label="聊天信息"
+              data-testid="open-chat-detail"
+              @click="detailVisible = !detailVisible"
             >
               <BaseIcon name="more" :size="20" />
             </button>
           </div>
         </header>
         <div v-if="pageError" class="login-error" data-testid="page-error">{{ pageError }}</div>
-        <template v-if="activeId !== null">
-          <MessageList
-            :messages="messages"
-            :self-id="auth.userId"
-            :self-user="selfUser"
-            :peer-user="peerUser"
-            :sender-map="isGroupChat ? groupSenderMap : undefined"
-            :show-sender-name="isGroupChat"
-            :peer-read-seq="peerReadSeq"
-            :has-more="hasMore"
-            :loading-more="loadingMore"
-            @load-more="loadMore"
-            @retry="retry"
-            @recall="recall"
-            @cancel-upload="cancelUpload"
-            @reply="setReplyTarget"
+        <div class="chat-body">
+          <div class="chat-column">
+            <template v-if="activeId !== null">
+              <MessageList
+                :messages="messages"
+                :self-id="auth.userId"
+                :self-user="selfUser"
+                :peer-user="peerUser"
+                :sender-map="isGroupChat ? groupSenderMap : undefined"
+                :show-sender-name="isGroupChat && prefs.prefs.showSenderName"
+                :peer-read-seq="peerReadSeq"
+                :has-more="hasMore"
+                :loading-more="loadingMore"
+                @load-more="loadMore"
+                @retry="retry"
+                @recall="recall"
+                @cancel-upload="cancelUpload"
+                @reply="setReplyTarget"
+                @favorite="favoriteMessage"
+              />
+              <Composer
+                :disabled="!connection.connected"
+                :reply-to="replyTarget ? { label: replyToLabel } : null"
+                :video-call-enabled="isSingleChat && connection.connected && callState.name === 'idle'"
+                @send="sendText"
+                @media="onComposerMedia"
+                @voice="onComposerVoice"
+                @video-call="startCall('video')"
+                @cancel-reply="replyTarget = null"
+              />
+            </template>
+            <div v-else class="chat-placeholder">
+              <div class="empty-illustration"><BaseIcon name="chat" :size="46" /></div>
+              <strong>选择一个会话开始聊天</strong>
+              <span>从左侧选择好友或群聊，或前往通讯录发起新对话</span>
+            </div>
+          </div>
+          <ChatDetailDrawer
+            v-model="detailVisible"
+            :conversation-id="activeId"
+            :group-id="activeGroupId"
+            @left="onDetailLeft"
+            @cleared="onDetailCleared"
+            @call="startCall"
           />
-          <Composer
-            :disabled="!connection.connected"
-            :reply-to="replyTarget ? { label: replyToLabel } : null"
-            :video-call-enabled="isSingleChat && connection.connected && callState.name === 'idle'"
-            @send="sendText"
-            @media="onComposerMedia"
-            @voice="onComposerVoice"
-            @video-call="startCall('video')"
-            @cancel-reply="replyTarget = null"
-          />
-        </template>
-        <div v-else class="chat-placeholder">
-          <div class="empty-illustration"><BaseIcon name="chat" :size="46" /></div>
-          <strong>选择一个会话开始聊天</strong>
-          <span>从左侧选择好友或群聊，或前往通讯录发起新对话</span>
         </div>
       </main>
     </div>
