@@ -164,34 +164,6 @@ func conversationDTO(row *model.ConversationRow) imdto.ConversationDTO {
 	}
 }
 
-func (s *Service) resolvePeer(ctx context.Context, uid, convID uint64, cache map[int64]*imdto.UserDTO) *imdto.UserDTO {
-	if s.o.Users == nil {
-		return nil
-	}
-	peerID, err := otherMemberID(ctx, s.o.Store, convID, uid)
-	if err != nil || peerID == 0 {
-		return nil
-	}
-	if dto, ok := cache[int64(peerID)]; ok {
-		return dto
-	}
-	resp, err := s.o.Users.GetUser(ctx, &userpb.GetUserReq{UserID: int64(peerID)})
-	if err != nil || resp == nil || resp.User == nil {
-		if err != nil {
-			s.o.Logger.Warn("resolve peer failed", slog.Int64("peerId", int64(peerID)), slog.Any("error", err))
-		}
-		cache[int64(peerID)] = nil
-		return nil
-	}
-	u := resp.User
-	dto := &imdto.UserDTO{
-		UserID: u.UserID, Account: u.Account, Nickname: u.Nickname,
-		AvatarFileID: u.AvatarFileID, Signature: u.Signature, Gender: u.Gender,
-	}
-	cache[int64(peerID)] = dto
-	return dto
-}
-
 // CreateSingleConversation gets or creates the canonical single chat
 // (unique_key = s:<min>:<max>), rejecting self and blocked relations.
 func (s *Service) CreateSingleConversation(ctx context.Context, req *pb.CreateSingleConversationReq) (*pb.CreateSingleConversationResp, error) {

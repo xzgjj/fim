@@ -172,7 +172,7 @@ func TestGatewayGroupEndpointsSmoke(t *testing.T) {
 			t.Fatalf("%s %s env=%+v", tc.method, tc.path, env)
 		}
 	}
-	if h.group.Calls == nil || len(h.group.Calls) == 0 {
+	if len(h.group.Calls) == 0 {
 		t.Fatal("group RPC was not called")
 	}
 	// Invalid path id and invalid status query are rejected before RPC.

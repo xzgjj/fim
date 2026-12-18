@@ -391,6 +391,8 @@ func (s *GormStore) UpdateJoinRequest(ctx context.Context, id uint64, status int
 }
 
 // ListJoinRequestsReceived lists pending/history requests for groups managed by managerID.
+//
+//nolint:dupl // Received/sent queries share the same projection and ordering.
 func (s *GormStore) ListJoinRequestsReceived(ctx context.Context, managerID uint64, status *int8, offset, limit int) ([]JoinRequestRow, error) {
 	q := s.db.WithContext(ctx).Table("group_join_request jr").
 		Select("jr.*, g.name AS group_name").
@@ -405,6 +407,8 @@ func (s *GormStore) ListJoinRequestsReceived(ctx context.Context, managerID uint
 }
 
 // ListJoinRequestsSent lists requests created by userID.
+//
+//nolint:dupl // Received/sent queries share the same projection and ordering.
 func (s *GormStore) ListJoinRequestsSent(ctx context.Context, userID uint64, status *int8, offset, limit int) ([]JoinRequestRow, error) {
 	q := s.db.WithContext(ctx).Table("group_join_request jr").
 		Select("jr.*, g.name AS group_name").

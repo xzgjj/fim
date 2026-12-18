@@ -197,6 +197,7 @@ func (a *App) handleListGroupMembers(w http.ResponseWriter, r *http.Request) {
 	response.Write(w, r, map[string]any{"items": resp.Items, "hasMore": resp.HasMore}, nil)
 }
 
+//nolint:dupl // REST handlers intentionally share the decode-call-write shape.
 func (a *App) handleInviteMembers(w http.ResponseWriter, r *http.Request) {
 	uid, gid, ok := a.groupPathCaller(w, r)
 	if !ok {
@@ -215,6 +216,7 @@ func (a *App) handleInviteMembers(w http.ResponseWriter, r *http.Request) {
 	response.Write(w, r, map[string]any{"added": resp.Added}, nil)
 }
 
+//nolint:dupl // REST handlers intentionally share the decode-call-write shape.
 func (a *App) handleApplyJoinGroup(w http.ResponseWriter, r *http.Request) {
 	uid, gid, ok := a.groupPathCaller(w, r)
 	if !ok {
@@ -386,6 +388,7 @@ func (a *App) handleMuteAll(w http.ResponseWriter, r *http.Request) {
 	response.Write(w, r, map[string]any{}, nil)
 }
 
+//nolint:dupl // REST handlers intentionally share the decode-call-write shape.
 func (a *App) handlePublishNotice(w http.ResponseWriter, r *http.Request) {
 	uid, gid, ok := a.groupPathCaller(w, r)
 	if !ok {

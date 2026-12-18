@@ -59,7 +59,7 @@ type CallConfig struct {
 	SweepInterval     time.Duration
 	TurnURLs          []string
 	TurnCredentialTTL time.Duration
-	TurnSecret        string `json:",optional"`
+	TurnSecret        string `json:",optional"` //nolint:staticcheck // go-zero conf optional tag
 }
 
 // GatewayRPCConfig configures the internal PushRPC server and peer endpoints.

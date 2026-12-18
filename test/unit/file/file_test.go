@@ -151,10 +151,6 @@ func (s *memStore) MarkObjectPurged(_ context.Context, id uint64, now time.Time)
 	return nil
 }
 
-func (s *memStore) resetHooks() {
-	s.insertEr, s.getEr, s.markEr, s.listEr, s.purgeEr = nil, nil, nil, nil, nil
-}
-
 type fakeOSS struct {
 	mu       sync.Mutex
 	objects  map[string][]byte

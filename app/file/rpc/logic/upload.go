@@ -63,11 +63,15 @@ func (s *Service) Upload(stream pb.UploadStream) error {
 	}
 	if streamErr != nil {
 		_ = pw.CloseWithError(streamErr)
-		<-writeDone
+		if putErr := <-writeDone; putErr != nil {
+			s.o.Logger.Debug("file upload aborted", slog.Any("error", putErr))
+		}
 		return sendUploadErr(stream, richStreamErr(streamErr))
 	}
 	if err := pw.Close(); err != nil {
-		<-writeDone
+		if putErr := <-writeDone; putErr != nil {
+			s.o.Logger.Debug("file upload aborted", slog.Any("error", putErr))
+		}
 		return sendUploadErr(stream, errno.New(errno.UploadFailed, ""))
 	}
 	if putErr := <-writeDone; putErr != nil {

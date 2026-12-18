@@ -32,7 +32,7 @@ func (h *hookStore) fail(op string) error {
 func (h *hookStore) Transaction(ctx context.Context, fn func(tx model.Store) error) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	next := h.memStore.clone()
+	next := h.clone()
 	hv := &hookStore{memStore: next, hook: h.hook}
 	if err := fn(hv); err != nil {
 		return err

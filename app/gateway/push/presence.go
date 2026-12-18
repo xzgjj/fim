@@ -184,7 +184,7 @@ func (p *Presence) Stop() {
 	p.timers = map[int64]*time.Timer{}
 	p.mu.Unlock()
 	p.flushMu.Lock()
-	p.flushMu.Unlock()
+	p.flushMu.Unlock() //nolint:staticcheck // synchronization barrier waits for any in-flight flush
 }
 
 // PresenceState is the REST presence projection.

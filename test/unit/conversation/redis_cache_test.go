@@ -13,7 +13,7 @@ import (
 func TestRedisCacheAdapterRoundTrip(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	cache := &logic.RedisCache{RDB: rdb, TTL: time.Minute}
 	ctx := ctx
 	if _, ok, err := cache.GetLastSeq(ctx, 10); err != nil || ok {

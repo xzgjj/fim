@@ -184,22 +184,6 @@ func (s *Service) event(ctx context.Context, eventType string, info *model.Group
 		Producer: s.o.Producer, TraceID: middleware.TraceID(ctx), OccurredAt: s.o.Now(),
 	}
 }
-
-func (s *Service) requireActive(ctx context.Context, st model.Store, groupID, operatorID uint64) (*model.GroupInfo, *model.GroupMember, error) {
-	info, err := st.GetGroup(ctx, groupID)
-	if err != nil {
-		return nil, nil, s.logErr("get group", err)
-	}
-	if info.Status != model.GroupActive {
-		return nil, nil, errno.New(errno.GroupDisbanded, "")
-	}
-	member, err := st.GetMember(ctx, groupID, operatorID)
-	if err != nil || member.Status != model.MemberActive {
-		return nil, nil, errno.New(errno.NotGroupMember, "")
-	}
-	return info, member, nil
-}
-
 func (s *Service) requireRole(role int8, allowed ...int8) error {
 	for _, a := range allowed {
 		if role == a {

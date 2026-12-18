@@ -499,7 +499,7 @@ func TestNewValidatesOptions(t *testing.T) {
 func TestSweepRunWithTicker(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rdb := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	svc, err := call.New(call.Options{
 		Redis: rdb, Router: &callFakeRouter{online: map[int64]bool{}}, Friends: &callFakeFriends{}, Conv: &callFakeRecorder{},
 		Config: config.CallConfig{RingTimeout: time.Second, StateTTL: 2 * time.Second, MaxDuration: time.Minute, SweepInterval: time.Millisecond},

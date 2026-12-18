@@ -50,8 +50,8 @@ type OSSConfig struct {
 	Endpoint  string
 	Region    string
 	UseSSL    bool
-	AccessKey string `json:",optional"`
-	SecretKey string `json:",optional"`
+	AccessKey string `json:",optional"` //nolint:staticcheck // go-zero conf optional tag
+	SecretKey string `json:",optional"` //nolint:staticcheck // go-zero conf optional tag
 }
 
 // FileOptions holds the file policy symbols from spec4-1 section 1.6.

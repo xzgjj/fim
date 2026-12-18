@@ -49,7 +49,7 @@ func TestKafkaAdaptersNilGuardsAndFetchError(t *testing.T) {
 	}
 	// Reader fetch failure with a cancelled context (no broker needed).
 	cons := kafka.NewConsumer([]string{"127.0.0.1:1"}, "fim-system-test", []string{"fim.system.test"})
-	defer cons.Close()
+	defer func() { _ = cons.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	if _, err := cons.Fetch(ctx); err == nil {
@@ -96,13 +96,13 @@ func TestRedisxErrorAndParseBranches(t *testing.T) {
 		Addr: "127.0.0.1:1", MaxRetries: -1, DialTimeout: 5 * time.Millisecond,
 		ReadTimeout: 5 * time.Millisecond, WriteTimeout: 5 * time.Millisecond,
 	})
-	defer bad.Close()
+	defer func() { _ = bad.Close() }()
 	assertDeadRedisOperationsFail(t, ctx, bad)
 	ctx = context.Background()
 
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
-	defer rdb.Close()
+	defer func() { _ = rdb.Close() }()
 	assertRedisMissingAndCorruptValues(t, ctx, rdb)
 	assertRedisValidConnRead(t, ctx, rdb)
 }
