@@ -1052,10 +1052,16 @@ body {
   line-height: 1.6;
   word-break: break-word;
 }
-/* ---------- 窄屏：折叠为单栏 ---------- */
+/* ---------- 窄屏：无会话列表的页面折叠为两列；聊天页保持三列，只收窄会话列表 ---------- */
 @media (max-width: 900px) {
   .shell-layout {
     grid-template-columns: 56px minmax(0, 1fr);
+  }
+
+  /* 聊天页有 导航栏 / 会话列表 / 聊天区 三个子项：若仍只有两列会把聊天区挤进第二行窄列，
+     导致消息气泡被压缩成一字一行。这里显式保留第三列。 */
+  .shell-layout:has(> .conversation-pane) {
+    grid-template-columns: 56px minmax(170px, 220px) minmax(0, 1fr);
   }
 
   .conversation-pane {
