@@ -27,6 +27,20 @@ class SqlBaselineValidationTests(unittest.TestCase):
         )
 
 
+class DeployLeastPrivilegeTests(unittest.TestCase):
+    def test_db_accounts_grants_are_per_service_and_drop_legacy_users(self):
+        text = (ci.ROOT / "deploy" / "wsl" / "db_accounts.sh").read_text(encoding="utf-8")
+        self.assertIn(
+            "SELECT, INSERT, UPDATE, DELETE ON fim_${svc}.* TO 'fim_${svc}'", text
+        )
+        self.assertIn("accounts=(auth user conversation group file log system)", text)
+        self.assertNotIn("GRANT ALL PRIVILEGES ON fim_auth.* TO 'fim_auth'", text)
+        self.assertIn("DROP USER IF EXISTS 'fim_test'@'%'", text)
+        self.assertIn("DROP USER IF EXISTS 'fim'@'127.0.0.1'", text)
+        self.assertIn("DROP USER IF EXISTS 'root'@'127.0.0.1'", text)
+        self.assertIn("'fim_migrator'", text)
+
+
 class TrackedDocsTests(unittest.TestCase):
     def test_docs_gate_uses_versioned_markdown_only(self):
         files = ci.tracked_doc_files()

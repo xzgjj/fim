@@ -24,9 +24,9 @@ func repoFile(t *testing.T, rel string) string {
 	return string(data)
 }
 
-// TestSetupScriptGrantsAllSchemasForBothHosts is the regression guard for the
-// MySQL Access denied bug where setup.sh only granted fim@127.0.0.1 while MySQL
-// resolved local TCP connections as localhost.
+// TestSetupScriptGrantsAllSchemasForBothHosts guards the MySQL access setup:
+// each service gets DML only on its own schema for both loopback hosts, DDL is
+// isolated in fim_migrator, and setup.sh calls the dedicated account script.
 func TestSetupScriptGrantsAllSchemasForBothHosts(t *testing.T) {
 	sql := repoFile(t, "deploy/sql/00_schemas.sql")
 	schemas := []string{"fim_auth", "fim_user", "fim_conversation", "fim_group", "fim_file", "fim_log", "fim_system"}
@@ -36,15 +36,27 @@ func TestSetupScriptGrantsAllSchemasForBothHosts(t *testing.T) {
 		}
 	}
 	setup := repoFile(t, "deploy/wsl/setup.sh")
+	if !strings.Contains(setup, `bash "${REPO_ROOT}/deploy/wsl/db_accounts.sh"`) {
+		t.Fatal("setup.sh must invoke deploy/wsl/db_accounts.sh")
+	}
+	accounts := repoFile(t, "deploy/wsl/db_accounts.sh")
+	if !strings.Contains(accounts, "accounts=(auth user conversation group file log system)") {
+		t.Fatal("db_accounts.sh must cover all seven service schemas")
+	}
 	for _, host := range []string{"127.0.0.1", "localhost"} {
-		for _, schema := range schemas {
-			needle := "GRANT ALL PRIVILEGES ON " + schema + ".* TO 'fim'@'" + host + "';"
-			if !strings.Contains(setup, needle) {
-				t.Fatalf("setup.sh missing grant: %s", needle)
-			}
+		if !strings.Contains(accounts, "for host in "+host) && !strings.Contains(accounts, "127.0.0.1 localhost") {
+			t.Fatalf("db_accounts.sh missing host loop entry %s", host)
 		}
-		if !strings.Contains(setup, "'fim'@'"+host+"' IDENTIFIED BY") {
-			t.Fatalf("setup.sh missing user creation for %s", host)
+	}
+	for _, needle := range []string{
+		"SELECT, INSERT, UPDATE, DELETE ON fim_${svc}.* TO 'fim_${svc}'@'${host}'",
+		"GRANT ALL PRIVILEGES ON fim_${svc}.* TO 'fim_migrator'@'${host}'",
+		"DROP USER IF EXISTS 'fim_test'@'%'",
+		"DROP USER IF EXISTS 'root'@'127.0.0.1'",
+		"FIM_DB_REQUIRE_TLS",
+	} {
+		if !strings.Contains(accounts, needle) {
+			t.Fatalf("db_accounts.sh missing %q", needle)
 		}
 	}
 	if !strings.Contains(setup, "GROUP=\"full\"") || !strings.Contains(setup, "--group") {
