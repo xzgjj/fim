@@ -134,6 +134,7 @@ type Store interface {
 
 	InsertGroup(ctx context.Context, g *GroupInfo) error
 	GetGroup(ctx context.Context, id uint64) (*GroupInfo, error)
+	GetGroupsByIDs(ctx context.Context, ids []uint64) ([]GroupInfo, error)
 	LockGroup(ctx context.Context, id uint64) (*GroupInfo, error)
 	UpdateGroup(ctx context.Context, id uint64, fields map[string]any, now time.Time) error
 	SetGroupStatus(ctx context.Context, id uint64, status int8, reason string, now time.Time) error
@@ -147,6 +148,8 @@ type Store interface {
 	LockMember(ctx context.Context, groupID, userID uint64) (*GroupMember, error)
 	UpdateMember(ctx context.Context, groupID, userID uint64, fields map[string]any) error
 	ListActiveMembers(ctx context.Context, groupID uint64) ([]GroupMember, error)
+	ListActiveMembersPage(ctx context.Context, groupID uint64, offset, limit int) ([]GroupMember, error)
+	ListManagerIDs(ctx context.Context, groupID uint64) ([]int64, error)
 	ListMemberIDs(ctx context.Context, groupID uint64) ([]int64, error)
 
 	PendingJoinRequest(ctx context.Context, groupID, userID uint64) (*GroupJoinRequest, error)
@@ -307,6 +310,23 @@ func (s *GormStore) UpdateMember(ctx context.Context, groupID, userID uint64, fi
 		Where("group_id = ? AND user_id = ?", groupID, userID).Updates(fields).Error)
 }
 
+// ListActiveMembersPage returns one page of active members in display order.
+func (s *GormStore) ListActiveMembersPage(ctx context.Context, groupID uint64, offset, limit int) ([]GroupMember, error) {
+	var rows []GroupMember
+	err := s.db.WithContext(ctx).Where("group_id = ? AND status = 0", groupID).
+		Order("role ASC, joined_at ASC, id ASC").Limit(limit).Offset(offset).Find(&rows).Error
+	return rows, translate(err)
+}
+
+// ListManagerIDs lists active owner/admin user ids without scanning all members.
+func (s *GormStore) ListManagerIDs(ctx context.Context, groupID uint64) ([]int64, error) {
+	var ids []int64
+	err := s.db.WithContext(ctx).Model(&GroupMember{}).
+		Where("group_id = ? AND status = 0 AND role IN ?", groupID, []int8{RoleOwner, RoleAdmin}).
+		Order("id ASC").Pluck("user_id", &ids).Error
+	return ids, translate(err)
+}
+
 // ListActiveMembers lists active members, owner first then admins, by join order.
 func (s *GormStore) ListActiveMembers(ctx context.Context, groupID uint64) ([]GroupMember, error) {
 	var rows []GroupMember
@@ -315,12 +335,22 @@ func (s *GormStore) ListActiveMembers(ctx context.Context, groupID uint64) ([]Gr
 	return rows, translate(err)
 }
 
-// ListMemberIDs returns active member ids.
+// ListMemberIDs returns active member ids (bounded to protect memory).
 func (s *GormStore) ListMemberIDs(ctx context.Context, groupID uint64) ([]int64, error) {
 	var ids []int64
 	err := s.db.WithContext(ctx).Model(&GroupMember{}).Where("group_id = ? AND status = 0", groupID).
-		Order("id ASC").Pluck("user_id", &ids).Error
+		Order("id ASC").Limit(1000).Pluck("user_id", &ids).Error
 	return ids, translate(err)
+}
+
+// GetGroupsByIDs batch-loads groups by primary key.
+func (s *GormStore) GetGroupsByIDs(ctx context.Context, ids []uint64) ([]GroupInfo, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var groups []GroupInfo
+	err := s.db.WithContext(ctx).Where("id IN ?", ids).Find(&groups).Error
+	return groups, translate(err)
 }
 
 // PendingJoinRequest returns the latest pending request for (group, user).

@@ -305,6 +305,45 @@ func (s *memStore) ListActiveMembers(_ context.Context, gid uint64) ([]model.Gro
 	return out, nil
 }
 
+func (s *memStore) GetGroupsByIDs(_ context.Context, ids []uint64) ([]model.GroupInfo, error) {
+	var out []model.GroupInfo
+	for _, id := range ids {
+		if g, ok := s.groups[id]; ok {
+			out = append(out, *g)
+		}
+	}
+	return out, nil
+}
+
+func (s *memStore) ListActiveMembersPage(_ context.Context, gid uint64, offset, limit int) ([]model.GroupMember, error) {
+	rows, err := s.ListActiveMembers(context.Background(), gid)
+	if err != nil {
+		return nil, err
+	}
+	if offset >= len(rows) {
+		return nil, nil
+	}
+	end := offset + limit
+	if end > len(rows) {
+		end = len(rows)
+	}
+	return rows[offset:end], nil
+}
+
+func (s *memStore) ListManagerIDs(_ context.Context, gid uint64) ([]int64, error) {
+	rows, err := s.ListActiveMembers(context.Background(), gid)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for i := range rows {
+		if rows[i].Role == model.RoleOwner || rows[i].Role == model.RoleAdmin {
+			ids = append(ids, int64(rows[i].UserID))
+		}
+	}
+	return ids, nil
+}
+
 func (s *memStore) ListMemberIDs(_ context.Context, gid uint64) ([]int64, error) {
 	var ids []int64
 	for _, m := range s.members {

@@ -92,15 +92,9 @@ func (s *Service) createJoinRequest(ctx context.Context, tx model.Store, info *m
 	if err := tx.CreateJoinRequest(ctx, row); err != nil {
 		return 0, err
 	}
-	members, err := tx.ListActiveMembers(ctx, info.ID)
+	managerIDs, err := tx.ListManagerIDs(ctx, info.ID)
 	if err != nil {
 		return 0, err
-	}
-	managerIDs := make([]int64, 0, len(members))
-	for i := range members {
-		if members[i].Role == model.RoleOwner || members[i].Role == model.RoleAdmin {
-			managerIDs = append(managerIDs, int64(members[i].UserID))
-		}
 	}
 	if err := s.emit(ctx, tx, EventJoinApplied, info, map[string]any{
 		"operatorId": userID, "userId": userID, "requestId": int64(row.ID), "message": message,
@@ -184,9 +178,13 @@ func (s *Service) acceptJoin(ctx context.Context, tx model.Store, info *model.Gr
 	if !added {
 		return nil
 	}
-	memberIDs, err := tx.ListMemberIDs(ctx, info.ID)
-	if err != nil {
-		return err
+	var memberIDs []int64
+	if info.MemberCount <= int32(s.o.Limits.BroadcastThreshold) {
+		var err error
+		memberIDs, err = tx.ListMemberIDs(ctx, info.ID)
+		if err != nil {
+			return err
+		}
 	}
 	return s.emit(ctx, tx, EventMemberJoined, info, map[string]any{
 		"operatorId": operatorID, "targetId": int64(row.UserID),

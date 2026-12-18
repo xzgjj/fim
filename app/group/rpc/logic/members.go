@@ -32,6 +32,28 @@ func (s *Service) ListMembers(ctx context.Context, req *groupb.ListMembersReq) (
 	if err != nil || viewer.Status != model.MemberActive {
 		return nil, errno.New(errno.NotGroupMember, "")
 	}
+	page, size := s.normalizePage(req.Page, req.PageSize)
+	offset := (page - 1) * size
+	kw := strings.ToLower(strings.TrimSpace(req.Keyword))
+	if kw == "" {
+		rows, err := s.o.Store.ListActiveMembersPage(ctx, info.ID, offset, size+1)
+		if err != nil {
+			return nil, s.logErr("ListMembers", err)
+		}
+		hasMore := len(rows) > size
+		if hasMore {
+			rows = rows[:size]
+		}
+		ids := make([]int64, 0, len(rows))
+		for i := range rows {
+			ids = append(ids, int64(rows[i].UserID))
+		}
+		users, err := s.loadUsers(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		return &groupb.ListMembersResp{Items: s.buildMemberDTOs(rows, users), HasMore: hasMore}, nil
+	}
 	rows, err := s.o.Store.ListActiveMembers(ctx, info.ID)
 	if err != nil {
 		return nil, s.logErr("ListMembers", err)
@@ -46,8 +68,6 @@ func (s *Service) ListMembers(ctx context.Context, req *groupb.ListMembersReq) (
 	}
 	items := s.buildMemberDTOs(rows, users)
 	filtered := filterMembers(items, req.Keyword)
-	page, size := s.normalizePage(req.Page, req.PageSize)
-	offset := (page - 1) * size
 	if offset >= len(filtered) {
 		return &groupb.ListMembersResp{Items: []*groupb.GroupMemberDTO{}}, nil
 	}
@@ -164,22 +184,29 @@ func (s *Service) inviteInTx(ctx context.Context, tx model.Store, req *groupb.In
 		return 0, err
 	}
 	now := s.o.Now()
-	toAdd, err := s.prepareInviteRows(ctx, tx, info.ID, candidates, now)
+	plans, err := s.prepareInviteRows(ctx, tx, info.ID, candidates, now)
 	if err != nil {
 		return 0, err
 	}
-	if int(info.MemberCount)+len(toAdd) > s.o.Limits.MaxMember {
+	if int(info.MemberCount)+len(plans) > s.o.Limits.MaxMember {
 		return 0, errno.New(errno.GroupMemberFull, "群成员已达上限")
 	}
-	return s.addInvitedRows(ctx, tx, info, req.OperatorID, toAdd, now)
+	return s.addInvitedRows(ctx, tx, info, req.OperatorID, plans, now)
+}
+
+type invitePlan struct {
+	uid      int64
+	existing *model.GroupMember
 }
 
 func (s *Service) addInvitedRows(ctx context.Context, tx model.Store, info *model.GroupInfo,
-	operatorID int64, toAdd []int64, now time.Time) (int, error) {
-	for _, uid := range toAdd {
-		if err := s.upsertInvitedMember(ctx, tx, info.ID, uid, now); err != nil {
+	operatorID int64, plans []invitePlan, now time.Time) (int, error) {
+	toAdd := make([]int64, 0, len(plans))
+	for _, p := range plans {
+		if err := s.upsertInvitedMember(ctx, tx, info.ID, p.uid, p.existing, now); err != nil {
 			return 0, err
 		}
+		toAdd = append(toAdd, p.uid)
 	}
 	if len(toAdd) == 0 {
 		return 0, nil
@@ -188,9 +215,13 @@ func (s *Service) addInvitedRows(ctx context.Context, tx model.Store, info *mode
 		return 0, err
 	}
 	info.MemberCount += int32(len(toAdd))
-	memberIDs, err := tx.ListMemberIDs(ctx, info.ID)
-	if err != nil {
-		return 0, err
+	var memberIDs []int64
+	if info.MemberCount <= int32(s.o.Limits.BroadcastThreshold) {
+		var err error
+		memberIDs, err = tx.ListMemberIDs(ctx, info.ID)
+		if err != nil {
+			return 0, err
+		}
 	}
 	if err := s.emit(ctx, tx, EventMemberJoined, info, map[string]any{
 		"operatorId": operatorID, "userIds": toAdd,
@@ -200,8 +231,8 @@ func (s *Service) addInvitedRows(ctx context.Context, tx model.Store, info *mode
 	return len(toAdd), nil
 }
 
-func (s *Service) prepareInviteRows(ctx context.Context, tx model.Store, groupID uint64, candidates []int64, now time.Time) ([]int64, error) {
-	toAdd := make([]int64, 0, len(candidates))
+func (s *Service) prepareInviteRows(ctx context.Context, tx model.Store, groupID uint64, candidates []int64, _ time.Time) ([]invitePlan, error) {
+	plans := make([]invitePlan, 0, len(candidates))
 	for _, uid := range candidates {
 		m, err := tx.GetMember(ctx, groupID, uint64(uid))
 		if err != nil && !errors.Is(err, model.ErrNotFound) {
@@ -210,16 +241,12 @@ func (s *Service) prepareInviteRows(ctx context.Context, tx model.Store, groupID
 		if m != nil && m.Status == model.MemberActive {
 			continue
 		}
-		toAdd = append(toAdd, uid)
+		plans = append(plans, invitePlan{uid: uid, existing: m})
 	}
-	return toAdd, nil
+	return plans, nil
 }
 
-func (s *Service) upsertInvitedMember(ctx context.Context, tx model.Store, groupID uint64, uid int64, now time.Time) error {
-	m, err := tx.GetMember(ctx, groupID, uint64(uid))
-	if err != nil && !errors.Is(err, model.ErrNotFound) {
-		return err
-	}
+func (s *Service) upsertInvitedMember(ctx context.Context, tx model.Store, groupID uint64, uid int64, m *model.GroupMember, now time.Time) error {
 	if m == nil {
 		return tx.InsertMember(ctx, &model.GroupMember{
 			ID: uint64(s.o.IDs()), GroupID: groupID, UserID: uint64(uid),
@@ -274,9 +301,13 @@ func (s *Service) kickInTx(ctx context.Context, tx model.Store, req *groupb.Kick
 	if err := s.decMemberCount(ctx, tx, info, now); err != nil {
 		return err
 	}
-	memberIDs, err := tx.ListMemberIDs(ctx, info.ID)
-	if err != nil {
-		return err
+	var memberIDs []int64
+	if info.MemberCount <= int32(s.o.Limits.BroadcastThreshold) {
+		var err error
+		memberIDs, err = tx.ListMemberIDs(ctx, info.ID)
+		if err != nil {
+			return err
+		}
 	}
 	return s.emit(ctx, tx, EventMemberKicked, info, map[string]any{
 		"operatorId": req.OperatorID, "targetId": req.TargetID,
@@ -345,9 +376,13 @@ func (s *Service) LeaveGroup(ctx context.Context, req *groupb.LeaveGroupReq) (*g
 		if err := s.decMemberCount(ctx, tx, info, now); err != nil {
 			return err
 		}
-		memberIDs, err := tx.ListMemberIDs(ctx, info.ID)
-		if err != nil {
-			return err
+		var memberIDs []int64
+		if info.MemberCount <= int32(s.o.Limits.BroadcastThreshold) {
+			var err error
+			memberIDs, err = tx.ListMemberIDs(ctx, info.ID)
+			if err != nil {
+				return err
+			}
 		}
 		return s.emit(ctx, tx, EventMemberLeft, info, map[string]any{
 			"operatorId": req.UserID, "targetId": req.UserID,
@@ -400,9 +435,13 @@ func (s *Service) setRoleInTx(ctx context.Context, tx model.Store, req *groupb.S
 	}); err != nil {
 		return err
 	}
-	memberIDs, err := tx.ListMemberIDs(ctx, info.ID)
-	if err != nil {
-		return err
+	var memberIDs []int64
+	if info.MemberCount <= int32(s.o.Limits.BroadcastThreshold) {
+		var err error
+		memberIDs, err = tx.ListMemberIDs(ctx, info.ID)
+		if err != nil {
+			return err
+		}
 	}
 	return s.emit(ctx, tx, EventRoleChanged, info, map[string]any{
 		"operatorId": req.OperatorID, "targetId": req.TargetID, "role": req.Role,
@@ -453,9 +492,13 @@ func (s *Service) muteInTx(ctx context.Context, tx model.Store, req *groupb.Mute
 	}); err != nil {
 		return err
 	}
-	memberIDs, err := tx.ListMemberIDs(ctx, info.ID)
-	if err != nil {
-		return err
+	var memberIDs []int64
+	if info.MemberCount <= int32(s.o.Limits.BroadcastThreshold) {
+		var err error
+		memberIDs, err = tx.ListMemberIDs(ctx, info.ID)
+		if err != nil {
+			return err
+		}
 	}
 	return s.emit(ctx, tx, EventMuted, info, map[string]any{
 		"operatorId": req.OperatorID, "targetId": req.TargetID,
@@ -492,9 +535,13 @@ func (s *Service) SetMuteAll(ctx context.Context, req *groupb.SetMuteAllReq) (*g
 		if err := tx.UpdateGroup(ctx, info.ID, map[string]any{"mute_all": val}, s.o.Now()); err != nil {
 			return err
 		}
-		memberIDs, err := tx.ListMemberIDs(ctx, info.ID)
-		if err != nil {
-			return err
+		var memberIDs []int64
+		if info.MemberCount <= int32(s.o.Limits.BroadcastThreshold) {
+			var err error
+			memberIDs, err = tx.ListMemberIDs(ctx, info.ID)
+			if err != nil {
+				return err
+			}
 		}
 		return s.emit(ctx, tx, EventMuteAll, info, map[string]any{
 			"operatorId": req.OperatorID, "enabled": req.Enabled,

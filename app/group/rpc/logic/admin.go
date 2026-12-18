@@ -10,6 +10,9 @@ import (
 )
 
 // AdminSetGroupStatus bans (2) or restores (0) a group (spec5-2).
+// Admin RPCs are internal-only: caller identity/role is enforced by the
+// gateway admin endpoint and network policy, not stored on this request
+// (review P2-9, documented in docs/cli.md / README).
 func (s *Service) AdminSetGroupStatus(ctx context.Context, req *groupb.AdminSetGroupStatusReq) (*groupb.AdminSetGroupStatusResp, error) {
 	if req == nil || req.GroupID <= 0 || (req.Status != int32(model.GroupActive) && req.Status != int32(model.GroupBanned)) {
 		return nil, errno.New(errno.InvalidParam, "")

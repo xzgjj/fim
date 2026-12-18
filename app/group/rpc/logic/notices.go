@@ -37,9 +37,13 @@ func (s *Service) PublishNotice(ctx context.Context, req *groupb.PublishNoticeRe
 			NoticeID: int64(n.ID), GroupID: int64(n.GroupID), PublisherID: int64(n.PublisherID),
 			Content: n.Content, CreatedAt: n.CreatedAt.UnixMilli(),
 		}
-		memberIDs, err := tx.ListMemberIDs(ctx, info.ID)
-		if err != nil {
-			return err
+		var memberIDs []int64
+		if info.MemberCount <= int32(s.o.Limits.BroadcastThreshold) {
+			var err error
+			memberIDs, err = tx.ListMemberIDs(ctx, info.ID)
+			if err != nil {
+				return err
+			}
 		}
 		return s.emit(ctx, tx, EventNoticePublished, info, map[string]any{
 			"operatorId": req.OperatorID, "noticeId": int64(n.ID), "content": content,

@@ -250,6 +250,8 @@ func (s *Service) viewerDTO(ctx context.Context, st model.Store, info *model.Gro
 	return s.groupDTO(info, role, muteUntil)
 }
 
+// emit delegates event construction; member lists are passed only when already
+// loaded for small groups (callers pre-check BroadcastThreshold).
 func (s *Service) emit(ctx context.Context, st model.Store, eventType string, info *model.GroupInfo, payload map[string]any, memberIDs []int64) error {
 	return st.EnqueueOutbox(ctx, s.event(ctx, eventType, info, payload, memberIDs))
 }
@@ -285,18 +287,24 @@ func (s *Service) GetGroups(ctx context.Context, req *groupb.GetGroupsReq) (*gro
 		return nil, errno.New(errno.InvalidParam, "")
 	}
 	out := make([]*groupb.GroupDTO, 0, len(req.GroupIDs))
+	ids := make([]uint64, 0, len(req.GroupIDs))
 	for _, id := range req.GroupIDs {
-		if id <= 0 {
-			continue
+		if id > 0 {
+			ids = append(ids, uint64(id))
 		}
-		info, err := s.o.Store.GetGroup(ctx, uint64(id))
-		if err != nil {
-			if errors.Is(err, model.ErrNotFound) {
-				continue
-			}
-			return nil, s.logErr("GetGroups", err)
+	}
+	groups, err := s.o.Store.GetGroupsByIDs(ctx, ids)
+	if err != nil {
+		return nil, s.logErr("GetGroups", err)
+	}
+	byID := make(map[uint64]*model.GroupInfo, len(groups))
+	for i := range groups {
+		byID[groups[i].ID] = &groups[i]
+	}
+	for _, id := range ids {
+		if info, ok := byID[id]; ok {
+			out = append(out, s.groupDTO(info, 0, 0))
 		}
-		out = append(out, s.groupDTO(info, 0, 0))
 	}
 	return &groupb.GetGroupsResp{Groups: out}, nil
 }
