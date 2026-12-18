@@ -217,14 +217,6 @@ func (s *Service) findIdempotent(ctx context.Context, tx model.Store, senderID u
 	return nil, true, s.storeErr("find idempotent", err, 0)
 }
 
-func (s *Service) replayDuplicate(ctx context.Context, tx model.Store, senderID uint64, clientMsgID string) (*pb.SendMessageResp, error) {
-	existing, err := tx.FindByClientMsgID(ctx, senderID, clientMsgID)
-	if err != nil {
-		return nil, s.storeErr("replay duplicate", err, 0)
-	}
-	return existingResp(existing), nil
-}
-
 func existingResp(m *model.Message) *pb.SendMessageResp {
 	resp := messageAck(m)
 	dto := toMessageDTO(m)

@@ -184,6 +184,7 @@ func (p *Presence) Stop() {
 	p.timers = map[int64]*time.Timer{}
 	p.mu.Unlock()
 	p.flushMu.Lock()
+	_ = p.opts
 	p.flushMu.Unlock()
 }
 

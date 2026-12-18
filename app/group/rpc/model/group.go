@@ -396,12 +396,7 @@ func (s *GormStore) ListJoinRequestsReceived(ctx context.Context, managerID uint
 		Select("jr.*, g.name AS group_name").
 		Joins("JOIN group_info g ON g.id = jr.group_id").
 		Joins("JOIN group_member gm ON gm.group_id = jr.group_id AND gm.user_id = ? AND gm.status = 0 AND gm.role IN (1, 2)", managerID)
-	if status != nil {
-		q = q.Where("jr.status = ?", *status)
-	}
-	var rows []JoinRequestRow
-	err := q.Order("jr.created_at DESC, jr.id DESC").Limit(limit).Offset(offset).Scan(&rows).Error
-	return rows, translate(err)
+	return scanJoinRequests(q, status, offset, limit)
 }
 
 // ListJoinRequestsSent lists requests created by userID.
@@ -410,6 +405,10 @@ func (s *GormStore) ListJoinRequestsSent(ctx context.Context, userID uint64, sta
 		Select("jr.*, g.name AS group_name").
 		Joins("JOIN group_info g ON g.id = jr.group_id").
 		Where("jr.user_id = ?", userID)
+	return scanJoinRequests(q, status, offset, limit)
+}
+
+func scanJoinRequests(q *gorm.DB, status *int8, offset, limit int) ([]JoinRequestRow, error) {
 	if status != nil {
 		q = q.Where("jr.status = ?", *status)
 	}

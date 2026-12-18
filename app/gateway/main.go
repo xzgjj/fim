@@ -18,7 +18,6 @@ import (
 	authclient "fim/app/auth/rpc/client"
 	convclient "fim/app/conversation/rpc/client"
 	convpb "fim/app/conversation/rpc/pb"
-	"fim/app/gateway/config"
 	gatewaycfg "fim/app/gateway/config"
 	"fim/app/gateway/hub"
 	"fim/app/gateway/push"
@@ -152,7 +151,7 @@ func (a pushConsumerAdapter) Commit(ctx context.Context, m push.Message) error {
 }
 func (a pushConsumerAdapter) Close() error { return a.c.Close() }
 
-func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, func(), error) {
+func buildApp(cfg gatewaycfg.Config, logger *slog.Logger) (*server.App, *hub.Hub, func(), error) {
 	var closers []func()
 	addClose := func(fn func()) { closers = append(closers, fn) }
 	cleanup := func() {
