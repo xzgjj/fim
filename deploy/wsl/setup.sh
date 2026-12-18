@@ -66,9 +66,9 @@ render_systemd_units() {
   local unit
   local units
   if [[ "${GROUP}" == "core" ]]; then
-    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-gateway)
+    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-file fim-gateway)
   else
-    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-gateway fim-kafka fim-minio fim-coturn)
+    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-file fim-gateway fim-kafka fim-minio fim-coturn)
   fi
   for name in "${units[@]}"; do
     unit="${REPO_ROOT}/deploy/systemd/${name}.service"
@@ -86,6 +86,7 @@ write_configs() {
   cp "${REPO_ROOT}/configs/user.yaml" "${ETC_DIR}/user.yaml"
   cp "${REPO_ROOT}/configs/conversation.yaml" "${ETC_DIR}/conversation.yaml"
   cp "${REPO_ROOT}/configs/group.yaml" "${ETC_DIR}/group.yaml"
+  cp "${REPO_ROOT}/configs/file.yaml" "${ETC_DIR}/file.yaml"
 
   # JWT RS256 keypair for WSL local environment
   if [[ ! -f "${ETC_DIR}/keys/jwt_private.pem" ]]; then
@@ -117,6 +118,13 @@ EOF
 FIM_DB_DSN=fim:${FIM_DB_PASSWORD}@tcp(127.0.0.1:3306)/fim_conversation?charset=utf8mb4&parseTime=True&loc=Local
 FIM_KAFKA_BROKERS=127.0.0.1:9092
 EOF
+  cat > "${ETC_DIR}/file.env" <<EOF
+FIM_FILE_DB_DSN=fim:${FIM_DB_PASSWORD}@tcp(127.0.0.1:3306)/fim_file?charset=utf8mb4&parseTime=True&loc=Local
+FIM_KAFKA_BROKERS=127.0.0.1:9092
+FIM_OSS_ENDPOINT=127.0.0.1:9000
+FIM_OSS_ACCESS_KEY=${MINIO_ROOT_USER}
+FIM_OSS_SECRET_KEY=${MINIO_ROOT_PASSWORD}
+EOF
   if [[ "${GROUP}" == "full" ]]; then
     cat > "${ETC_DIR}/minio.env" <<EOF
 MINIO_ROOT_USER=${MINIO_ROOT_USER}
@@ -138,6 +146,8 @@ init_mysql() {
   mysql < "${REPO_ROOT}/deploy/sql/20_user.sql"
   mysql < "${REPO_ROOT}/deploy/sql/30_conversation.sql"
   mysql < "${REPO_ROOT}/deploy/sql/40_group.sql"
+  mysql < "${REPO_ROOT}/deploy/sql/50_file.sql"
+  mysql < "${REPO_ROOT}/deploy/sql/60_log_system.sql"
   mysql <<EOF
 CREATE USER IF NOT EXISTS 'fim'@'127.0.0.1' IDENTIFIED BY '${FIM_DB_PASSWORD}';
 CREATE USER IF NOT EXISTS 'fim'@'localhost' IDENTIFIED BY '${FIM_DB_PASSWORD}';
@@ -174,7 +184,7 @@ init_kafka() {
 enable_units() {
   log "enabling FIM units"
   local units=(fim-mysql.service fim-redis.service fim-etcd.service \
-    fim-auth.service fim-user.service fim-group.service fim-conversation.service fim-gateway.service)
+    fim-auth.service fim-user.service fim-group.service fim-conversation.service fim-file.service fim-gateway.service)
   if [[ "${GROUP}" == "full" ]]; then
     units+=(fim-kafka.service fim-minio.service fim-coturn.service)
   fi

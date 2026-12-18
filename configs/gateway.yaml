@@ -30,7 +30,7 @@ ConversationRPC:
 
 GroupRPC:
   Endpoints:
-    - 127.0.0.1:9093
+    - 127.0.0.1:9094
   Timeout: 2s
 
 FileRPC:
