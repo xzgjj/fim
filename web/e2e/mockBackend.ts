@@ -64,7 +64,8 @@ function envelopeErr(code: number, message: string): { status: number; body: str
 export class MockBackend {
   readonly users: StoredUser[] = [
     { userId: 1, account: "alice", password: "pw123456", nickname: "Alice", avatarFileId: 0, signature: "", gender: 0 },
-    { userId: 2, account: "bob", password: "pw123456", nickname: "Bob", avatarFileId: 0, signature: "", gender: 0 }
+    { userId: 2, account: "bob", password: "pw123456", nickname: "Bob", avatarFileId: 0, signature: "", gender: 0 },
+    { userId: 3, account: "carol", password: "pw123456", nickname: "Carol", avatarFileId: 0, signature: "", gender: 0 }
   ];
   readonly conversations: StoredConversation[] = [
     { id: 100, type: 1, members: [1, 2], lastSeq: 0, pinned: false, pinnedAt: 0, messages: [], memberReadSeq: {} }
@@ -94,6 +95,8 @@ export class MockBackend {
   private groupSeq = 0;
   private noticeSeq = 0;
   private joinSeq = 0;
+  private convSeq = 300;
+  private groupMutes = new Map<string, number>();
   refreshCalls = 0;
   rejectRefresh = false;
   dropNextSendAck = false;
@@ -487,6 +490,7 @@ export class MockBackend {
     if (userId === undefined) return envelopeErr(20001, "未登录");
     if (method === "POST" && path === "/auth/ws-ticket") return this.restWsTicket(userId);
     if (method === "GET" && path === "/conversations") return this.restListConversations(userId);
+    if (method === "POST" && path === "/conversations/single") return this.restCreateSingle(body, userId);
     if (method === "POST" && path === "/conversations/sync") return this.restSync(body, userId);
     const convMatch = /^\/conversations\/(\d+)(?:\/(messages|read|pin))?$/.exec(path);
     if (convMatch) {
@@ -669,6 +673,11 @@ export class MockBackend {
     return this.groups.find((g) => g.groupId === id);
   }
 
+  private syncGroupConversation(group: { groupId: number; memberIds: number[]; conversationId?: unknown }): void {
+    const conv = this.findConversation(Number(group.conversationId ?? 0));
+    if (conv) conv.members = [...group.memberIds];
+  }
+
   private memberView(groupId: number, userId: number): Json {
     const user = this.users.find((u) => u.userId === userId);
     const group = this.findGroup(groupId);
@@ -680,7 +689,7 @@ export class MockBackend {
       avatarFileId: 0,
       role: group?.ownerId === userId ? 1 : 3,
       status: 0,
-      muteUntil: 0,
+      muteUntil: this.groupMutes.get(`${groupId}:${userId}`) ?? 0,
       nicknameInGroup: "",
       joinedAt: nowMs()
     };
@@ -763,7 +772,10 @@ export class MockBackend {
       r.status = body.action === "accept" ? 1 : 2;
       if (r.status === 1) {
         const g = this.findGroup(r.groupId);
-        if (g && !g.memberIds.includes(r.userId)) g.memberIds.push(r.userId);
+        if (g && !g.memberIds.includes(r.userId)) {
+          g.memberIds.push(r.userId);
+          this.syncGroupConversation(g);
+        }
       }
       return envelopeOk({ requestId: r.requestId, status: r.status });
     }
@@ -784,6 +796,8 @@ export class MockBackend {
       if (!isOwner) return envelopeErr(50004, "无操作权限");
       const idx = this.groups.indexOf(group);
       if (idx >= 0) this.groups.splice(idx, 1);
+      const convIdx = this.conversations.findIndex((c) => c.id === Number(group.conversationId));
+      if (convIdx >= 0) this.conversations.splice(convIdx, 1);
       return envelopeOk({});
     }
     if (path.endsWith("/members") && method === "GET") {
@@ -803,12 +817,14 @@ export class MockBackend {
           added += 1;
         }
       }
+      this.syncGroupConversation(group);
       return envelopeOk({ added });
     }
     if (method === "POST" && tail === "/leave") {
       if (isOwner) return envelopeErr(50008, "群主不能退群");
       const i = group.memberIds.indexOf(userId);
       if (i >= 0) group.memberIds.splice(i, 1);
+      this.syncGroupConversation(group);
       return envelopeOk({});
     }
     if (method === "PUT" && tail === "/mute-all") {
@@ -840,9 +856,23 @@ export class MockBackend {
     if (memberMatch) {
       if (!isOwner) return envelopeErr(50004, "无操作权限");
       const targetId = Number(memberMatch[1]);
-      if (method === "DELETE" && !memberMatch[2]) {
+      if (targetId === group.ownerId) return envelopeErr(50009, "不能操作群主");
+      const action = memberMatch[2];
+      if (method === "DELETE" && !action) {
         const i = group.memberIds.indexOf(targetId);
         if (i >= 0) group.memberIds.splice(i, 1);
+        this.syncGroupConversation(group);
+        return envelopeOk({});
+      }
+      if (method === "PUT" && action === "mute") {
+        const key = `${group.groupId}:${targetId}`;
+        if (body.muted) {
+          const minutes = Number(body.minutes ?? 0);
+          if (!Number.isFinite(minutes) || minutes <= 0) return envelopeErr(10001, "禁言时长无效");
+          this.groupMutes.set(key, nowMs() + minutes * 60_000);
+        } else {
+          this.groupMutes.delete(key);
+        }
         return envelopeOk({});
       }
       return envelopeOk({});
@@ -891,6 +921,28 @@ export class MockBackend {
     const ticket = `ticket-${++this.ticketSeq}`;
     this.tickets.set(ticket, userId);
     return envelopeOk({ ticket, expiresIn: 60 });
+  }
+
+  private restCreateSingle(body: Json, userId: number): { status: number; body: string } {
+    const peerId = Number(body.peerUserId ?? 0);
+    if (peerId === userId) return envelopeErr(10001, "不能与自己创建会话");
+    if (!this.users.some((u) => u.userId === peerId)) return envelopeErr(30001, "用户不存在");
+    const existing = this.conversations.find(
+      (c) => c.type === 1 && c.members.includes(userId) && c.members.includes(peerId)
+    );
+    if (existing) return envelopeOk({ conversationId: existing.id });
+    const conv: StoredConversation = {
+      id: ++this.convSeq,
+      type: 1,
+      members: [userId, peerId],
+      lastSeq: 0,
+      pinned: false,
+      pinnedAt: 0,
+      messages: [],
+      memberReadSeq: {}
+    };
+    this.conversations.push(conv);
+    return envelopeOk({ conversationId: conv.id });
   }
 
   private restListConversations(userId: number): { status: number; body: string } {

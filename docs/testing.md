@@ -8,7 +8,7 @@
 - 元数据中的 `files`、`tests`、`benchmarks` 为**脚本生成计数**：由 `scripts/gen_testing.py` 扫描测试树自动回写，请勿手工修改。
 - 计数口径：`kind=go`（缺省）扫描 `*_test.go`，`files` 为文件数、`tests` 为 `func TestXxx(` 数、`benchmarks` 为 `func BenchmarkXxx(` 数；`kind=vitest|playwright` 扫描 `*.spec.ts`，`files` 为 spec 文件数、`tests` 为 `it(`/`test(`（含 `it.each` 顶层定义）数、`benchmarks=0`。
 - 新增/调整策略行或测试后，运行 `python3 scripts/gen_testing.py` 重新生成；CI 通过 `python3 scripts/gen_testing.py --check` 校验是否已同步。
-- 前端门禁由 `python scripts/ci.py all`（或 `web` 子命令）执行：`pnpm typecheck`、`pnpm test:unit`（Vitest/jsdom）、`pnpm build`、`pnpm check:budget`（对 `build/web/assets/*.{js,css}` 统计 gzip 总量并与 `runtime.ui.bundleBudgetKb` 比较，记录写入 `build/web-budget.json`）、`pnpm test:e2e`（Playwright，默认 Chromium 路由级 mock 后端 `e2e/mockBackend.ts`，覆盖双浏览器收发/已读/撤回/置顶/ACK 重发/断线补拉/kick/auth.expired/XSS/游标历史分页且上翻不强制滚底）。真实后端双浏览器 E2E 用例在 `web/e2e/realBackend.spec.ts`，默认由 `FIM_E2E_REAL=1` 开关跳过；设置 `FIM_DEV_BACKEND=http://<WSL_IP>:8888` 与 `FIM_E2E_REAL=1` 后执行 `pnpm exec playwright test e2e/realBackend.spec.ts`，会经公开 REST 注册两个唯一账号、建立单聊，并在真实网关/WS/Kafka/MySQL 上验证发送→实时送达→已读→撤回→置顶（按成员隔离）→断线重连补拉（2026-12-18 实测通过，约 5.5s）。前端 runtime 默认值已在上述真实后端用例中验证连通性；WS 心跳、虚拟滚动阈值等容量项留在 E3 复测。
+- 前端门禁由 `python scripts/ci.py all`（或 `web` 子命令）执行：`pnpm typecheck`、`pnpm test:unit`（Vitest/jsdom）、`pnpm build`、`pnpm check:budget`（对 `build/web/assets/*.{js,css}` 统计 gzip 总量并与 `runtime.ui.bundleBudgetKb` 比较，记录写入 `build/web-budget.json`）、`pnpm test:e2e`（Playwright，默认 Chromium 路由级 mock 后端 `e2e/mockBackend.ts`，覆盖双浏览器收发/已读/撤回/置顶/ACK 重发/断线补拉/kick/auth.expired/XSS/游标历史分页且上翻不强制滚底；M3 社交出口好友链路与群链路见下方 M3 章节）。真实后端双浏览器 E2E 用例在 `web/e2e/realBackend.spec.ts`，默认由 `FIM_E2E_REAL=1` 开关跳过；设置 `FIM_DEV_BACKEND=http://<WSL_IP>:8888` 与 `FIM_E2E_REAL=1` 后执行 `pnpm exec playwright test e2e/realBackend.spec.ts`，会经公开 REST 注册两个唯一账号、建立单聊，并在真实网关/WS/Kafka/MySQL 上验证发送→实时送达→已读→撤回→置顶（按成员隔离）→断线重连补拉（M2 聊天链路 2026-12-18 曾实测通过，约 5.5s）；**该文件仅覆盖 M2 聊天链路，M3 好友/群聊真实后端 E2E 当前未验证**，本轮 M3 出口 E2E 为 mock 后端双浏览器流程。前端 runtime 默认值已在上述 M2 真实后端用例中验证连通性；WS 心跳、虚拟滚动阈值等容量项留在 E3 复测。
 - 测试覆盖策略：依据 `docs/研究/fim需求拆解与交付对标.md` 生成基础测试用例，明确本阶段的单元测试（unit）与集成测试（integration）覆盖目标——核心模块覆盖率不低于 95%，且每个错误码路径与每条 P0/P1 需求验收点均有对应单元/集成用例，阶段验收时以覆盖率报告与需求-用例映射表为准。
 - 核心模块覆盖率口径：`fim/app/...`、`fim/pkg/...`、`fim/internal/...` 全量语句覆盖率，按 **unit + 真实 MySQL integration** 合并统计（2026-12-18 最终复测：unit 单跑 86.18%，integration 53.88%，合并 **95.44% = 3122/3271 语句**，达到 ≥95% 门禁）。为保证 outbox 并发与 DLQ 恢复用例不受在线服务中继干扰，集成测试使用独立 MySQL 库（如 `fim_conversation_test`，避免与 systemd 服务共用 `fim_conversation`），并设置 `FIM_TEST_KAFKA_BROKERS` 打开真实 Kafka 用例。验证命令（WSL 内执行，MySQL 库可先 `CREATE DATABASE fim_conversation_test` 并授权给 `fim` 用户；DSN 变量从 `/etc/fim/conversation.env` 读取，勿在文档/日志中写明文密码）：
   - `GOMODCACHE=/mnt/d/go_project/gopath/pkg/mod GOPROXY=off go test -tags=unit -count=1 -covermode=atomic -coverpkg=fim/app/...,fim/pkg/...,fim/internal/... -coverprofile=build/cover_u_wsl.out ./test/unit/...`
@@ -40,22 +40,24 @@
 | cross-service | e2e | go test | `-tags=e2e -count=1 -timeout=10m ./test/e2e/...` | dir=test/e2e; files=1; tests=1; benchmarks=0 |
 | cross-service | regression | go test | `-tags=regression -count=1 -timeout=10m ./test/regression/...` | dir=test/regression; files=1; tests=1; benchmarks=0 |
 | web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=9; tests=87; benchmarks=0 |
-| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=5; tests=14; benchmarks=0 |
+| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=6; tests=16; benchmarks=0 |
 <!-- END:TEST_STRATEGY -->
 
 ## 错误码覆盖
 
 - 30005～30008（CannotAddSelf、AlreadyFriends、FriendRequestNotFound、BlockedRelation）：`test/unit/user/social_test.go` 逐项覆盖好友申请、删除、拉黑与搜索路径；`test/unit/gateway/social_group_test.go` 校验网关错误码透传。
-- 50001～50010（GroupNotFound、NotGroupMember、GroupDisbanded、GroupPermissionDenied、GroupMuteAll、MemberMuted、GroupMemberFull、OwnerCannotLeave、CannotOperateOwner、JoinRequestNotFound）：`test/unit/group/logic_test.go` 覆盖全部群组权限与成员状态错误路径；`test/unit/conversation/group_test.go` 校验群聊发送权限透传；`web/tests/unit/social.spec.ts` 与 `web/e2e/social.spec.ts` 覆盖前端错误展示与主流程。
+- 50001～50010（GroupNotFound、NotGroupMember、GroupDisbanded、GroupPermissionDenied、GroupMuteAll、MemberMuted、GroupMemberFull、OwnerCannotLeave、CannotOperateOwner、JoinRequestNotFound）：`test/unit/group/logic_test.go`（含 `large_group_test.go` 的 201/500 成员分批边界）覆盖全部群组权限与成员状态错误路径；`test/unit/conversation/group_test.go` 校验群聊发送权限透传；`web/tests/unit/social.spec.ts`、`web/tests/unit/socialComponents.spec.ts`、`web/tests/unit/error.spec.ts` 与 `web/e2e/social.spec.ts` 覆盖前端错误映射/文案、权限菜单与主要流程。
 - 50003 `GroupDisbanded`：`test/unit/conversation/message_test.go` 的 `TestSendMessageBlockedAndGroupPermissions` 断言群聊发送权限校验透传 50003 数值码；`test/unit/gateway/errno_test.go` 的 `TestErrorCodes50003And20003` 校验错误码元数据。
 - 20003 `Forbidden`：`test/unit/gateway/errno_test.go` 断言数值码与包装错误保留；`test/unit/gateway/rest_test.go` 断言信封映射 HTTP 403，`test/unit/gateway/coverage_extra_test.go` 覆盖 CORS 拒绝返回 20003。
 - 错误码全表：`test/unit/gateway/errno_test.go` 的 `TestAllCodesRegisteredAndRoundTrip` 校验全部注册码不重复且可往返。
 
 ## M3 社交能力测试（spec3-1 / spec3-2 / spec3-3）
 
-- 后端单测：`test/unit/user/social_test.go`（好友申请/好友/拉黑/搜索/管理/鉴权消费/过期）、`test/unit/group/logic_test.go`（建群/资料/邀请/申请审批/成员/角色/禁言/公告/管理/补偿）、`test/unit/conversation/group_test.go`（群会话创建与解散、群事件消费、系统消息与 outbox）、`test/unit/gateway/social_group_test.go`（好友/搜索/群组 REST 与错误透传）。
-- 后端集成：`test/integration/group/store_integration_test.go` 用真实 MySQL 验证群资料、成员、入群申请、公告与唯一约束（未设置 `FIM_TEST_MYSQL_DSN` 自动 skip）；`test/integration/user/store_integration_test.go` 验证用户持久化。
-- 前端测试：`web/tests/unit/social.spec.ts` 覆盖 contact/group store 与实时事件；`web/e2e/social.spec.ts` 基于 `mockBackend.ts` 覆盖联系人好友搜索、建群、发布公告、申请/审批入群全流程；`docs/cli.md` 更新 `fim config check` 对 conversation/group 的支持及可复制示例。
+- 后端单测：`test/unit/user/social_test.go`（好友申请/好友/拉黑/搜索/管理/鉴权消费/过期）、`test/unit/gateway/friend_view_test.go`（好友列表 `blockedByMe` 透传）、`test/unit/gateway/group_push_test.go`（`group.join.applied` 仅推群主/管理员且大群不回落普通成员）、`test/unit/group/logic_test.go` 与 `test/unit/group/large_group_test.go`（建群/资料/邀请/申请审批/成员/角色/禁言/公告/管理/补偿，以及 201/500 成员 `GetUsers` 分批边界）、`test/unit/conversation/group_test.go`（群会话创建与解散、群事件消费、系统消息与 outbox）、`test/unit/gateway/social_group_test.go`（好友/搜索/群组 REST 与错误透传）。
+- 真实 MySQL 集成：`test/integration/group/store_integration_test.go` 验证群资料、成员、入群申请、公告与唯一约束；`test/integration/user/store_integration_test.go` 验证用户生命周期；`test/integration/user/social_integration_test.go` 验证 `GormSocialStore` 的 pending 申请 `active_key` 唯一约束、过期清理、双向好友对与确定性行 ID、拉黑与 `ListFriends` 的 `blockedByMe`、搜索账号精确优先/昵称模糊过滤（排除自身/封禁/软删除/双向拉黑）、事务内好友申请+outbox 原子提交与回滚。集成测试读取 `FIM_TEST_MYSQL_DSN`，未设置时 SKIP；使用独立测试库（如 `fim_accept_test`）执行，不指向在线业务库。2026-12-18 在 WSL MySQL 8.4 上执行 `go test -tags=integration -race -p 1 -count=1 ./test/integration/user`，6 个用例全部 PASS；同一 DSN 下 `./test/integration/...` 的 auth/conversation/gateway/group/user 均 PASS，`TestOutboxRelayRealKafkaBroker` 因未设置 `FIM_TEST_KAFKA_BROKERS` SKIP。
+- 前端组件/store 单测：`web/tests/unit/social.spec.ts` 覆盖 contact/group store 与实时事件；`web/tests/unit/socialComponents.spec.ts`（7 例）覆盖联系人“我发出的申请”展示与撤回、删除好友/拉黑二次确认、群成员 owner/admin/user 菜单可见性、踢人/退群/解散二次确认、50004/50009/50010/50008 错误文案；`web/tests/unit/error.spec.ts` 校验上述错误码映射。
+- 出口 E2E（Playwright + `mockBackend.ts`，2026-12-18 执行 `pnpm exec playwright test`：14 passed，1 skipped）：`web/e2e/social.spec.ts` 覆盖联系人搜索、建群公告/申请审批及拉黑刷新后取消拉黑恢复好友；`web/e2e/socialFlows.spec.ts` 使用多个独立浏览器上下文共享同一 mock 后端，覆盖好友链路（搜索用户→发送申请→撤回→重新申请→对方同意→presence 上线/下线/再上线→单聊双向收发）与群链路（建群→邀请→搜索并申请→审批入群→禁言→踢人→成员退群→群主解散）。
+- 真实后端社交 E2E：**当前未验证**。`web/e2e/realBackend.spec.ts` 仍只覆盖 M2 聊天链路且未设置 `FIM_E2E_REAL=1` 时跳过；本轮未启动真实 systemd 栈执行 M3 好友/群聊双浏览器真实链路。`docs/cli.md` 已包含 `fim config check` 对 conversation/group 的支持及可复制示例。
 
 ## M2 压力测试与真实后端验证
 
