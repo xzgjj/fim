@@ -67,32 +67,19 @@ func (s *GormStore) GetConversation(ctx context.Context, id uint64) (*Conversati
 // CreateSingleConversation inserts a single-chat conversation and its two
 // member rows idempotently on unique_key.
 func (s *GormStore) CreateSingleConversation(ctx context.Context, conv *Conversation, members []*ConversationMember) (*Conversation, error) {
-	var result Conversation
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(conv).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("unique_key = ?", conv.UniqueKey).First(&result).Error; err != nil {
-			return err
-		}
-		for _, member := range members {
-			member.ConversationID = result.ID
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(member).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, translate(err)
-	}
-	return &result, nil
+	return s.createConversationWithMembers(ctx, conv, members)
 }
 
 // CreateGroupConversation creates one conversation per group (unique_key
 // "g:<groupId>") together with its active members; repeated calls return the
 // existing conversation and ignore duplicate member rows.
 func (s *GormStore) CreateGroupConversation(ctx context.Context, conv *Conversation, members []*ConversationMember) (*Conversation, error) {
+	return s.createConversationWithMembers(ctx, conv, members)
+}
+
+// createConversationWithMembers inserts the conversation idempotently on
+// unique_key, resolves the stored row and attaches every member row.
+func (s *GormStore) createConversationWithMembers(ctx context.Context, conv *Conversation, members []*ConversationMember) (*Conversation, error) {
 	var result Conversation
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(conv).Error; err != nil {
