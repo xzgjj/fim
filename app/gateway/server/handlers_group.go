@@ -198,39 +198,47 @@ func (a *App) handleListGroupMembers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleInviteMembers(w http.ResponseWriter, r *http.Request) {
-	uid, gid, ok := a.groupPathCaller(w, r)
-	if !ok {
-		return
-	}
-	var body inviteMembersReq
-	if !decodeBody(w, r, &body) {
-		return
-	}
-	resp, rpcErr := a.group.InviteMembers(r.Context(), &grouppb.InviteMembersReq{
-		OperatorID: uid, GroupID: gid, UserIDs: body.UserIDs,
-	})
-	if a.rpcFailed(w, r, "group.InviteMembers", rpcErr) {
-		return
-	}
-	response.Write(w, r, map[string]any{"added": resp.Added}, nil)
+	groupAction(a, w, r, "group.InviteMembers",
+		func(uid, gid int64, body *inviteMembersReq) (*grouppb.InviteMembersResp, error) {
+			return a.group.InviteMembers(r.Context(), &grouppb.InviteMembersReq{
+				OperatorID: uid, GroupID: gid, UserIDs: body.UserIDs,
+			})
+		},
+		func(resp *grouppb.InviteMembersResp) map[string]any {
+			return map[string]any{"added": resp.Added}
+		})
 }
 
 func (a *App) handleApplyJoinGroup(w http.ResponseWriter, r *http.Request) {
+	groupAction(a, w, r, "group.ApplyJoin",
+		func(uid, gid int64, body *applyJoinReq) (*grouppb.ApplyJoinResp, error) {
+			return a.group.ApplyJoin(r.Context(), &grouppb.ApplyJoinReq{
+				UserID: uid, GroupID: gid, Message: body.Message,
+			})
+		},
+		func(resp *grouppb.ApplyJoinResp) map[string]any {
+			return map[string]any{"requestId": resp.RequestID}
+		})
+}
+
+// groupAction runs the shared path-param, body decode, RPC error and response
+// envelope pipeline for group handlers that take a JSON body.
+func groupAction[Req, Resp any](a *App, w http.ResponseWriter, r *http.Request, rpcName string,
+	call func(uid, gid int64, body *Req) (*Resp, error),
+	render func(*Resp) map[string]any) {
 	uid, gid, ok := a.groupPathCaller(w, r)
 	if !ok {
 		return
 	}
-	var body applyJoinReq
+	var body Req
 	if !decodeBody(w, r, &body) {
 		return
 	}
-	resp, rpcErr := a.group.ApplyJoin(r.Context(), &grouppb.ApplyJoinReq{
-		UserID: uid, GroupID: gid, Message: body.Message,
-	})
-	if a.rpcFailed(w, r, "group.ApplyJoin", rpcErr) {
+	resp, rpcErr := call(uid, gid, &body)
+	if a.rpcFailed(w, r, rpcName, rpcErr) {
 		return
 	}
-	response.Write(w, r, map[string]any{"requestId": resp.RequestID}, nil)
+	response.Write(w, r, render(resp), nil)
 }
 
 func (a *App) handleListJoinRequests(w http.ResponseWriter, r *http.Request) {
