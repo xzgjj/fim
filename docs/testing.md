@@ -22,9 +22,9 @@
 | Scope 作用域 | Level 级别 | Runner 运行器 | Args 参数 | Metadata 元数据 |
 | --- | --- | --- | --- | --- |
 | auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=12; tests=50; benchmarks=1 |
-| conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=8; tests=34; benchmarks=0 |
+| conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=9; tests=43; benchmarks=0 |
 | file | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/file/...` | dir=test/unit/file; files=1; tests=14; benchmarks=0 |
-| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=25; tests=143; benchmarks=1 |
+| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=27; tests=146; benchmarks=1 |
 | group | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/group/...` | dir=test/unit/group; files=3; tests=16; benchmarks=0 |
 | log | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/log/...` | dir=test/unit/log; files=0; tests=0; benchmarks=0 |
 | oss | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/oss/...` | dir=test/unit/oss; files=1; tests=7; benchmarks=0 |
@@ -40,8 +40,8 @@
 | user | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/user/...` | dir=test/integration/user; files=2; tests=6; benchmarks=0 |
 | cross-service | e2e | go test | `-tags=e2e -count=1 -timeout=10m ./test/e2e/...` | dir=test/e2e; files=1; tests=1; benchmarks=0 |
 | cross-service | regression | go test | `-tags=regression -count=1 -timeout=10m ./test/regression/...` | dir=test/regression; files=1; tests=1; benchmarks=0 |
-| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=15; tests=139; benchmarks=0 |
-| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=10; tests=29; benchmarks=0 |
+| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=21; tests=190; benchmarks=0 |
+| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=11; tests=30; benchmarks=0 |
 <!-- END:TEST_STRATEGY -->
 
 ## 错误码覆盖
@@ -79,6 +79,14 @@
 - 真实环境配置：`fim-group` 二进制已构建并由 systemd 托管，zRPC 端口由与 Kafka controller 冲突的 9093 调整为 9094（`configs/group.yaml`、`configs/gateway.yaml`、`configs/conversation.yaml`、README 同步），`/etc/fim/group.yaml`、`/etc/fim/group.env` 已部署；真实前端代理 `FIM_DEV_BACKEND=http://127.0.0.1:8888` 下完成 1366×850 截图核验（`build/ui-check/01-login.png`～`09-call-waiting.png`，浏览器控制台无 error）。
 - 第二轮微信对标修复（2026-12-18，同一分支）：通讯录新增顶部搜索（昵称/备注/账号即时过滤与空结果）、`+` 添加朋友弹窗（复用 `userApi.search` 与 `contact.applyFriend`，提示“已是好友/已申请”）、“新的朋友”入口与未处理角标；输入区工具条改为「表情→文件→图片→语音→视频通话」，视频按钮只触发权限申请与 `call.invite`，不再选择本地文件；`CallOverlay` 拨号态只显示头像呼吸环与“正在等待对方接受邀请…”，`connected` 后才渲染并绑定本地/远端视频，等待态仅保留“取消”；语音气泡改为可点击波形播放、录制 HUD 与文件类型卡片重做；修正服务端撤回提示 `msgType=6` 的渲染。证据：`web/tests/unit/callOverlay.spec.ts`（3 例）、`composerMedia.spec.ts`（7 例）、`richComponents.spec.ts`（12 例）、前端单测合计 147 passed、mock E2E 26 例（21 passed / 5 skipped real-only）；真实后端 `e2e/realRichMedia.spec.ts -g "video call signaling"` 1 passed（等待态无 `local-video`/`remote-video`）；`python scripts/ci.py quality/web/docs` 全部通过；新增截图 `build/ui-check/08-add-friend.png`、`09-call-waiting.png`、`10-voice-record.png`。
 - 文档产出：`docs/spec4-4-前端微信对标与账号资料完善.md`、`docs/spec4-5-数据库基线与核心表结构治理.md`、`docs/spec4-6-账号资料群组与审计系统表设计.md`（均为 `git add -f` 跟踪，因为 `.gitignore` 忽略 `/docs/*`）。
+
+## M4 微信对标第三轮测试（spec4-7）
+
+- 后端单测：`test/unit/conversation/archive_test.go` 覆盖收藏新增幂等（重复 `messageId` 返回既有记录）、非会话成员不可收藏、列表按 favoriteId 倒序游标分页、删除不存在/非本人返回 `40006 FavoriteNotFound`、`ListChatFiles` 仅返回 `msgType∈{2,3,4,5}` 且排除撤回、会话/文件名关键字过滤与 `beforeId` 分页；`test/unit/gateway/archive_test.go` 覆盖 `/chat-files`、`/favorites`（GET/POST）、`/favorites/{id}`（DELETE）参数透传、无鉴权拒绝与 RPC 错误映射；`test/unit/gateway/group_avatar_test.go` 覆盖群头像成员校验、无头像跳过文件 RPC、以上传者身份换签名 URL、`category!=1`/上传者不符统一 `60002`；`test/unit/gateway/errno_test.go` 码表 38 项含 `40006`。
+- 前端单测：`web/tests/unit/uiScale.spec.ts`（11 例）覆盖缩放计算、0.85–1.25 钳制、非法尺寸回退 1、CSS 变量写入、resize 下一帧合并重算、固定模式与单例重装；`web/tests/unit/preferences.spec.ts`（9 例）覆盖按账号隔离存储键、损坏 JSON 与逐字段校验回退、缩放限制 0.75–1.5、切换账号整块替换、免打扰/清空水位只增不减/备注去空格与头像开关落盘；`web/tests/unit/groupAvatar.spec.ts`（6 例）覆盖群头像缓存单飞、空头像缓存、过期刷新与失败回退；`web/tests/unit/chatDetailDrawer.spec.ts`（10 例）覆盖详情停靠面板的群名编辑、备注、开关、清空水位、群主/成员差异与头像上传事件；`web/tests/unit/settingsDialog.spec.ts`（7 例）覆盖设置七分区导航、账号切换/添加账号、设备会话下线、偏好开关与导出/导入；`web/tests/unit/archiveViews.spec.ts`（8 例）覆盖聊天文件页按类型筛选/按会话筛选/搜索/按月分组/行预览，以及收藏页渲染、取消收藏与空态。
+- 前端 E2E：`web/e2e/archive.spec.ts`（mock 后端，1 例）覆盖发送文件后在聊天文件页看到按月分组行、容器宽度占满主区（>600px）、无说明句、无错误横幅、类型筛选（图片为空/文件保留）、行内预览，以及收藏一条文本消息后在收藏页查看并取消收藏回到空态；`web/e2e/mockBackend.ts` 同步补齐 `/chat-files`、`/favorites`（GET/POST/DELETE）、`/groups/{id}/avatar` 与群 `PUT avatarFileId`，消除 mock 模式下未知路由导致的「服务暂不可用，请稍后重试」兜底文案。
+- 2026-12-18 实测：`go test -tags=unit ./...` 全通过；`pnpm typecheck`、`pnpm test:unit`（21 files / 198 tests）、`pnpm build` 通过；`pnpm test:e2e` 22 passed / 5 skipped（real-only）。真实 systemd 栈与真实 MySQL 本轮未复测（WSL Ubuntu-26.04 已停机）。
+- 文档产出：`docs/spec4-7-微信对标第三轮与聊天文件收藏.md`（本地不追踪，遵循 `.gitignore` 只追踪 `docs/testing.md` 与 `docs/cli.md` 的纪律）。
 
 ## M2 压力测试与真实后端验证
 
