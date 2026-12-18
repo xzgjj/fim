@@ -20,6 +20,7 @@ import (
 	userpb "fim/app/user/rpc/pb"
 	"fim/pkg/idgen"
 	"fim/pkg/kafka"
+	"fim/pkg/lifecycle"
 	"fim/pkg/logging"
 	"fim/pkg/outbox"
 	"fim/pkg/rpcboot"
@@ -49,9 +50,9 @@ func main() {
 	}
 	defer cleanup()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go outbox.RunRelay(ctx, relayer, cfg.Outbox.RelayInterval, logger)
+	bg := lifecycle.New(context.Background(), logger)
+	defer bg.Stop(5 * time.Second)
+	bg.Go("outbox relay", func(ctx context.Context) { outbox.RunRelay(ctx, relayer, cfg.Outbox.RelayInterval, logger) })
 
 	srv, err := rpcboot.NewServer(rpcboot.ServerConfig{
 		Name: cfg.Name, ListenOn: cfg.ListenOn, Timeout: cfg.Timeout,

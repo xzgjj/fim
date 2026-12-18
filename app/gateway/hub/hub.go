@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,7 @@ import (
 	"fim/pkg/errno"
 	"fim/pkg/ratelimit"
 	"fim/pkg/redisx"
+	"fim/pkg/safe"
 	"fim/pkg/wsproto"
 )
 
@@ -61,6 +63,8 @@ type Hub struct {
 	upgrader   websocket.Upgrader
 	seq        atomic.Int64
 	draining   atomic.Bool
+	connMu     sync.Mutex // guards closing + wg.Add in startConn vs Shutdown
+	closing    bool
 	wg         sync.WaitGroup
 	frames     FrameHandler
 	onOpen     func(userID int64, deviceID string)
@@ -174,18 +178,12 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := h.newConn(uid, did, sid, ws)
-	old, ok := h.reg.add(c, h.cfg.MaxConnsPerUser)
-	if !ok {
-		h.writeAndClose(ws, errno.New(errno.RateLimited, "连接数超限"))
+	if !h.registerAndStart(c) {
+		h.writeAndClose(ws, errno.New(errno.RateLimited, "服务正在下线"))
 		return
 	}
-	if old != nil {
-		old.close()
-	}
-	h.registerConn(c)
-	h.startConn(c)
 	if h.onOpen != nil {
-		go h.onOpen(uid, did)
+		go safe.Call(h.logger, "presence onOpen", func() { h.onOpen(uid, did) })
 	}
 }
 
@@ -234,16 +232,53 @@ func (h *Hub) writeAndClose(ws *websocket.Conn, e error) {
 	_ = ws.Close()
 }
 
-func (h *Hub) startConn(c *Conn) {
-	h.wg.Add(1)
+func (h *Hub) registerAndStart(c *Conn) bool {
+	h.connMu.Lock()
+	if h.closing || h.draining.Load() {
+		h.connMu.Unlock()
+		return false
+	}
+	old, ok := h.reg.add(c, h.cfg.MaxConnsPerUser)
+	if !ok {
+		h.connMu.Unlock()
+		h.writeAndClose(c.ws, errno.New(errno.RateLimited, "连接数超限"))
+		return false
+	}
+	h.wg.Add(3)
+	h.connMu.Unlock()
+	if old != nil {
+		old.close()
+	}
+	h.registerConn(c)
+	go h.runPump(c, "write", c.writePump)
+	go h.runPump(c, "session", c.sessionCheckLoop)
 	go func() {
 		defer h.wg.Done()
-		go c.writePump()
-		go c.sessionCheckLoop()
+		defer func() {
+			if r := recover(); r != nil {
+				h.logger.Error("ws read pump panic recovered",
+					slog.Any("panic", r), slog.String("stack", string(debug.Stack())))
+			}
+			c.close()
+			h.cleanupConn(c)
+		}()
 		c.readPump()
-		c.close()
-		h.cleanupConn(c)
 	}()
+	return true
+}
+
+// runPump executes one connection pump goroutine with panic recovery and
+// WaitGroup tracking so Shutdown waits for every pump to exit.
+func (h *Hub) runPump(c *Conn, label string, fn func()) {
+	defer h.wg.Done()
+	defer func() {
+		if r := recover(); r != nil {
+			h.logger.Error("ws pump panic recovered", slog.String("pump", label),
+				slog.Any("panic", r), slog.String("stack", string(debug.Stack())))
+			c.close()
+		}
+	}()
+	fn()
 }
 
 // registerConn writes im:conn:* fail-open (FB-04): failures only warn.
@@ -263,7 +298,7 @@ func (h *Hub) refreshConn(c *Conn) {
 		h.logger.Debug("ws conn registry refresh failed", slog.Any("error", err))
 	}
 	if h.onActivity != nil {
-		go h.onActivity(c.userID)
+		go safe.Call(h.logger, "presence onActivity", func() { h.onActivity(c.userID) })
 	}
 }
 
@@ -275,7 +310,7 @@ func (h *Hub) cleanupConn(c *Conn) {
 		h.logger.Warn("ws conn registry cleanup failed", slog.Any("error", err))
 	}
 	if h.onClose != nil {
-		go h.onClose(c.userID, c.deviceID)
+		go safe.Call(h.logger, "presence onClose", func() { h.onClose(c.userID, c.deviceID) })
 	}
 }
 
@@ -320,11 +355,11 @@ func (h *Hub) Kick(userID int64, deviceID, reason string) {
 			continue
 		}
 		target := c
-		go func() {
+		go safe.Call(h.logger, "ws kick", func() {
 			frame := wsproto.MustEncode(wsproto.CmdKick, "", map[string]string{"reason": reason})
 			target.sendSync(frame)
 			target.close()
-		}()
+		})
 	}
 }
 
@@ -343,8 +378,11 @@ func (h *Hub) Shutdown(ctx context.Context) {
 	if !h.draining.CompareAndSwap(false, true) {
 		return
 	}
-	frame := wsproto.MustEncode(wsproto.CmdServerReconnect, "", map[string]string{"reason": "shutdown"})
+	h.connMu.Lock()
+	h.closing = true
 	conns := h.reg.all()
+	h.connMu.Unlock()
+	frame := wsproto.MustEncode(wsproto.CmdServerReconnect, "", map[string]string{"reason": "shutdown"})
 	var notify sync.WaitGroup
 	for _, c := range conns {
 		notify.Add(1)

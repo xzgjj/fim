@@ -19,6 +19,7 @@ import (
 	userclient "fim/app/user/rpc/client"
 	"fim/pkg/idgen"
 	"fim/pkg/jwtx"
+	"fim/pkg/lifecycle"
 	"fim/pkg/logging"
 	"fim/pkg/rpcboot"
 	"fim/pkg/validate"
@@ -49,9 +50,9 @@ func main() {
 	}
 	defer cleanup()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go cleanupLoop(ctx, svc, cfg.Auth.CleanupInterval, logger)
+	bg := lifecycle.New(context.Background(), logger)
+	defer bg.Stop(5 * time.Second)
+	bg.Go("auth cleanup", func(ctx context.Context) { cleanupLoop(ctx, svc, cfg.Auth.CleanupInterval, logger) })
 
 	srv, err := rpcboot.NewServer(rpcboot.ServerConfig{
 		Name: cfg.Name, ListenOn: cfg.ListenOn, Timeout: cfg.Timeout,

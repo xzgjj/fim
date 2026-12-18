@@ -12,6 +12,7 @@ import (
 	"fim/pkg/errno"
 	"fim/pkg/ratelimit"
 	"fim/pkg/redisx"
+	"fim/pkg/safe"
 	"fim/pkg/wsproto"
 )
 
@@ -184,7 +185,15 @@ func (c *Conn) dispatch(f *wsproto.Frame) {
 func (h *Hub) dispatchFrame(c *Conn, f *wsproto.Frame) {
 	ctx, cancel := context.WithTimeout(context.Background(), h.cfg.WriteTimeout)
 	defer cancel()
-	frames := h.frames.HandleFrame(ctx, c.userID, c.deviceID, f)
+	var frames [][]byte
+	err := safe.Capture(h.logger, "ws frame dispatch", func() error {
+		frames = h.frames.HandleFrame(ctx, c.userID, c.deviceID, f)
+		return nil
+	})
+	if err != nil {
+		c.trySend(wsproto.ErrorFrame(f.ReqID, errno.InternalError, ""))
+		return
+	}
 	for _, raw := range frames {
 		if !c.trySend(raw) {
 			return

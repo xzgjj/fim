@@ -6,6 +6,7 @@ import (
 	"flag"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/logx"
@@ -28,6 +29,7 @@ import (
 	userpb "fim/app/user/rpc/pb"
 	"fim/pkg/jwtx"
 	pkgkafka "fim/pkg/kafka"
+	"fim/pkg/lifecycle"
 	"fim/pkg/logging"
 	"fim/pkg/ratelimit"
 	"fim/pkg/rpcboot"
@@ -247,9 +249,9 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 		return fail(err)
 	}
 	wsHub.SetFrameHandler(app)
-	ctx, cancel := context.WithCancel(context.Background())
-	addClose(cancel)
-	go loop.Run(ctx)
+	bg := lifecycle.New(context.Background(), logger)
+	addClose(func() { bg.Stop(5 * time.Second) })
+	bg.Go("push consumer loop", func(ctx context.Context) { loop.Run(ctx) })
 	pushSrv, rpcErr := rpcboot.NewServer(rpcboot.ServerConfig{
 		Name: cfg.Name + "-push", ListenOn: cfg.GatewayRPC.ListenOn,
 		Timeout: cfg.GatewayRPC.Timeout.Milliseconds(),
@@ -259,7 +261,14 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	if rpcErr != nil {
 		logger.Warn("gateway push rpc disabled", slog.Any("error", rpcErr))
 	} else {
-		go pushSrv.Start()
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.Error("push rpc panic", slog.Any("panic", r))
+				}
+			}()
+			pushSrv.Start()
+		}()
 		addClose(pushSrv.Stop)
 	}
 	return app, wsHub, cleanup, nil

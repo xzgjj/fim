@@ -11,6 +11,7 @@ import (
 
 	"fim/pkg/backoff"
 	"fim/pkg/redisx"
+	"fim/pkg/safe"
 )
 
 // ConsumerOptions configures the gateway-push consumer loop.
@@ -113,6 +114,10 @@ func (c *ConsumerLoop) Handle(ctx context.Context, msg Message) error {
 }
 
 func (c *ConsumerLoop) attempt(ctx context.Context, msg Message) error {
+	return safe.Capture(c.opts.Logger, "push consumer event", func() error { return c.attemptInner(ctx, msg) })
+}
+
+func (c *ConsumerLoop) attemptInner(ctx context.Context, msg Message) error {
 	actx, cancel := context.WithTimeout(ctx, c.opts.Timeout)
 	defer cancel()
 	var env Envelope

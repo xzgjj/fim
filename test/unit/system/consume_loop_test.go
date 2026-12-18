@@ -144,6 +144,25 @@ func TestConsumeLoopDLQFailureKeepsOffsetUncommitted(t *testing.T) {
 	}
 }
 
+func TestConsumeLoopHandlerPanicBecomesRetryableError(t *testing.T) {
+	consumer := &fakeMsgConsumer{msgs: []kafka.Message{{Value: []byte("panic")}}}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	calls := 0
+	dlq := &fakeDLQ{}
+	handler := func(_ context.Context, _ []byte) error {
+		calls++
+		panic("handler boom")
+	}
+	kafka.ConsumeLoop(ctx, consumer, kafka.LoopOptions{Wait: time.Millisecond, MaxAttempts: 2, DLQ: dlq, DLQTopic: "dlq"}, quietLogger(), "test", handler)
+	if calls != 2 {
+		t.Fatalf("calls=%d, want 2 retries", calls)
+	}
+	if len(dlq.topics) != 1 {
+		t.Fatalf("panicking record must reach DLQ, topics=%v", dlq.topics)
+	}
+}
+
 func TestConsumeLoopCancelDuringBackoffDoesNotCommit(t *testing.T) {
 	consumer := &fakeMsgConsumer{msgs: []kafka.Message{{Value: []byte("bad")}}}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)

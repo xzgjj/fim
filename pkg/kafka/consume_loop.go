@@ -7,6 +7,7 @@ import (
 
 	"fim/pkg/backoff"
 	"fim/pkg/errno"
+	"fim/pkg/safe"
 )
 
 // MessageConsumer is the minimal consumer surface used by ConsumeLoop; *Consumer
@@ -95,7 +96,7 @@ func ConsumeLoop(ctx context.Context, consumer MessageConsumer, opts LoopOptions
 func consumeOne(ctx context.Context, consumer MessageConsumer, msg Message, opts LoopOptions, logger *slog.Logger, label string, handler func(context.Context, []byte) error) bool {
 	attempt := 0
 	for {
-		err := handler(ctx, msg.Value)
+		err := safe.Capture(logger, label+" handler", func() error { return handler(ctx, msg.Value) })
 		if err == nil {
 			break
 		}
