@@ -21,6 +21,7 @@ import (
 	filepb "fim/app/file/rpc/pb"
 	"fim/app/gateway/config"
 	"fim/app/gateway/server"
+	userpb "fim/app/user/rpc/pb"
 	"fim/pkg/errno"
 	"fim/pkg/ratelimit"
 	"fim/pkg/wsproto"
@@ -311,6 +312,48 @@ func TestGatewayUploadRateLimitAndGetDeleteFile(t *testing.T) {
 	ck(t, env.Code == int(errno.InternalError), "nil file get: %+v", env)
 	env = parseEnv(t, hNil.do(http.MethodDelete, "/api/v1/files/1", nil, authNil))
 	ck(t, env.Code == int(errno.InternalError), "nil file delete: %+v", env)
+}
+
+func TestGatewayGetUserAvatar(t *testing.T) {
+	file := &fakeFileClient{metas: map[int64]*filepb.FileMeta{}}
+	h, _ := newMediaGW(t, nil, file, nil)
+	auth := h.authed(t, 7, 77)
+	h.users.GetResp = &userpb.GetUserResp{User: &userpb.UserDTO{UserID: 8, Account: "bob", AvatarFileID: 42}}
+	file.getResp = &filepb.GetFileResp{FileID: 42, UploaderID: 8, Category: 1, URL: "https://oss.test/avatar", ExpiresAt: 1700000600000}
+
+	env := parseEnv(t, h.do(http.MethodGet, "/api/v1/users/8/avatar", nil, auth))
+	ck(t, env.Code == 0, "avatar ok: %+v", env)
+	var data map[string]any
+	decodeData(t, env, &data)
+	ck(t, all(data["fileId"].(float64) == 42, data["url"] == "https://oss.test/avatar",
+		data["expiresAt"].(float64) == 1700000600000), "avatar data: %+v", data)
+	ck(t, all(file.getReq != nil && file.getReq.UserID == 8 && file.getReq.FileID == 42), "avatar file req: %+v", file.getReq)
+
+	// The avatar file must belong to the target user and be an image.
+	file.getResp = &filepb.GetFileResp{FileID: 42, UploaderID: 99, Category: 1, URL: "https://oss.test/x"}
+	env = parseEnv(t, h.do(http.MethodGet, "/api/v1/users/8/avatar", nil, auth))
+	ck(t, env.Code == int(errno.FileNotFound), "avatar uploader mismatch: %+v", env)
+	file.getResp = &filepb.GetFileResp{FileID: 42, UploaderID: 8, Category: 2, URL: "https://oss.test/x"}
+	env = parseEnv(t, h.do(http.MethodGet, "/api/v1/users/8/avatar", nil, auth))
+	ck(t, env.Code == int(errno.FileNotFound), "avatar category mismatch: %+v", env)
+
+	// No avatar configured returns an empty view and does not call the file service.
+	h.users.GetResp = &userpb.GetUserResp{User: &userpb.UserDTO{UserID: 8, Account: "bob"}}
+	file.getReq = nil
+	env = parseEnv(t, h.do(http.MethodGet, "/api/v1/users/8/avatar", nil, auth))
+	ck(t, env.Code == 0, "no avatar: %+v", env)
+	decodeData(t, env, &data)
+	ck(t, all(data["fileId"].(float64) == 0, data["url"] == ""), "no avatar data: %+v", data)
+	ck(t, file.getReq == nil, "no avatar should skip file rpc: %+v", file.getReq)
+
+	env = parseEnv(t, h.do(http.MethodGet, "/api/v1/users/abc/avatar", nil, auth))
+	ck(t, env.Code == int(errno.InvalidParam), "bad avatar id: %+v", env)
+	h.users.GetResp = &userpb.GetUserResp{User: &userpb.UserDTO{UserID: 8, AvatarFileID: 42}}
+	file.getResp = &filepb.GetFileResp{FileID: 42, UploaderID: 8, Category: 1, URL: "https://oss.test/avatar"}
+	hNil, _ := newMediaGW(t, nil, nil, nil)
+	hNil.users.GetResp = h.users.GetResp
+	env = parseEnv(t, hNil.do(http.MethodGet, "/api/v1/users/8/avatar", nil, hNil.authed(t, 7, 78)))
+	ck(t, env.Code == int(errno.InternalError), "nil file avatar: %+v", env)
 }
 
 func richFileMetas() map[int64]*filepb.FileMeta {

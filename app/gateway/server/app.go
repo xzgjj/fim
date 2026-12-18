@@ -83,6 +83,7 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodPost, "/api/v1/users/{id}/block", true, a.handleBlockUser},
 		{http.MethodDelete, "/api/v1/users/{id}/block", true, a.handleUnblockUser},
 		{http.MethodGet, "/api/v1/users/{id}", true, a.handleGetUser},
+		{http.MethodGet, "/api/v1/users/{id}/avatar", true, a.handleGetUserAvatar},
 		{http.MethodGet, "/api/v1/friends", true, a.handleListFriends},
 		{http.MethodGet, "/api/v1/friends/requests", true, a.handleListFriendRequests},
 		{http.MethodPost, "/api/v1/friends/apply", true, a.handleApplyFriend},
