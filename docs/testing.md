@@ -24,7 +24,7 @@
 | auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=12; tests=50; benchmarks=1 |
 | conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=8; tests=34; benchmarks=0 |
 | file | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/file/...` | dir=test/unit/file; files=1; tests=14; benchmarks=0 |
-| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=25; tests=142; benchmarks=1 |
+| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=25; tests=143; benchmarks=1 |
 | group | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/group/...` | dir=test/unit/group; files=3; tests=16; benchmarks=0 |
 | log | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/log/...` | dir=test/unit/log; files=0; tests=0; benchmarks=0 |
 | oss | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/oss/...` | dir=test/unit/oss; files=1; tests=7; benchmarks=0 |
@@ -40,8 +40,8 @@
 | user | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/user/...` | dir=test/integration/user; files=2; tests=6; benchmarks=0 |
 | cross-service | e2e | go test | `-tags=e2e -count=1 -timeout=10m ./test/e2e/...` | dir=test/e2e; files=1; tests=1; benchmarks=0 |
 | cross-service | regression | go test | `-tags=regression -count=1 -timeout=10m ./test/regression/...` | dir=test/regression; files=1; tests=1; benchmarks=0 |
-| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=13; tests=126; benchmarks=0 |
-| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=8; tests=21; benchmarks=0 |
+| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=14; tests=132; benchmarks=0 |
+| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=10; tests=27; benchmarks=0 |
 <!-- END:TEST_STRATEGY -->
 
 ## 错误码覆盖
@@ -58,7 +58,7 @@
 - 真实 MySQL 集成：`test/integration/group/store_integration_test.go` 验证群资料、成员、入群申请、公告与唯一约束；`test/integration/user/store_integration_test.go` 验证用户生命周期；`test/integration/user/social_integration_test.go` 验证 `GormSocialStore` 的 pending 申请 `active_key` 唯一约束、过期清理、双向好友对与确定性行 ID、拉黑与 `ListFriends` 的 `blockedByMe`、搜索账号精确优先/昵称模糊过滤（排除自身/封禁/软删除/双向拉黑）、事务内好友申请+outbox 原子提交与回滚。集成测试读取 `FIM_TEST_MYSQL_DSN`，未设置时 SKIP；使用独立测试库（如 `fim_accept_test`）执行，不指向在线业务库。2026-12-18 在 WSL MySQL 8.4 上执行 `go test -tags=integration -race -p 1 -count=1 ./test/integration/user`，6 个用例全部 PASS；同一 DSN 下 `./test/integration/...` 的 auth/conversation/gateway/group/user 均 PASS，`TestOutboxRelayRealKafkaBroker` 因未设置 `FIM_TEST_KAFKA_BROKERS` SKIP。
 - 前端组件/store 单测：`web/tests/unit/social.spec.ts` 覆盖 contact/group store 与实时事件；`web/tests/unit/socialComponents.spec.ts`（7 例）覆盖联系人“我发出的申请”展示与撤回、删除好友/拉黑二次确认、群成员 owner/admin/user 菜单可见性、踢人/退群/解散二次确认、50004/50009/50010/50008 错误文案；`web/tests/unit/error.spec.ts` 校验上述错误码映射。
 - 出口 E2E（Playwright + `mockBackend.ts`，2026-12-18 执行 `pnpm exec playwright test`：14 passed，1 skipped）：`web/e2e/social.spec.ts` 覆盖联系人搜索、建群公告/申请审批及拉黑刷新后取消拉黑恢复好友；`web/e2e/socialFlows.spec.ts` 使用多个独立浏览器上下文共享同一 mock 后端，覆盖好友链路（搜索用户→发送申请→撤回→重新申请→对方同意→presence 上线/下线/再上线→单聊双向收发）与群链路（建群→邀请→搜索并申请→审批入群→禁言→踢人→成员退群→群主解散）。
-- 真实后端社交 E2E：**当前未验证**。`web/e2e/realBackend.spec.ts` 仍只覆盖 M2 聊天链路且未设置 `FIM_E2E_REAL=1` 时跳过；本轮未启动真实 systemd 栈执行 M3 好友/群聊双浏览器真实链路。`docs/cli.md` 已包含 `fim config check` 对 conversation/group 的支持及可复制示例。
+- 真实后端社交 E2E：好友双浏览器完整链路（申请→同意→presence→单聊）仍未在真实栈逐项复测；本轮已在真实 systemd 栈验证“注册→资料/头像→通过 REST 建群后前端进入群聊→群消息双向送达”，见 `web/e2e/realAuthGroup.spec.ts`（设置 `FIM_E2E_REAL=1` 后可复跑）。`docs/cli.md` 已包含 `fim config check` 对 conversation/group 的支持及可复制示例。
 
 ## M4 文件服务、富媒体与通话测试（spec4-1 / spec4-2 / spec4-3）
 
@@ -68,6 +68,16 @@
 - 错误码覆盖：60001/60002/60004 在前端 `utils/error.ts` 与 `media/uploader.ts` 单测及 mock 上传校验覆盖；60003 覆盖文件查询/删除越权路径；20003 覆盖删除被引用文件与富媒体文件归属校验；90001 覆盖网关上传限流；10001/10002 覆盖严格字段、msgType 6–8 直发拒绝、上传参数与大小限制；80001 覆盖 `/call/ice` 配置缺失与网络错误映射。
 - 真实环境 E2E（2026-12-18 实测）：MinIO 与 coturn 部署在 D 盘并由 systemd 托管（`fim-minio`/`fim-coturn`/`fim-file`），通过 Vite 代理连接真实网关执行 `FIM_E2E_REAL=1 FIM_DEV_BACKEND=http://127.0.0.1:8888 pnpm exec playwright test e2e/realBackend.spec.ts e2e/realRichMedia.spec.ts`：M2 双浏览器用例 1 passed；`e2e/realRichMedia.spec.ts` 2 passed，覆盖真实文件服务+MinIO 的图片/文本文件/语音上传与引用回复，以及真实网关/Redis 信令/`/call/ice` 下的 1v1 视频通话与 msgType=8 通话记录落库推送。用例中 `RTCPeerConnection` 与 `MediaRecorder` 为浏览器 fake 实现（真实媒体流与公网 TURN 跨 NAT 中继 E2 未验证）；`GET /api/v1/call/ice` 返回本地 `stun/turn:127.0.0.1:3478` 及 HMAC 凭据。集成测试 `test/integration/conversation/rich_media_integration_test.go` 依赖 `FIM_TEST_MYSQL_DSN`，未设置时 SKIP。
 - `golangci-lint`（version 2.16.0，WSL `/mnt/d/devtools/go/bin/golangci-lint`）已接入 `python scripts/ci.py quality`，Windows 下自动回退到 WSL 中已安装的二进制；检查项包含 gofmt/vet/build/单测与 `.golangci.yml`。
+
+## M4 微信对标与数据库治理测试（spec4-4 / spec4-5 / spec4-6）
+
+- 前端单测：`web/tests/unit/authProfile.spec.ts`（6 例）覆盖 auth store 注册自动登录与资料持久化、头像缓存单飞/空头像缓存回退/失效重取、`UserAvatar` 首字占位→签名 URL 渲染与群头像占位不请求接口；`web/e2e/mockBackend.ts` 增加 `/auth/register` 与 `/users/{id}/avatar`（无头像返回空视图、有头像返回 mock 签名 URL）。
+- 前端 E2E（mock 后端）：`web/e2e/authProfile.spec.ts`（3 例）覆盖注册校验/重复账号/自动登录、资料弹窗改昵称签名性别、上传头像后重开弹窗显示 `<img>`、退出登录回登录页、通讯录资料卡与“发消息”回到聊天布局；既有 `socialFlows`/`social`/`realtime`/`richMedia` 用例同步适配图标按钮（置顶状态改用 `aria-label` 断言）后保持通过。
+- 前端 E2E（真实后端）：`web/e2e/realAuthGroup.spec.ts`（设置 `FIM_E2E_REAL=1`）2 例，2026-12-18 实测 2 passed：① UI 注册新账号→自动登录 WS 已连接→修改昵称/签名→上传真实 PNG 头像→刷新后经 `GET /users/{id}/avatar`（真实 gateway+file+MinIO）显示头像；② REST 注册双账号并由真实 `fim-group` 建群，前端群列表出现真实群名（修复 ChatView/ConversationList 用 `groupStore.allGroups` 按 `conversationId` 补全标题），进入群聊后消息经真实网关/Kafka/conversation 双向送达。
+- 后端单测：`test/unit/gateway/media_files_test.go: TestGatewayGetUserAvatar` 覆盖头像接口正常返回、文件上传者不符/分类不符统一 `FileNotFound`、无头像跳过文件 RPC、非法用户 ID、文件服务未接入错误；`test/unit/conversation/group_test.go` 增加群会话 `LastMessageAt` 非零回归断言（修复真实 MySQL 严格模式拒绝 `0000-00-00` 导致建群内部错误）。
+- 数据库基线核验：`deploy/sql/10_auth.sql`～`50_file.sql` 修复 outbox 尾逗号并统一五库 outbox 结构与 `idx_claim/idx_published`；新增 `60_log_system.sql`（`log_event`、`operation_audit`、`sys_admin`、`sys_config`、`sys_announcement`、`stat_daily`）；`message` 新增 `file_ref_id` STORED 生成列与 `idx_file_ref`，`group_member` 新增 `idx_group_role_joined`。2026-12-18 将基线替换 schema 为 `fim_verify_*` 在隔离 MySQL 8.4 完整导入验证通过（7 个临时库共 25 张表）后删除，未改动在线业务库。
+- 真实环境配置：`fim-group` 二进制已构建并由 systemd 托管，zRPC 端口由与 Kafka controller 冲突的 9093 调整为 9094（`configs/group.yaml`、`configs/gateway.yaml`、`configs/conversation.yaml`、README 同步），`/etc/fim/group.yaml`、`/etc/fim/group.env` 已部署；真实前端代理 `FIM_DEV_BACKEND=http://127.0.0.1:8888` 下完成 1366×850 截图核验（`build/ui-check/01-login.png`～`07-profile.png`，浏览器控制台无 error）。
+- 文档产出：`docs/spec4-4-前端微信对标与账号资料完善.md`、`docs/spec4-5-数据库基线与核心表结构治理.md`、`docs/spec4-6-账号资料群组与审计系统表设计.md`（均为 `git add -f` 跟踪，因为 `.gitignore` 忽略 `/docs/*`）。
 
 ## M2 压力测试与真实后端验证
 

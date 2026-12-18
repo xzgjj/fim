@@ -1,0 +1,146 @@
+# spec4-4 前端微信对标重构、账号资料与群聊体验完善（M4 / fim-web）
+
+> 上游：M4；联动：spec1-1（注册/登录接口）、spec1-2（用户资料）、spec3-1/3-2/3-3（联系人与群组）、spec4-1（文件上传/头像访问）、spec2-3（聊天核心）、spec4-5/4-6（数据库基线配套）
+> 版本：v1.0｜状态：已实现并实测｜更新：2026-12-18
+> 依据：用户 2026-12-18 微信桌面端对标要求及三张参考截图（账号与左侧切换、联系人与群聊、输入区图标化布局）；`docs/fim架构设计.md` §5、`docs/数据库审查/00-数据库设计审查总报告.md`。指标参数均来自 `web/src/config/runtime.ts` 或服务端返回值，未写死不可推导数值。
+
+## 1.1 功能描述与示例
+
+本轮目标是把 fim-web 从“功能可用”提升为“结构清晰、可注册、有账号资料、与微信桌面端一致”的 IM 客户端，同时补齐群组真实可用链路。背景中性色保留 `#f5f6f8` / `#f7f7f7` / `#ffffff`，强调色采用微信绿 `#07c160`，自己消息气泡 `#95ec69`，左侧 rail `#2e2e2e`。
+
+### 整体布局：左侧 rail + 中栏列表 + 右栏内容
+
+| 区域 | 宽度/位置 | 职责与微信对标点 |
+| --- | --- | --- |
+| 左侧 rail（`AppNav.vue`） | 固定 64px 深色栏 | 顶部个人头像（点击打开资料弹窗）；聊天/通讯录/群组三个图标入口，底部设置；未读与好友申请角标；当前路由高亮。 |
+| 中栏列表（会话列表/联系人列表/群列表） | 300px 浅灰面板 | 顶部搜索与“+”（发起群聊）；头像、名称、时间/摘要/未读/置顶；“好友 / 新的朋友 / 搜索用户”与“我创建的群 / 我加入的群”使用横向 tabs。 |
+| 右栏主内容 | 自适应 | 聊天主界面、联系人资料卡、群资料卡；无选中时显示带图标插画的空状态。 |
+
+```text
+┌──────┬──────────────────┬─────────────────────────────────────────┐
+│ 头像 │ 搜索框        +  │ 会话标题          通话/视频/置顶/群管理 │
+│ 聊天 │ ● 会话A   12:30  │ ─────────────────────────────────────── │
+│ 通讯 │   会话B   11:02  │  [头像] 对方气泡（白）                  │
+│ 群组 │                  │                  自己气泡（绿）[头像]     │
+│ 设置 │                  │ ─────────────────────────────────────── │
+│      │ 连接状态条       │ [表情][图片][文件][语音][视频]          │
+│      │                  │ 输入区                           [发送] │
+└──────┴──────────────────┴─────────────────────────────────────────┘
+```
+
+**流程**：登录/注册成功 → 进入 `/chat`（rail 默认选中聊天）→ 点击会话进入聊天；点击 rail 通讯录进入 `/contacts` 打开联系人资料卡并可直接“发消息”；点击 rail 群组进入 `/groups` 查看群资料、进入群聊或管理群；点击左上角头像打开资料弹窗修改昵称/签名/性别、上传头像或退出登录。
+
+### 登录与注册（补齐注册）
+
+登录页采用左品牌面板 + 右表单面板（窗口 ≤820px 隐藏品牌面板）。页签“登录 / 注册”通过 `auth-tab-login` / `auth-tab-register` 切换。
+
+- 注册字段：账号（6–32 位 `[A-Za-z0-9_.%@-]`）、昵称（1–20 字符）、密码（8–64 位）、确认密码；前端校验失败直接展示在 `login-error`，不发起请求。
+- 注册成功后使用同一 `deviceId` 自动登录并进入聊天页，会话持久化到 localStorage；重复账号显示后端错误码映射文案（如“该账号已被注册”）。
+- 保留既有 E2E 契约：`login-account` / `login-password` / `login-submit` / `login-error` 与 placeholder `请输入账号` / `请输入密码`。
+
+```ts
+// src/stores/auth.ts（节选）
+async register(account: string, password: string, nickname: string): Promise<void> {
+  await authApi.register(account, password, nickname, this.deviceId);
+  await this.login(account, password); // 注册后自动登录
+}
+```
+
+### 账号资料与头像
+
+- 新增通用 `UserAvatar.vue`：有头像文件时通过 `GET /api/v1/users/{id}/avatar` 换取短期签名 URL（`avatar/avatarCache.ts` 单飞 + 过期前 30 秒刷新 + 失败回退缓存），无头像时显示昵称首字；群头像带 `group` 标记使用“群”字占位且不请求用户头像接口。
+- 新增 `ProfileDialog.vue`（由 `composables/profileDialog.ts` 单例状态控制）：展示账号（只读）、昵称、签名、性别、当前头像；支持本地选择图片（PNG/JPEG/WebP，≤5MB）上传为头像、保存资料后同步 `auth.setUser()` 并持久化、退出登录清空会话回 `/login`。
+- 头像上传走既有 `POST /api/v1/files/upload?category=1`，再 `PUT /api/v1/users/me {avatarFileId}`；服务端以 `uploader_id == user_id && category == 1` 二次校验，防止把他人图片或非图片文件设为自己的头像。
+
+### 会话列表与聊天布局
+
+- 会话列表显示头像、名称（单聊昵称/账号，群聊群名，缺失时才回退“会话 {id}”）、时间、预览、未读数、置顶图标与“置顶”标签；顶部搜索按名称与预览过滤；`+` 跳转 `/groups?create=1` 自动打开建群弹窗。
+- 聊天标题栏：标题 + 语音通话/视频通话/置顶/群管理图标按钮（均保留原有 `data-testid`，置顶按钮以动态 `aria-label` 表达“置顶会话/取消置顶”）；群聊标题由 `groupStore.allGroups` 按 `conversationId` 补全真实群名，页面刷新后也会补拉群列表。
+- 消息区：左侧对方白色气泡 + 头像，右侧自己绿色气泡 + 头像；群聊在气泡上方显示发送者昵称（`senderMap`）；保留引用条、已读、回复、撤回、失败重发、富媒体与通话记录组件契约。
+- 输入区（`Composer.vue`）：顶部为 SVG 图标工具条（表情、图片、文件、语音、视频），选中态高亮并带 hover/active 动效；表情面板为网格选择；下方为回复条、无边框 textarea、字数/错误提示与右下角图标+“发送”按钮；所有 `composer-*` testid 不变。
+
+### 联系人与群组
+
+- 联系人页三栏：左 rail + 中栏（好友/新的朋友/搜索用户 tabs，好友行包含头像、在线点、备注与操作按钮）+ 右栏联系人资料卡（大头像、昵称、账号、签名、在线状态、发消息/删除/拉黑）。保留旧测试依赖的 dropdown 文案与 tabs 角色。
+- 群组页三栏：左 rail + 中栏（群搜索、建群按钮、我创建的群/我加入的群 tabs、群行角色标签与进入/管理按钮）+ 右栏群资料卡（群头像、群名、群号、人数、角色、公告入口、进入群聊）。保留 `group-search-input`、`group-item`、`manage-group`、`create-group*`、`apply-join-group` 等全部既有 testid；支持 `/groups?create=1` 打开建群弹窗。
+- 真实环境补齐 `fim-group` systemd 服务与二进制，并把群组 RPC 端口从与 Kafka controller 冲突的 9093 调整为 9094（`configs/group.yaml`、`gateway.yaml`、`conversation.yaml`、README 同步）。
+
+### 1.2 架构
+
+```text
+web/src
+├─ api/{auth,user,...}.ts          统一 JSON 信封、错误码抛 ApiError
+├─ stores/auth.ts                  登录/注册/自动登录/资料持久化
+├─ avatar/avatarCache.ts           头像签名 URL 缓存（单飞、过期、失效）
+├─ composables/profileDialog.ts    资料弹窗全局开关
+├─ components/
+│  ├─ BaseIcon.vue  UserAvatar.vue  ProfileDialog.vue
+│  ├─ AppNav.vue     ConversationList.vue
+│  ├─ MessageList.vue MessageItem.vue  Composer.vue
+│  └─ （媒体/通话/群管理组件保持原边界）
+└─ views/{LoginView,ChatView,ContactsView,GroupsView}.vue
+```
+
+模块边界：API 层只做 HTTP 与类型转换；store 只维护会话/领域状态；视图通过 store 与组件 props/emits 交互；头像访问统一收口到 `avatarCache`，组件不直接拼 URL；错误统一由 `utils/error.ts` 将错误码映射为中文文案，页面只展示不重复判断协议细节。
+
+### 1.3 接口设计
+
+统一响应信封 `{code,message,data}`；非 0 由前端 `ApiError(code,message)` 抛出。本轮新增/依赖接口：
+
+| 方法与路径 | 请求 | 响应 data | 错误 |
+| --- | --- | --- | --- |
+| `POST /api/v1/auth/register` | `{account,password,nickname}` | `{userId}` | 10001 参数非法；30001 账号已存在（错误码以 `pkg/errno` 为准） |
+| `POST /api/v1/auth/login` | `{account,password,deviceId,deviceName}` + Header `X-Device-Id` | `{accessToken,refreshToken,expiresIn,user}` | 10001/10002/30002 等既有认证错误 |
+| `GET /api/v1/users/{id}/avatar` | Header `Authorization` | `{fileId,url,expiresAt}`；无头像时为 `{fileId:0,url:"",expiresAt:0}` | 10001 ID 非法；30001 用户不存在；60002 文件不存在（含归属/分类校验失败）；80001 文件服务不可用 |
+| `PUT /api/v1/users/me` | `{nickname?,signature?,avatarFileId?,gender?}` | 用户视图 | 既有用户资料错误 |
+| `POST /api/v1/files/upload?category=1` | multipart `file` | `{fileId,name,size,mime,category,url,expiresAt}` | 既有上传错误 60001/60002/60004/90001 |
+
+头像访问规则（`app/gateway/server/handlers_user.go: handleGetUserAvatar`）：调用方必须已认证；按路径取目标用户 → 若 `avatarFileId<=0` 直接返回空视图（不访问文件服务）→ 以**目标用户身份**调用 `file.GetFile` 做文件权限判定 → 再校验 `UploaderID == 目标用户` 且 `Category == 1`，不满足统一返回 `FileNotFound` 避免泄露文件存在性。
+
+### 1.4 核心逻辑骨架
+
+```ts
+// 头像解析（src/avatar/avatarCache.ts）
+resolveAvatarUrl(userId, force = false):
+  缓存命中且未临近过期 → 返回 cached.url || null
+  同一 userId 已有 in-flight 请求 → 复用 Promise
+  GET /users/{userId}/avatar
+    url 为空 → 缓存空结果，返回 null
+    否则缓存 {url, expiresAt} 并返回 url
+  请求失败 → 返回旧缓存 url 或 null（不打断页面渲染）
+
+// 建群入口（ChatView → GroupsView）
+点击会话栏“+” → router.push("/groups?create=1")
+GroupsView onMounted: route.query.create === "1" → 打开 createDialog
+创建成功 → 刷新我创建的群/我加入的群，资料卡展示新群
+```
+
+### 1.5 红线
+
+- 不引入假按钮：所有 rail 图标、头像入口、工具条图标、群管理操作均连接到真实交互；禁用态明确置灰。
+- 不使用明文密码/令牌落日志；不把签名头像 URL 持久化到 localStorage。
+- 既有 E2E 依赖的 testid、placeholder、tabs 文案与关键动作路径保持兼容；视觉样式调整不得吞掉可访问名称。
+- 背景中性色与既有页面基础色保持一致，只做布局与组件细化。
+
+### 1.6 配置与部署
+
+| 项 | 说明 |
+| --- | --- |
+| 前端开发代理 | `FIM_DEV_BACKEND=http://127.0.0.1:8888`，Vite 监听 `127.0.0.1:5173` |
+| 真实服务 | `fim-auth`(9090)、`fim-user`(9091)、`fim-group`(**9094**)、`fim-conversation`(9095)、`fim-file`(9096)、`fim-gateway`(8888)，MinIO 9000、coturn 3478、Kafka 9092/9093 |
+| 头像文件约束 | 图片 PNG/JPEG/WebP，单文件 ≤5MB（`runtime.ts`/网关上传限制），`category=1` |
+| 构建 | 仅保留 `build/` 目录；前端产物 `build/web/` |
+
+### 1.7 验收
+
+| 编号 | 验收点 | 测试证据 |
+| --- | --- | --- |
+| A-01 | 注册校验、重复账号提示、注册后自动登录并持久化 | `web/tests/unit/authProfile.spec.ts`（store 注册单测）、`web/e2e/authProfile.spec.ts`（browser mock 3 例） |
+| A-02 | 资料弹窗修改昵称/签名/性别、上传头像、退出登录 | `web/e2e/authProfile.spec.ts`；真实环境 `web/e2e/realAuthGroup.spec.ts` 注册→改资料→上传头像→刷新后 `avatar-img` 可见 |
+| A-03 | 头像缓存单飞、空头像与失败回退、群头像占位 | `web/tests/unit/authProfile.spec.ts`（6 例） |
+| A-04 | rail/会话/聊天三栏布局、联系人资料卡、群资料卡与旧流程兼容 | `web/e2e/authProfile.spec.ts`、`web/e2e/socialFlows.spec.ts`、`web/e2e/social.spec.ts`、`web/e2e/realtime.spec.ts`、`web/e2e/richMedia.spec.ts`（mock 全套） |
+| A-05 | 真实群组创建、进入群聊并双向收发 | `web/e2e/realAuthGroup.spec.ts`（真实 systemd 栈，2026-12-18 2 passed） |
+| A-06 | 真实头像接口鉴权单测 | `test/unit/gateway/media_files_test.go: TestGatewayGetUserAvatar` |
+| A-07 | 真实视觉与截图核验 | 1366×850 截图 `build/ui-check/01-login.png`～`07-profile.png`，对照用户三张微信参考图检查 rail、列表、绿色气泡、图标工具条、联系人与群资料卡；页面无 console error |
+
+错误路径说明：注册页参数校验展示中文错误；接口错误经 `errorMessage(code,msg)` 映射；头像接口对无权限/非头像文件统一按 `FileNotFound` 返回；头像上传/保存失败在资料弹窗内展示 `profile-error` 且不关闭弹窗；群列表加载失败在页面显示统一错误横幅并提供重试入口。

@@ -28,7 +28,7 @@
 
 ## 插件管理
 
-无 CLI 插件命令。服务为独立 Go 二进制 + systemd 单元（`deploy/systemd/fim-*.service`），前端为 SPA；M4 新增 `fim-file` 单元，先执行 `deploy/sql/50_file.sql`；新增插件须同步本文件并附单测。
+无 CLI 插件。服务为 Go 二进制 + systemd 单元（`deploy/systemd/fim-*.service`），前端为 SPA；SQL 基线 00～60 由 `setup.sh` 导入，`start.sh` 构建 `fim-file`；新增插件须同步本文件并附单测。
 
 ## 权限控制
 
