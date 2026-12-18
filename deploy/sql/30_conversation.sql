@@ -45,25 +45,31 @@ CREATE TABLE IF NOT EXISTS message (
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   recalled_at DATETIME(3) NULL DEFAULT NULL,
+  -- 文件引用冗余列（spec4-5/4-6）：供文件访问校验与引用检查走索引，避免全表 JSON_EXTRACT
+  file_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS (
+    CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.fileId')) AS UNSIGNED)
+  ) STORED,
   PRIMARY KEY (id),
   UNIQUE KEY uk_conv_seq (conversation_id, seq),
   UNIQUE KEY uk_sender_client (sender_id, client_msg_id),
-  KEY idx_conv_seq (conversation_id, seq)
+  KEY idx_file_ref (file_ref_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 统一事务性 outbox（五库同构，见 spec4-5）
 CREATE TABLE IF NOT EXISTS outbox_event (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  event_id VARCHAR(36) NOT NULL,
-  topic VARCHAR(128) NOT NULL,
-  msg_key VARCHAR(128) NOT NULL DEFAULT '',
-  payload JSON NOT NULL,
-  status TINYINT NOT NULL DEFAULT 0 COMMENT '0=pending 1=published 2=failed 3=dlq_sent',
-  retry_count INT NOT NULL DEFAULT 0,
-  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  published_at DATETIME(3) NULL DEFAULT NULL,
-  next_retry_at DATETIME(3) NULL DEFAULT NULL COMMENT '下次可重试时间',
-  locked_until DATETIME(3) NULL DEFAULT NULL COMMENT '认领租约到期时间'
+  id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  event_id      VARCHAR(36)     NOT NULL,
+  topic         VARCHAR(128)    NOT NULL,
+  msg_key       VARCHAR(128)    NOT NULL DEFAULT '',
+  payload       JSON            NOT NULL,
+  status        TINYINT         NOT NULL DEFAULT 0 COMMENT '0=pending 1=published 2=failed 3=dlq_sent',
+  retry_count   INT             NOT NULL DEFAULT 0,
+  created_at    DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  published_at  DATETIME(3)     NULL DEFAULT NULL,
+  next_retry_at DATETIME(3)     NULL DEFAULT NULL COMMENT '下次可重试时间',
+  locked_until  DATETIME(3)     NULL DEFAULT NULL COMMENT '认领租约到期时间',
   PRIMARY KEY (id),
   UNIQUE KEY uk_event_id (event_id),
-  KEY idx_status_created (status, created_at)
+  KEY idx_claim (status, next_retry_at, id),
+  KEY idx_published (published_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
