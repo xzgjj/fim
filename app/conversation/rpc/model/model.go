@@ -10,6 +10,10 @@ import (
 	"fim/pkg/outbox"
 )
 
+// RecalledContentJSON is the placeholder persisted in message.content after a
+// recall so the original body is not retained in plaintext.
+const RecalledContentJSON = "{}"
+
 // Conversation types (conversation.type).
 const (
 	TypeSingle int8 = 1

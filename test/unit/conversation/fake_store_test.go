@@ -306,6 +306,7 @@ func (s *memStore) MarkMessageRecalled(_ context.Context, id uint64, at time.Tim
 	}
 	t := at
 	m.Status, m.RecalledAt, m.UpdatedAt = model.MessageRecalled, &t, at
+	m.Content = []byte(model.RecalledContentJSON)
 	return nil
 }
 

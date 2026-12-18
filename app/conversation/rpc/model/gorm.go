@@ -296,10 +296,16 @@ func (s *GormStore) FindByClientMsgID(ctx context.Context, senderID uint64, clie
 	return &m, nil
 }
 
-// MarkMessageRecalled flips status=1 and records recalled_at.
+// MarkMessageRecalled flips status=1, records recalled_at and replaces the
+// body with an empty JSON object so recalled content is not retained.
 func (s *GormStore) MarkMessageRecalled(ctx context.Context, id uint64, at time.Time) error {
 	return translate(s.db.WithContext(ctx).Model(&Message{}).Where("id = ?", id).
-		Updates(map[string]any{"status": MessageRecalled, "recalled_at": at, "updated_at": at}).Error)
+		Updates(map[string]any{
+			"status":      MessageRecalled,
+			"recalled_at": at,
+			"updated_at":  at,
+			"content":     []byte(RecalledContentJSON),
+		}).Error)
 }
 
 // ListMessagesBefore returns up to limit messages with seq < beforeSeq

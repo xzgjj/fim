@@ -270,6 +270,7 @@ func TestRecallMessage(t *testing.T) {
 	require(t, resp.MessageID == sent.MessageID && resp.ConversationID == 10 && resp.OperatorID == 1 && resp.RecalledAt != 0, "unexpected recall resp %+v", resp)
 	orig, _ := st.GetMessage(ctx, uint64(sent.MessageID))
 	require(t, orig.Status == model.MessageRecalled && orig.RecalledAt != nil, "original not marked recalled: %+v", orig)
+	require(t, string(orig.Content) == model.RecalledContentJSON, "recalled content=%q want placeholder", string(orig.Content))
 	tip, err := svc.GetMessage(ctx, &convpb.GetMessageReq{UserID: 2, MessageID: int64(st.convs[10].LastMessageID)})
 	noErr(t, err, "tip missing")
 	require(t, tip.Message.MsgType == 6 && tip.Message.Seq == 2, "bad tip: %+v", tip.Message)
