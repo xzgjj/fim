@@ -150,6 +150,13 @@ func (s *GormStore) LogoutSessionWithEvent(ctx context.Context, userID uint64, d
 func (s *GormStore) SetAccountStatusWithEvent(ctx context.Context, userID uint64, status int8, now time.Time, ev outbox.Event) ([]uint64, error) {
 	var ids []uint64
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Model(&Account{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return ErrNotFound
+		}
 		if err := tx.Model(&Account{}).Where("user_id = ?", userID).
 			Updates(map[string]any{"status": status, "updated_at": now}).Error; err != nil {
 			return err

@@ -206,21 +206,13 @@ func (s *GormSocialStore) InsertFriendPair(ctx context.Context, a, b uint64, now
 	rows := []UserFriend{{UserID: a, FriendID: b, CreatedAt: now}, {UserID: b, FriendID: a, CreatedAt: now}}
 	for i := range rows {
 		err := s.db.WithContext(ctx).Exec(
-			"INSERT IGNORE INTO user_friend (id, user_id, friend_id, alias, created_at) VALUES (?, ?, ?, '', ?)",
-			friendRowID(a, b, i), rows[i].UserID, rows[i].FriendID, now).Error
+			"INSERT IGNORE INTO user_friend (user_id, friend_id, alias, created_at) VALUES (?, ?, '', ?)",
+			rows[i].UserID, rows[i].FriendID, now).Error
 		if err != nil {
 			return translate(err)
 		}
 	}
 	return nil
-}
-
-// friendRowID derives a deterministic non-zero id for each direction of a pair.
-func friendRowID(a, b uint64, direction int) uint64 {
-	if direction == 1 {
-		a, b = b, a
-	}
-	return a*1_000_000_007 + b
 }
 
 // IsFriend reports whether both (or at least one) direction rows exist. A
@@ -274,12 +266,10 @@ func (s *GormSocialStore) HasBlockEither(ctx context.Context, a, b uint64) (bool
 // CreateBlock inserts a block row; returns true when a new row was written.
 func (s *GormSocialStore) CreateBlock(ctx context.Context, uid, target uint64, now time.Time) (bool, error) {
 	res := s.db.WithContext(ctx).Exec(
-		"INSERT IGNORE INTO user_block (id, user_id, blocked_user_id, created_at) VALUES (?, ?, ?, ?)",
-		blockRowID(uid, target), uid, target, now)
+		"INSERT IGNORE INTO user_block (user_id, blocked_user_id, created_at) VALUES (?, ?, ?)",
+		uid, target, now)
 	return res.RowsAffected > 0, translate(res.Error)
 }
-
-func blockRowID(uid, target uint64) uint64 { return uid*1_000_000_009 + target }
 
 // DeleteBlock removes a block row; returns true when a row existed.
 func (s *GormSocialStore) DeleteBlock(ctx context.Context, uid, target uint64) (bool, error) {
