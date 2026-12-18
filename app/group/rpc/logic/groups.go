@@ -344,13 +344,9 @@ func (s *Service) DisbandGroup(ctx context.Context, req *groupb.DisbandGroupReq)
 		if err := tx.SetGroupStatus(ctx, info.ID, model.GroupDisbanded, "", s.o.Now()); err != nil {
 			return err
 		}
-		var memberIDs []int64
-		if info.MemberCount <= int32(s.o.Limits.BroadcastThreshold) {
-			var err error
-			memberIDs, err = tx.ListMemberIDs(ctx, info.ID)
-			if err != nil {
-				return err
-			}
+		memberIDs, err := s.broadcastMemberIDs(ctx, tx, info)
+		if err != nil {
+			return err
 		}
 		return s.emit(ctx, tx, EventDisbanded, info, map[string]any{"operatorId": req.OperatorID}, memberIDs)
 	})

@@ -178,13 +178,9 @@ func (s *Service) acceptJoin(ctx context.Context, tx model.Store, info *model.Gr
 	if !added {
 		return nil
 	}
-	var memberIDs []int64
-	if info.MemberCount <= int32(s.o.Limits.BroadcastThreshold) {
-		var err error
-		memberIDs, err = tx.ListMemberIDs(ctx, info.ID)
-		if err != nil {
-			return err
-		}
+	memberIDs, err := s.broadcastMemberIDs(ctx, tx, info)
+	if err != nil {
+		return err
 	}
 	return s.emit(ctx, tx, EventMemberJoined, info, map[string]any{
 		"operatorId": operatorID, "targetId": int64(row.UserID),

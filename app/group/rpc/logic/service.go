@@ -250,6 +250,16 @@ func (s *Service) viewerDTO(ctx context.Context, st model.Store, info *model.Gro
 	return s.groupDTO(info, role, muteUntil)
 }
 
+// broadcastMemberIDs returns all member ids only for groups within the
+// broadcast threshold; larger groups rely on event-driven fan-out instead of
+// loading the full member list.
+func (s *Service) broadcastMemberIDs(ctx context.Context, st model.Store, info *model.GroupInfo) ([]int64, error) {
+	if info.MemberCount > int32(s.o.Limits.BroadcastThreshold) {
+		return nil, nil
+	}
+	return st.ListMemberIDs(ctx, info.ID)
+}
+
 // emit delegates event construction; member lists are passed only when already
 // loaded for small groups (callers pre-check BroadcastThreshold).
 func (s *Service) emit(ctx context.Context, st model.Store, eventType string, info *model.GroupInfo, payload map[string]any, memberIDs []int64) error {
