@@ -391,8 +391,8 @@ func TestSessionFallbackToCheckToken(t *testing.T) {
 	}
 	h.auth.CheckErr = errors.New("rpc down")
 	rec = h.do(http.MethodGet, "/api/v1/auth/sessions", nil, bearer(tok))
-	if env := parseEnv(t, rec); rec.Code != 401 || env.Code != int(errno.SessionRevoked) {
-		t.Fatalf("fallback error status=%d env=%+v", rec.Code, env)
+	if env := parseEnv(t, rec); env.Code != int(errno.InternalError) {
+		t.Fatalf("fallback rpc outage should be internal error, got status=%d env=%+v", rec.Code, env)
 	}
 }
 

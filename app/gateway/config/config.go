@@ -191,6 +191,9 @@ func (c *Config) checkWS() []string {
 	if c.WS.HeartbeatInterval <= 0 || c.WS.PongTimeout <= 0 || c.WS.ConnTTL <= c.WS.HeartbeatInterval {
 		problems = append(problems, "ws heartbeat/pong/connTTL constraints violated (connTTL > heartbeatInterval)")
 	}
+	if c.WS.PongTimeout > c.WS.ConnTTL {
+		problems = append(problems, "ws pongTimeout must not exceed connTTL")
+	}
 	if c.WS.MaxFrameBytes <= 0 || c.WS.MaxConnsPerUser <= 0 || c.WS.SendBufferSize <= 0 {
 		problems = append(problems, "ws frame/conn/buffer limits must be positive")
 	}
@@ -203,10 +206,20 @@ func (c *Config) checkWS() []string {
 	return problems
 }
 
+func checkKafkaConsumer(kc KafkaConsumerConfig) []string {
+	if kc.Group == "" || kc.Batch <= 0 || kc.Retry < 0 || kc.Timeout <= 0 {
+		return []string{"kafka consumer group/batch/retry/timeout are required"}
+	}
+	return nil
+}
+
 func (c *Config) checkPush() []string {
 	var problems []string
 	if len(c.ConversationRPC.Endpoints) == 0 {
 		problems = append(problems, "conversation rpc endpoints are required")
+	}
+	if len(c.GroupRPC.Endpoints) == 0 {
+		problems = append(problems, "group rpc endpoints are required")
 	}
 	if c.GatewayRPC.ListenOn == "" || c.GatewayRPC.Timeout <= 0 {
 		problems = append(problems, "gateway rpc listenOn and timeout are required")
@@ -214,10 +227,7 @@ func (c *Config) checkPush() []string {
 	if len(c.Kafka.Brokers) == 0 || len(c.Kafka.Topics) == 0 || c.Kafka.DLQTopic == "" {
 		problems = append(problems, "kafka brokers/topics/dlqTopic are required")
 	}
-	kc := c.Kafka.Consumer
-	if kc.Group == "" || kc.Batch <= 0 || kc.Retry < 0 || kc.Timeout <= 0 {
-		problems = append(problems, "kafka consumer group/batch/retry/timeout are required")
-	}
+	problems = append(problems, checkKafkaConsumer(c.Kafka.Consumer)...)
 	if c.Push.DedupTTL <= 0 || c.Push.ScanCount <= 0 {
 		problems = append(problems, "push dedupTTL and scanCount must be positive")
 	}

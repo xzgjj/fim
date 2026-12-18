@@ -204,7 +204,7 @@ func runHealth(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stderr, "health: decode response: %v\n", err)
 		return ExitError
 	}
-	if resp.StatusCode != http.StatusOK || (env.Code != 0 && env.Status != "ok") {
+	if resp.StatusCode != http.StatusOK || env.Code != 0 || (env.Status != "" && env.Status != "ok") {
 		_, _ = fmt.Fprintf(stderr, "health: status=%d code=%d status=%q\n", resp.StatusCode, env.Code, env.Status)
 		return ExitError
 	}
