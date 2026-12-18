@@ -3,6 +3,30 @@ import unittest
 import ci
 
 
+class SqlBaselineValidationTests(unittest.TestCase):
+    def test_render_redirects_schemas_without_touching_business_names(self):
+        prefix = "fim_verify_ci_test_"
+        scripts = ci.render_sql_baseline(prefix)
+        self.assertEqual(
+            [name for name, _ in scripts],
+            list(ci.SQL_BASELINE_FILES),
+        )
+        joined = "\n".join(sql for _, sql in scripts)
+        self.assertNotIn("USE fim_auth;", joined)
+        self.assertIn(f"USE {prefix}auth;", joined)
+        self.assertIn("CREATE TABLE IF NOT EXISTS", joined)
+
+    def test_expected_tables_follow_use_statements(self):
+        scripts = [
+            ("a.sql", "USE fim_verify_auth;\nCREATE TABLE IF NOT EXISTS t1 (id INT);"),
+            ("b.sql", "USE fim_verify_user;\nCREATE TABLE IF NOT EXISTS `user` (id INT);\nCREATE TABLE t2 (id INT);"),
+        ]
+        self.assertEqual(
+            ci.expected_baseline_tables(scripts),
+            ["fim_verify_auth.t1", "fim_verify_user.t2", "fim_verify_user.user"],
+        )
+
+
 class TrackedDocsTests(unittest.TestCase):
     def test_docs_gate_uses_versioned_markdown_only(self):
         files = ci.tracked_doc_files()

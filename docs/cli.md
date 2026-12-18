@@ -1,6 +1,6 @@
 # FIM CLI 文档
 
-入口：`fim`（`cmd/fim`）、`web/` pnpm 脚本、`scripts/ci.py`。退出码：0 成功、1 失败、2 用法错误。
+入口：`fim`、`web/` pnpm、`scripts/ci.py`；退出码 0 成功、1 失败、2 用法错误。
 
 ## 入口与命令列表
 
@@ -11,24 +11,25 @@
 | fim | `health` | 探测 `/healthz`：`--url`（默认 127.0.0.1:8888）、`--timeout 3s` |
 | web | `pnpm dev/build/preview` | 开发 5173、构建 `build/web`；`FIM_DEV_BACKEND` 覆盖代理 |
 | web | `pnpm typecheck/test:unit/test:e2e/check:budget` | 类型检查、Vitest、Playwright、预算 |
-| ci | `python scripts/ci.py <cmd>` | `all` 或 `web\|quality\|tests\|budget\|docs\|sync\|governance\|memory` 等；`--base <ref>` |
+| ci | `python scripts/ci.py <cmd>` | `all` 或 `web\|quality\|tests\|budget\|docs\|sync\|sql\|governance\|memory` 等；`--base <ref>` |
 
 ## 子命令语法
 
 - `fim config check -f configs/file.yaml --service file`：`Load→ApplyEnv→Check`；失败返回 1（stderr 不含密钥），缺路径或非法 `--service` 返回 2。
 - `fim health --url http://127.0.0.1:8888 --timeout 3s`：HTTP 200 且 `code=0`、`status` 空/`ok` 返回 0，否则 1。
-- `ci.py web`：`typecheck`（禁残留 `.js`）、`test:unit`、`build`、`check:budget`、`test:e2e`；`all` 另含 Go、文档与 diff 治理。
-- 对外契约：`/api/v1/files/upload`（multipart，category 优先）、`/api/v1/files/{id}`、`/api/v1/call/ice`、WS `call.*`；`msgType` 2–5 仅文件快照字段、6–8 禁直发；归档 `GET /api/v1/chat-files`、`GET|POST /api/v1/favorites`、`DELETE /api/v1/favorites/{id}`（缺失 40006）、`GET /api/v1/groups/{id}/avatar`；多端 `GET|DELETE /api/v1/auth/sessions[/{deviceId}]`。
+- `ci.py web`：`typecheck`、`test:unit`、`build`、`check:budget`、`test:e2e`；`all` 另含 Go、文档与 diff 治理。
+- `ci.py sql`：`deploy/sql/00~60` 重定向到临时 `fim_verify_ci_<pid>_*` 逐文件导入并核对表清单，最后删临时库；CI 用 `FIM_SQL_MYSQL_*`，本地回退 WSL `mysql -uroot`。
+- 对外契约：`/api/v1/files/upload`、`/api/v1/files/{id}`、`/api/v1/call/ice`、WS `call.*`；`msgType` 2–5 仅文件快照、6–8 禁直发；`GET /api/v1/chat-files`、`GET|POST /api/v1/favorites`、`DELETE /api/v1/favorites/{id}`、`GET /api/v1/groups/{id}/avatar`；多端 `GET|DELETE /api/v1/auth/sessions[/{deviceId}]`。
 
 ## Profile 与配置加载
 
 - Profile：`configs/{gateway,auth,user,conversation,file,group}.yaml`，`-f > FIM_CONFIG > 默认值`，敏感值仅走环境变量。
 - 环境变量（`FIM_` 前缀）：`DB_DSN`、`FILE_DB_DSN`、`GROUP_DB_DSN`、`REDIS_ADDR/PASSWORD`、`KAFKA_BROKERS`、`AUTH_JWT_PRIVATE_KEY`、`GATEWAY_JWT_PUBLIC_KEY`、`{USER,CONVERSATION,FILE,GROUP}_RPC_ENDPOINTS`、`OSS_ENDPOINT/ACCESS_KEY/SECRET_KEY`、`CALL_TURN_SECRET`、`GATEWAY_WS_INSTANCE_ID`、`LOG_LEVEL`；`TEST_MYSQL_DSN` 仅集成测试。
-- 前端数值唯一出口 `web/src/config/runtime.ts`：`默认值 < VITE_* < /config.json < window.__FIM_CONFIG__`。
+- 前端数值唯一出口 `web/src/config/runtime.ts`：`默认值<VITE_*</config.json<window.__FIM_CONFIG__`。
 
 ## 插件管理
 
-无 CLI 插件。服务为 Go 二进制 + systemd 单元（`deploy/systemd/fim-*.service`），前端为 SPA；SQL 基线 00～60 由 `setup.sh` 导入；新增插件须同步本文件并附单测。
+无 CLI 插件。服务为 Go 二进制 + systemd（`deploy/systemd/fim-*.service`），前端 SPA；SQL 基线 00～60 由 `setup.sh` 导入；新增插件须同步本文件并附单测。
 
 ## 权限控制
 
@@ -50,7 +51,6 @@ $env:FIM_FILE_DB_DSN="fim:<pw>@tcp(127.0.0.1:3306)/fim_file?charset=utf8mb4&pars
 .\bin\fim.exe health --url http://127.0.0.1:8888 --timeout 3s
 $h=@{Authorization="Bearer $token"}
 Invoke-RestMethod -Method Post "http://127.0.0.1:8888/api/v1/files/upload?category=1" -Headers $h -Form @{file=Get-Item .\pic.png}
-Invoke-RestMethod "http://127.0.0.1:8888/api/v1/call/ice" -Headers $h
 
 # 脚本化
 cd web; pnpm test:unit; pnpm test:e2e; pnpm check:budget; cd ..

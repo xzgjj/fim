@@ -877,7 +877,7 @@ def check_quality(report: Report, policy: dict) -> None:
         def run_go_tool(tool: str, args: list[str], local_bin: str | None) -> subprocess.CompletedProcess:
             if wsl_go and not os.environ.get("FIM_CI_NATIVE_GO"):
                 wsl_root = "/mnt/" + ROOT.drive[0].lower() + ROOT.as_posix()[2:]
-                wsl_go_path = wsl_root.rsplit("/", 1)[0] + "/gopath"
+                wsl_go_path = find_wsl_gopath(wsl_root)
                 cmd = (
                     f"cd {shlex.quote(wsl_root)} && env "
                     "PATH=/usr/local/bin:/usr/bin:/bin "
@@ -939,7 +939,7 @@ def check_quality(report: Report, policy: dict) -> None:
     if lint_bin or wsl_lint:
         if wsl_lint:
             wsl_root = "/mnt/" + ROOT.drive[0].lower() + ROOT.as_posix()[2:]
-            wsl_go_path = wsl_root.rsplit("/", 1)[0] + "/gopath"
+            wsl_go_path = find_wsl_gopath(wsl_root)
             wsl_bin_dir = wsl_lint.rsplit("/", 1)[0]
             lint_cmd = (
                 f"cd {shlex.quote(wsl_root)} && env "
@@ -984,6 +984,25 @@ def find_wsl_go() -> str:
         ["wsl.exe", "bash", "-c", "command -v go"],
         capture_output=True, text=True,
     )
+    return proc.stdout.strip()
+
+
+def find_wsl_gopath(wsl_root: str) -> str:
+    """Locate the shared Go module cache for main repo and git worktrees."""
+    explicit = os.environ.get("FIM_WSL_GOPATH")
+    if explicit:
+        return explicit
+    parts = wsl_root.strip("/").split("/")
+    for end in range(len(parts), 0, -1):
+        candidate = "/" + "/".join(parts[:end]) + "/gopath"
+        probe = subprocess.run(
+            ["wsl.exe", "bash", "-c",
+             f"[ -d {shlex.quote(candidate + '/pkg/mod/cache/download')} ] && echo {shlex.quote(candidate)}"],
+            capture_output=True, text=True,
+        )
+        if probe.returncode == 0 and probe.stdout.strip():
+            return probe.stdout.strip()
+    proc = subprocess.run(["wsl.exe", "bash", "-c", "go env GOPATH"], capture_output=True, text=True)
     return proc.stdout.strip()
 
 
@@ -1096,6 +1115,148 @@ def check_web_typecheck_precommit(report: Report) -> None:
     check_web_emit(report)
 
 
+SQL_BASELINE_FILES = (
+    "00_schemas.sql",
+    "10_auth.sql",
+    "20_user.sql",
+    "30_conversation.sql",
+    "40_group.sql",
+    "50_file.sql",
+    "60_log_system.sql",
+)
+SQL_VERIFY_PREFIX = "fim_verify_ci_"
+
+
+def render_sql_baseline(prefix: str, root: Path | None = None) -> list[tuple[str, str]]:
+    """Return (filename, SQL) pairs with fim_ schemas redirected to prefix.
+
+    The returned script only creates objects in throwaway verification schemas;
+    callers must drop those schemas in a finally block.
+    """
+    base = root or ROOT
+    rendered: list[tuple[str, str]] = []
+    for name in SQL_BASELINE_FILES:
+        path = base / "deploy" / "sql" / name
+        if not path.is_file():
+            raise FileNotFoundError(f"baseline SQL missing: {path}")
+        rendered.append((name, path.read_text(encoding="utf-8").replace("fim_", prefix)))
+    return rendered
+
+
+def expected_baseline_tables(scripts: list[tuple[str, str]]) -> list[str]:
+    """Parse USE/CREATE TABLE statements to derive expected schema.table names."""
+    current = ""
+    tables: list[str] = []
+    for _name, sql in scripts:
+        for line in sql.splitlines():
+            stripped = line.strip()
+            use_match = re.match(r"USE\s+([A-Za-z0-9_]+)\s*;", stripped, re.I)
+            if use_match:
+                current = use_match.group(1)
+                continue
+            create_match = re.match(
+                r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?([A-Za-z0-9_]+)`?",
+                stripped,
+                re.I,
+            )
+            if create_match and current:
+                tables.append(f"{current}.{create_match.group(1)}")
+    return sorted(tables)
+
+
+def _mysql_command(prefix: str) -> tuple[list[str], dict[str, str] | None]:
+    """Choose the mysql client invocation for the current environment."""
+    env = dict(os.environ)
+    explicit = os.environ.get("FIM_SQL_VALIDATE_MYSQL", "").strip()
+    if explicit:
+        return shlex.split(explicit), None
+    host = os.environ.get("FIM_SQL_MYSQL_HOST")
+    if host or os.environ.get("CI"):
+        binary = shutil.which("mysql")
+        if not binary:
+            raise RuntimeError("mysql client not found for SQL baseline validation")
+        host = host or "127.0.0.1"
+        user = os.environ.get("FIM_SQL_MYSQL_USER", "root")
+        port = os.environ.get("FIM_SQL_MYSQL_PORT", "3306")
+        env["MYSQL_PWD"] = os.environ.get("FIM_SQL_MYSQL_PASSWORD", "root")
+        return [binary, "-N", "-h", host, "-P", port, "-u", user], env
+    if sys.platform == "win32" and shutil.which("wsl.exe"):
+        probe = subprocess.run(
+            ["wsl.exe", "bash", "-c", "command -v mysql"],
+            capture_output=True, text=True,
+        )
+        if probe.returncode == 0 and probe.stdout.strip():
+            return [
+                "wsl.exe", "bash", "-c",
+                "mysql -uroot -N --default-character-set=utf8mb4",
+            ], None
+    binary = shutil.which("mysql")
+    if binary:
+        user = os.environ.get("FIM_SQL_MYSQL_USER", "root")
+        host = os.environ.get("FIM_SQL_MYSQL_HOST", "127.0.0.1")
+        port = os.environ.get("FIM_SQL_MYSQL_PORT", "3306")
+        if "FIM_SQL_MYSQL_PASSWORD" in os.environ:
+            env["MYSQL_PWD"] = os.environ["FIM_SQL_MYSQL_PASSWORD"]
+        return [binary, "-N", "-h", host, "-P", port, "-u", user], env
+    return [], None
+
+
+def _run_mysql(cmd: list[str], env: dict[str, str] | None, sql: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd, input=sql, capture_output=True, text=True, env=env,
+        encoding="utf-8", errors="replace",
+    )
+
+
+def check_sql_baseline(report: Report) -> None:
+    """Import deploy/sql/*.sql into isolated schemas and compare expected tables."""
+    prefix = f"{SQL_VERIFY_PREFIX}{os.getpid()}_"
+    scripts = render_sql_baseline(prefix)
+    expected = expected_baseline_tables(scripts)
+    try:
+        cmd, env = _mysql_command(prefix)
+    except RuntimeError as exc:
+        if os.environ.get("CI"):
+            report.fail(str(exc))
+        else:
+            report.skip(f"SQL baseline import check skipped: {exc}")
+        return
+    if not cmd:
+        message = "mysql client unavailable; SQL baseline import check skipped"
+        if os.environ.get("CI"):
+            report.fail(message)
+        else:
+            report.skip(message)
+        return
+    schemas = sorted({name.split(".", 1)[0] for name in expected})
+    drop_all = "".join(f"DROP DATABASE IF EXISTS `{s}`;\n" for s in schemas)
+    try:
+        for name, sql in scripts:
+            proc = _run_mysql(cmd, env, sql)
+            if proc.returncode != 0:
+                detail = (proc.stderr or proc.stdout).strip().replace("\n", " ")[:400]
+                report.fail(f"SQL baseline import failed at {name}: {detail}")
+                return
+        query = (
+            "SELECT CONCAT(table_schema, '.', table_name) "
+            "FROM information_schema.tables "
+            f"WHERE table_schema LIKE '{prefix}%' ORDER BY 1;"
+        )
+        proc = _run_mysql(cmd, env, query)
+        if proc.returncode != 0:
+            report.fail(f"SQL baseline verification query failed: {(proc.stderr or proc.stdout).strip()[:300]}")
+            return
+        actual = sorted(line.strip() for line in proc.stdout.splitlines() if line.strip())
+        if actual != expected:
+            missing = sorted(set(expected) - set(actual))
+            extra = sorted(set(actual) - set(expected))
+            report.fail(f"SQL baseline tables mismatch: missing={missing} extra={extra}")
+            return
+        report.info(f"SQL baseline import passed: {len(scripts)} files, {len(actual)} tables in isolated schemas")
+    finally:
+        _run_mysql(cmd, env, drop_all)
+
+
 def check_memory(report: Report, policy: dict) -> None:
     mem = policy["memory"]
     c_exts = {ext.lower() for ext in mem["c_extensions"]}
@@ -1158,6 +1319,7 @@ def main() -> int:
             "all",
             "docs",
             "sync",
+            "sql",
             "tests",
             "budget",
             "governance",
@@ -1192,12 +1354,15 @@ def main() -> int:
         check_budget(report, policy, base, ctx)
         check_governance(report, policy, base, ctx)
         check_quality(report, policy)
+        check_sql_baseline(report)
         check_web(report, policy)
         check_memory(report, policy)
     elif args.command == "docs":
         check_docs(report, policy)
     elif args.command == "sync":
         run_sync(report)
+    elif args.command == "sql":
+        check_sql_baseline(report)
     elif args.command == "tests":
         check_tests(report, policy, base, ctx)
     elif args.command == "budget":
