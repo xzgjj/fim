@@ -5,6 +5,10 @@ describe("error mapping", () => {
     expect(errorMessage(ErrorCode.RATE_LIMITED)).toBe("操作过于频繁");
     expect(errorMessage(ErrorCode.RECALL_EXPIRED)).toBe("超过可撤回时间");
     expect(errorMessage(ErrorCode.FORBIDDEN)).toBe("无权限执行该操作");
+    expect(errorMessage(ErrorCode.GROUP_PERMISSION_DENIED)).toBe("无权限执行该群操作");
+    expect(errorMessage(ErrorCode.OWNER_CANNOT_LEAVE)).toBe("群主不能退出群聊，请先转让或解散群");
+    expect(errorMessage(ErrorCode.CANNOT_OPERATE_OWNER)).toBe("不能操作群主");
+    expect(errorMessage(ErrorCode.JOIN_REQUEST_NOT_FOUND)).toBe("入群申请不存在或已处理");
   });
 
   it("uses fallback then generic text for unknown codes", () => {
