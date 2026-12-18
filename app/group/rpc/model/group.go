@@ -239,12 +239,13 @@ func (s *GormStore) ListMyCreated(ctx context.Context, uid uint64, offset, limit
 	return groups, translate(err)
 }
 
-// ListMyJoined lists active memberships in groups not owned by uid, newest join first.
+// ListMyJoined lists active memberships in active groups not owned by uid, newest join first.
+// Banned (status=2) and disbanded groups stay hidden, matching SearchGroups (review P2-10).
 func (s *GormStore) ListMyJoined(ctx context.Context, uid uint64, offset, limit int) ([]GroupInfo, error) {
 	var groups []GroupInfo
 	err := s.db.WithContext(ctx).Raw(`
 SELECT g.* FROM group_member gm JOIN group_info g ON g.id = gm.group_id
-WHERE gm.user_id = ? AND gm.status = 0 AND g.owner_id <> ? AND g.status <> 1
+WHERE gm.user_id = ? AND gm.status = 0 AND g.owner_id <> ? AND g.status = 0
 ORDER BY gm.joined_at DESC, g.id DESC LIMIT ? OFFSET ?`, uid, uid, limit, offset).Scan(&groups).Error
 	return groups, translate(err)
 }

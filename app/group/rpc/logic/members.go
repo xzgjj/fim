@@ -318,6 +318,11 @@ func (s *Service) LeaveGroup(ctx context.Context, req *groupb.LeaveGroupReq) (*g
 		if err != nil {
 			return s.logErr("LeaveGroup lock", err)
 		}
+		// Dissolved or banned groups are frozen: no leave/member_count change
+		// (review P2-8).
+		if info.Status != model.GroupActive {
+			return errno.New(errno.GroupDisbanded, "")
+		}
 		m, err := tx.LockMember(ctx, info.ID, uint64(req.UserID))
 		if err != nil {
 			return errno.New(errno.NotGroupMember, "")
@@ -328,7 +333,7 @@ func (s *Service) LeaveGroup(ctx context.Context, req *groupb.LeaveGroupReq) (*g
 		if m.Status != model.MemberActive {
 			return errno.New(errno.NotGroupMember, "")
 		}
-		if m.Role == model.RoleOwner && info.Status == model.GroupActive {
+		if m.Role == model.RoleOwner {
 			return errno.New(errno.OwnerCannotLeave, "")
 		}
 		now := s.o.Now()
