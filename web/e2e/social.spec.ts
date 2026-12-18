@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { loginAs } from "./helpers";
+import { confirmDialog, loginAs } from "./helpers";
 import { MockBackend } from "./mockBackend";
 
 test("contacts, friend search, group creation and management work end to end", async ({ browser }) => {
@@ -60,5 +60,30 @@ test("contacts, friend search, group creation and management work end to end", a
   await expect(page.getByTestId("member-list")).toContainText("Bob");
 
   await bobContext.close();
+  await context.close();
+});
+
+test("blocked friend remains recoverable after reload and can be unblocked", async ({ browser }) => {
+  const backend = new MockBackend();
+  const context = await browser.newContext();
+  await backend.install(context);
+  const page = await context.newPage();
+  await loginAs(page, "alice");
+  await page.getByTestId("nav-contacts").click();
+  const bobRow = page.getByTestId("friend-item").filter({ hasText: "Bob" });
+  await expect(bobRow).toBeVisible();
+  await bobRow.getByRole("button", { name: "更多" }).click();
+  await page.locator(".el-dropdown-menu__item").filter({ hasText: "加入黑名单" }).click();
+  await confirmDialog(page);
+  await expect(page.getByTestId("blocked-user-item")).toContainText("Bob");
+  await expect(page.getByTestId("friend-item")).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByTestId("contacts-view")).toBeVisible();
+  await expect(page.getByTestId("blocked-user-item")).toContainText("Bob");
+  await page.getByTestId("blocked-user-item").getByRole("button", { name: "取消拉黑" }).click();
+  await confirmDialog(page);
+  await expect(page.getByTestId("blocked-user-item")).toHaveCount(0);
+  await expect(page.getByTestId("friend-item")).toContainText("Bob");
   await context.close();
 });

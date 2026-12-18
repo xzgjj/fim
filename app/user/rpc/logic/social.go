@@ -316,6 +316,7 @@ func (s *Service) ListFriends(ctx context.Context, req *userpb.ListFriendsReq) (
 		items = append(items, &userpb.FriendDTO{
 			UserID: int64(r.UserID), Account: maskAccount(r.Account), Nickname: r.Nickname,
 			AvatarFileID: int64(r.AvatarFileID), Signature: r.Signature, Alias: r.Alias,
+			BlockedByMe: r.BlockedByMe,
 		})
 	}
 	return &userpb.ListFriendsResp{Items: items, HasMore: hasMore}, nil

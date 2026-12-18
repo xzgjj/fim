@@ -530,11 +530,16 @@ export class MockBackend {
 
   private friendViews(userId: number): Json[] {
     return this.friendPairs
-      .filter((p) => p.userId === userId && !this.blockedUsers.has(`${userId}:${p.friendId}`))
+      .filter((p) => p.userId === userId)
       .flatMap((p) => {
         const u = this.users.find((x) => x.userId === p.friendId);
         if (!u) return [];
-        return [{ ...this.publicView(u), alias: "", online: this.isOnline(u.userId) }];
+        return [{
+          ...this.publicView(u),
+          alias: "",
+          online: this.isOnline(u.userId),
+          blockedByMe: this.blockedUsers.has(`${userId}:${p.friendId}`)
+        }];
       });
   }
 
@@ -559,12 +564,6 @@ export class MockBackend {
     const key = `${userId}:${targetId}`;
     if (method === "POST") {
       this.blockedUsers.add(key);
-      for (let i = this.friendPairs.length - 1; i >= 0; i -= 1) {
-        const p = this.friendPairs[i]!;
-        if ((p.userId === userId && p.friendId === targetId) || (p.userId === targetId && p.friendId === userId)) {
-          this.friendPairs.splice(i, 1);
-        }
-      }
       return envelopeOk({});
     }
     this.blockedUsers.delete(key);

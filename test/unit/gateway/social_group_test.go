@@ -82,7 +82,7 @@ func TestGatewayFriendAndSearchEndpoints(t *testing.T) {
 	h.markSession(31)
 	auth := bearer(tok)
 	h.users.Social.SearchResp = &userpb.SearchUsersResp{Users: []*userpb.PublicUserDTO{{UserID: 2, Account: "b***b"}}}
-	h.users.Social.FriendsResp = &userpb.ListFriendsResp{Items: []*userpb.FriendDTO{{UserID: 2, Account: "b***b"}}, HasMore: true}
+	h.users.Social.FriendsResp = &userpb.ListFriendsResp{Items: []*userpb.FriendDTO{{UserID: 2, Account: "b***b", BlockedByMe: true}}, HasMore: true}
 	h.users.Social.RequestsResp = &userpb.ListFriendRequestsResp{Items: []*userpb.FriendRequestDTO{{RequestID: 9}}}
 	h.users.Social.ApplyResp = &userpb.ApplyFriendResp{RequestID: 9}
 	h.users.Social.HandleResp = &userpb.HandleFriendRequestResp{RequestID: 9, Status: 1}
@@ -95,8 +95,9 @@ func TestGatewayFriendAndSearchEndpoints(t *testing.T) {
 	if env := parseEnv(t, h.do(http.MethodGet, "/api/v1/users/search", nil, auth)); env.Code != 0 {
 		t.Fatalf("search default keyword env=%+v", env)
 	}
-	if env := parseEnv(t, h.do(http.MethodGet, "/api/v1/friends?page=1&pageSize=10", nil, auth)); env.Code != 0 {
-		t.Fatalf("friends env=%s", string(env.Data))
+	friendsEnv := parseEnv(t, h.do(http.MethodGet, "/api/v1/friends?page=1&pageSize=10", nil, auth))
+	if friendsEnv.Code != 0 {
+		t.Fatalf("friends env=%s", string(friendsEnv.Data))
 	}
 	if env := parseEnv(t, h.do(http.MethodGet, "/api/v1/friends/requests?type=received", nil, auth)); env.Code != 0 {
 		t.Fatalf("requests env=%+v", env)

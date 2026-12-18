@@ -55,9 +55,19 @@ export const useContactStore = defineStore("contact", {
       this.loading = true;
       try {
         const page = await friendApi.list(1, runtime.page.maxSize);
-        this.friends = page.items;
+        const friends: FriendDTO[] = [];
+        const blocked: BlockedUser[] = [];
         const next: Record<number, boolean> = {};
-        for (const friend of page.items) next[friend.userId] = friend.online;
+        for (const friend of page.items) {
+          next[friend.userId] = friend.online;
+          if (friend.blockedByMe) {
+            blocked.push({ userId: friend.userId, nickname: friend.nickname, account: friend.account });
+          } else {
+            friends.push(friend);
+          }
+        }
+        this.friends = friends;
+        this.blockedUsers = blocked;
         this.onlineMap = next;
       } finally {
         this.loading = false;
@@ -120,7 +130,7 @@ export const useContactStore = defineStore("contact", {
     },
     async unblockUser(userId: number): Promise<void> {
       await friendApi.unblock(userId);
-      this.blockedUsers = this.blockedUsers.filter((u) => u.userId !== userId);
+      await this.fetchFriends();
     },
     applyPresence(payload: PresencePayload): void {
       if (payload.userId > 0 && payload.userId in this.onlineMap) {

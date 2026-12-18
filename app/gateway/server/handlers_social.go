@@ -27,6 +27,7 @@ type friendViewItem struct {
 	AvatarFileID int64  `json:"avatarFileId"`
 	Alias        string `json:"alias"`
 	Online       bool   `json:"online"`
+	BlockedByMe  bool   `json:"blockedByMe"`
 }
 
 type applyFriendReq struct {
@@ -132,6 +133,7 @@ func (a *App) handleListFriends(w http.ResponseWriter, r *http.Request) {
 		items = append(items, friendViewItem{
 			UserID: f.UserID, Account: f.Account, Nickname: f.Nickname,
 			AvatarFileID: f.AvatarFileID, Alias: f.Alias, Online: online[f.UserID],
+			BlockedByMe: f.BlockedByMe,
 		})
 	}
 	response.Write(w, r, map[string]any{"items": items, "hasMore": resp.HasMore}, nil)

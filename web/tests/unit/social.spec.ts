@@ -166,9 +166,30 @@ describe("contact store", () => {
     expect(contact.onlineMap[2]).toBeUndefined();
   });
 
+  it("separates blocked friends from API flags and restores them after refresh", async () => {
+    const { contact } = setup();
+    vi.spyOn(friendApi, "list").mockResolvedValue({
+      items: [friend(2, { nickname: "Bob", online: true, blockedByMe: true }), friend(3)],
+      hasMore: false
+    });
+    await contact.fetchFriends();
+    expect(contact.friends.map((f) => f.userId)).toEqual([3]);
+    expect(contact.blockedUsers).toEqual([{ userId: 2, nickname: "Bob", account: "a***e" }]);
+    expect(contact.onlineMap[2]).toBe(true);
+    const unblock = vi.spyOn(friendApi, "unblock").mockResolvedValue({});
+    vi.spyOn(friendApi, "list").mockResolvedValue({
+      items: [friend(2, { nickname: "Bob", online: true }), friend(3)],
+      hasMore: false
+    });
+    await contact.unblockUser(2);
+    expect(unblock).toHaveBeenCalledWith(2);
+    expect(contact.blockedUsers).toEqual([]);
+    expect(contact.friendIds).toEqual([2, 3]);
+  });
+
   it("blocks and unblocks users and keeps local block list", async () => {
     const { contact } = setup();
-    vi.spyOn(friendApi, "list").mockResolvedValue({ items: [friend(2, { nickname: "Bob", online: true })], hasMore: false });
+    const list = vi.spyOn(friendApi, "list").mockResolvedValue({ items: [friend(2, { nickname: "Bob", online: true })], hasMore: false });
     await contact.fetchFriends();
     const block = vi.spyOn(friendApi, "block").mockResolvedValue({});
     const unblock = vi.spyOn(friendApi, "unblock").mockResolvedValue({});
@@ -180,9 +201,14 @@ describe("contact store", () => {
     expect(contact.blockedUsers).toHaveLength(2);
     await contact.blockUser(2, { nickname: "Bob2" });
     expect(contact.blockedUsers.find((u) => u.userId === 2)?.nickname).toBe("Bob2");
+    list.mockResolvedValue({
+      items: [friend(2, { nickname: "Bob", online: true }), friend(4, { nickname: "D", account: "d***d", blockedByMe: true })],
+      hasMore: false
+    });
     await contact.unblockUser(2);
     expect(unblock).toHaveBeenCalledWith(2);
     expect(contact.blockedUsers.map((u) => u.userId)).toEqual([4]);
+    expect(contact.friendIds).toEqual([2]);
   });
 
   it("binds realtime once and reacts to frames", async () => {

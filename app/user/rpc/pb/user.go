@@ -245,6 +245,7 @@ type FriendDTO struct {
 	AvatarFileID int64  `json:"avatarFileId"`
 	Signature    string `json:"signature"`
 	Alias        string `json:"alias"`
+	BlockedByMe  bool   `json:"blockedByMe"`
 }
 
 // ListFriendsResp carries a page of friends.

@@ -201,6 +201,7 @@ func (m *memSocial) ListFriends(_ context.Context, uid uint64, offset, limit int
 		out = append(out, model.FriendView{
 			UserID: u.ID, Account: u.Account, Nickname: u.Nickname,
 			AvatarFileID: u.AvatarFileID, Signature: u.Signature,
+			BlockedByMe: m.blocks[[2]uint64{uid, pair[1]}],
 		})
 	}
 	if offset >= len(out) {
@@ -486,6 +487,20 @@ func TestListFriendsRequestsAndMasking(t *testing.T) {
 	uFine(t, err, "friends page2")
 	uAssert(t, len(page2.Items) == 1, "friends page2=%+v", page2)
 	uAssert(t, !page2.HasMore, "friends page2=%+v", page2)
+	_, err = h.social.CreateBlock(t.Context(), 1, 2, h.now)
+	uFine(t, err, "seed block")
+	marked, err := h.svc.ListFriends(t.Context(), &userpb.ListFriendsReq{UserID: 1, Page: 1, PageSize: 10})
+	uFine(t, err, "friends with block flag")
+	blockedSeen, normalSeen := false, false
+	for _, item := range marked.Items {
+		if item.UserID == 2 {
+			blockedSeen = item.BlockedByMe
+		}
+		if item.UserID == 3 {
+			normalSeen = !item.BlockedByMe
+		}
+	}
+	uAssert(t, blockedSeen && normalSeen, "block flags=%+v", marked.Items)
 	ids, err := h.svc.ListFriendIDs(t.Context(), &userpb.ListFriendIDsReq{UserID: 1})
 	uFine(t, err, "friend ids")
 	uAssert(t, len(ids.UserIDs) == 2, "friend ids=%+v", ids)

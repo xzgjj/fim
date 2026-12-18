@@ -71,6 +71,7 @@ type FriendView struct {
 	Signature    string
 	Alias        string
 	CreatedAt    time.Time
+	BlockedByMe  bool
 }
 
 // RequestView is a request row joined with both users' brief profiles.
@@ -230,14 +231,16 @@ func (s *GormSocialStore) IsFriend(ctx context.Context, a, b uint64) (bool, erro
 }
 
 // ListFriends returns active friends with profile fields; banned/deleted users
-// are filtered out (R-03).
+// are filtered out (R-03). BlockedByMe tells the client which friends the
+// caller currently blocks so the blacklist survives a page reload.
 func (s *GormSocialStore) ListFriends(ctx context.Context, uid uint64, offset, limit int) ([]FriendView, error) {
 	var out []FriendView
 	err := s.db.WithContext(ctx).Raw(`
-SELECT uf.friend_id AS user_id, u.account, u.nickname, u.avatar_file_id, u.signature, uf.alias, uf.created_at
+SELECT uf.friend_id AS user_id, u.account, u.nickname, u.avatar_file_id, u.signature, uf.alias, uf.created_at,
+       EXISTS(SELECT 1 FROM user_block b WHERE b.user_id = ? AND b.blocked_user_id = uf.friend_id) AS blocked_by_me
 FROM user_friend uf JOIN user u ON u.id = uf.friend_id
 WHERE uf.user_id = ? AND u.status = 0 AND u.deleted_at IS NULL
-ORDER BY uf.created_at DESC, uf.id DESC LIMIT ? OFFSET ?`, uid, limit, offset).Scan(&out).Error
+ORDER BY uf.created_at DESC, uf.id DESC LIMIT ? OFFSET ?`, uid, uid, limit, offset).Scan(&out).Error
 	return out, translate(err)
 }
 

@@ -7,6 +7,7 @@ export interface FriendDTO {
   avatarFileId?: number;
   alias?: string;
   online: boolean;
+  blockedByMe?: boolean;
 }
 
 export interface FriendRequestDTO {
