@@ -426,15 +426,20 @@ func (s *memStore) ListNotices(_ context.Context, gid uint64, offset, limit int)
 }
 
 type fakeUsers struct {
-	users   map[int64]logic.UserInfo
-	blocked map[[2]int64]bool
-	err     error
+	users      map[int64]logic.UserInfo
+	blocked    map[[2]int64]bool
+	err        error
+	batchSizes []int
 }
 
 func (f *fakeUsers) GetUsers(_ context.Context, ids []int64) ([]logic.UserInfo, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
+	if len(ids) > 200 {
+		return nil, errno.New(errno.InvalidParam, "单次批量查询用户数量超过上限")
+	}
+	f.batchSizes = append(f.batchSizes, len(ids))
 	var out []logic.UserInfo
 	for _, id := range ids {
 		if u, ok := f.users[id]; ok {

@@ -144,21 +144,38 @@ func (s *Service) normalizeInvitees(ids []int64, owner int64) ([]int64, error) {
 	return out, nil
 }
 
+// userBatchLimit matches user service GetUsers' per-call id limit.
+const userBatchLimit = 200
+
 func (s *Service) loadUsers(ctx context.Context, ids []int64) (map[int64]UserInfo, error) {
 	if s.o.Users == nil {
 		return nil, errno.New(errno.InternalError, "用户服务未接入")
 	}
-	rows, err := s.o.Users.GetUsers(ctx, ids)
-	if err != nil {
-		var biz *errno.Error
-		if errors.As(err, &biz) && biz != nil {
-			return nil, biz
+	unique := make([]int64, 0, len(ids))
+	seen := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
 		}
-		return nil, errno.New(errno.InternalError, "")
 	}
-	out := make(map[int64]UserInfo, len(rows))
-	for _, u := range rows {
-		out[u.UserID] = u
+	out := make(map[int64]UserInfo, len(unique))
+	for start := 0; start < len(unique); start += userBatchLimit {
+		end := start + userBatchLimit
+		if end > len(unique) {
+			end = len(unique)
+		}
+		rows, err := s.o.Users.GetUsers(ctx, unique[start:end])
+		if err != nil {
+			var biz *errno.Error
+			if errors.As(err, &biz) && biz != nil {
+				return nil, biz
+			}
+			return nil, errno.New(errno.InternalError, "")
+		}
+		for _, u := range rows {
+			out[u.UserID] = u
+		}
 	}
 	return out, nil
 }
