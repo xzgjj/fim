@@ -7,9 +7,10 @@
 !/docs/testing.md
 !/docs/cli.md
 
-# 仓库根目录的文档只允许 README.md 被 Git 追踪
+# 仓库根目录的文档只允许 README.md 与 README.en.md 被 Git 追踪
 /*.md
 !/README.md
+!/README.en.md
 /*.doc
 /*.docx
 /*.pdf
