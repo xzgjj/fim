@@ -163,7 +163,7 @@ func (s *Service) acceptJoin(ctx context.Context, tx model.Store, info *model.Gr
 		if int(info.MemberCount)+1 > s.o.Limits.MaxMember {
 			return errno.New(errno.GroupMemberFull, "群成员已达上限")
 		}
-		if err := s.upsertInvitedMember(ctx, tx, info.ID, int64(row.UserID), now); err != nil {
+		if err := s.upsertInvitedMember(ctx, tx, info.ID, int64(row.UserID), existing, now); err != nil {
 			return err
 		}
 		if err := tx.UpdateGroup(ctx, info.ID, map[string]any{"member_count": info.MemberCount + 1}, now); err != nil {
