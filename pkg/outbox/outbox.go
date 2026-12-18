@@ -224,11 +224,14 @@ func (r *Relayer) claimQuery(now time.Time) (string, []any) {
 	if r.DLQTopic != "" {
 		statuses = append(statuses, StatusFailed)
 	}
+	// Ordering by primary key avoids a filesort, which under FOR UPDATE would
+	// lock rows beyond LIMIT and starve concurrent relayers using SKIP LOCKED
+	// (regression: TestOutboxRelayConcurrentRelayersPublishOnce).
 	query := `SELECT * FROM outbox_event
 WHERE status IN ?
   AND (next_retry_at IS NULL OR next_retry_at <= ?)
   AND (locked_until IS NULL OR locked_until <= ?)
-ORDER BY CASE WHEN status = 0 THEN 0 ELSE 1 END, id
+ORDER BY id
 LIMIT ? FOR UPDATE SKIP LOCKED`
 	return query, []any{statuses, now, now, r.BatchSize}
 }

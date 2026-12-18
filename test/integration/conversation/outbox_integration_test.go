@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -158,7 +159,14 @@ func TestOutboxRelayGlobalOutageRecoversDLQ(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		published, err := relayer.RelayOnce(ctx)
-		mustNoErr(t, err, "RelayOnce during global outage")
+		if i == 0 {
+			mustNoErr(t, err, "RelayOnce during global outage")
+		} else {
+			// Retry exhaustion must forward to DLQ; when Kafka is still down
+			// that forwarding failure is surfaced instead of swallowed.
+			mustTrue(t, err != nil && strings.Contains(err.Error(), "kafka unavailable"),
+				"DLQ failure not returned: %v", err)
+		}
 		mustTrue(t, published == 0, "published during outage=%d", published)
 		clock = clock.Add(time.Hour)
 	}
