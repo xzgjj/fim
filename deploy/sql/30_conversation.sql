@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS message (
   ) STORED,
   PRIMARY KEY (id),
   UNIQUE KEY uk_conv_seq (conversation_id, seq),
-  UNIQUE KEY uk_sender_client (sender_id, client_msg_id),
+  UNIQUE KEY uk_conv_sender_client (conversation_id, sender_id, client_msg_id),
   KEY idx_file_ref (file_ref_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS outbox_event (
   retry_count   INT             NOT NULL DEFAULT 0,
   created_at    DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   published_at  DATETIME(3)     NULL DEFAULT NULL,
-  next_retry_at DATETIME(3)     NULL DEFAULT NULL COMMENT '下次可重试时间',
+  next_retry_at DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '下次可重试时间',
   locked_until  DATETIME(3)     NULL DEFAULT NULL COMMENT '认领租约到期时间',
   PRIMARY KEY (id),
   UNIQUE KEY uk_event_id (event_id),

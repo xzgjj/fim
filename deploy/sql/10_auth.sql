@@ -27,13 +27,16 @@ CREATE TABLE IF NOT EXISTS auth_session (
   refresh_token_hash CHAR(64)        NOT NULL,
   expires_at         DATETIME(3)     NOT NULL,
   status             TINYINT         NOT NULL DEFAULT 0,
+  -- 活跃会话唯一性数据库兜底：status=0 时为 1，其余状态为 NULL（唯一索引忽略 NULL）
+  active_key         TINYINT GENERATED ALWAYS AS (CASE WHEN status = 0 THEN 1 ELSE NULL END) STORED,
   last_active_at     DATETIME(3)     NOT NULL,
   created_at         DATETIME(3)     NOT NULL,
   updated_at         DATETIME(3)     NOT NULL,
   PRIMARY KEY (id),
   KEY idx_user_device_status (user_id, device_id, status),
+  UNIQUE KEY uk_active_device (user_id, device_id, active_key),
   KEY idx_user_status_expires (user_id, status, expires_at),
-  KEY idx_expires_at (expires_at)
+  KEY idx_expires_status (expires_at, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 统一事务性 outbox（五库同构，见 spec4-5）：0=pending 1=published 2=failed 3=dlq_sent
@@ -47,7 +50,7 @@ CREATE TABLE IF NOT EXISTS outbox_event (
   retry_count   INT             NOT NULL DEFAULT 0,
   created_at    DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   published_at  DATETIME(3)     NULL DEFAULT NULL,
-  next_retry_at DATETIME(3)     NULL DEFAULT NULL COMMENT '下次可重试时间',
+  next_retry_at DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '下次可重试时间',
   locked_until  DATETIME(3)     NULL DEFAULT NULL COMMENT '认领租约到期时间',
   PRIMARY KEY (id),
   UNIQUE KEY uk_event_id (event_id),
