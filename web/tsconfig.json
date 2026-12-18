@@ -6,7 +6,6 @@
     "strict": true,
     "noEmit": true,
     "tsBuildInfoFile": "../build/web-tsconfig.tsbuildinfo",
-    "tsBuildInfoFile": "../build/web-tsconfig.tsbuildinfo",
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,

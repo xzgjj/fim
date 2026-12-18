@@ -14,26 +14,26 @@
     "test:all": "pnpm test:unit && pnpm test:e2e"
   },
   "dependencies": {
-    "@vueuse/core": "latest",
-    "axios": "latest",
-    "dayjs": "latest",
-    "dompurify": "latest",
-    "element-plus": "latest",
-    "lodash-es": "latest",
-    "pinia": "latest",
-    "ulid": "latest",
-    "vue": "latest",
-    "vue-router": "latest"
+    "@vueuse/core": "15.1.0",
+    "axios": "1.22.0",
+    "dayjs": "1.11.23",
+    "dompurify": "3.5.1",
+    "element-plus": "2.14.9",
+    "lodash-es": "4.18.1",
+    "pinia": "4.1.1",
+    "ulid": "3.0.2",
+    "vue": "3.5.47",
+    "vue-router": "5.7.2"
   },
   "devDependencies": {
     "@playwright/test": "1.58.0",
-    "@types/node": "latest",
-    "@vitejs/plugin-vue": "latest",
-    "@vue/test-utils": "latest",
-    "jsdom": "latest",
+    "@types/node": "26.6.12",
+    "@vitejs/plugin-vue": "6.1.1",
+    "@vue/test-utils": "2.6.0",
+    "jsdom": "31.3.0",
     "typescript": "5.9.3",
-    "vite": "latest",
-    "vitest": "latest",
-    "vue-tsc": "latest"
+    "vite": "8.4.4",
+    "vitest": "5.1.2",
+    "vue-tsc": "3.4.3"
   }
 }
