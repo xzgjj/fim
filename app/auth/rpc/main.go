@@ -58,6 +58,7 @@ func main() {
 	bg.Go("auth outbox relay", func(ctx context.Context) {
 		outbox.RunRelay(ctx, relayer, cfg.Outbox.RelayInterval, logger)
 	})
+	bg.Go("auth outbox retention", func(ctx context.Context) { outbox.RunRelayerRetention(ctx, relayer, cfg.Outbox.Retention, logger) })
 	bg.Go("auth outbox monitor", func(ctx context.Context) {
 		outbox.RunMonitor(ctx, relayer.DB, cfg.Auth.CleanupInterval, outbox.Thresholds{
 			MaxPending: cfg.Outbox.AlertPending, MaxOldestAge: cfg.Outbox.AlertOldest,

@@ -56,6 +56,7 @@ func main() {
 	bg := lifecycle.New(context.Background(), logger)
 	defer bg.Stop(5 * time.Second)
 	bg.Go("outbox relay", func(ctx context.Context) { outbox.RunRelay(ctx, relayer, cfg.Outbox.RelayInterval, logger) })
+	bg.Go("outbox retention", func(ctx context.Context) { outbox.RunRelayerRetention(ctx, relayer, cfg.Outbox.Retention, logger) })
 	bg.Go("friend request sweep", func(ctx context.Context) { expireLoop(ctx, svc, cfg.Friend.SweepInterval, logger) })
 	bg.Go("auth event consumer", func(ctx context.Context) { consumeAuthLoop(ctx, cfg, svc, logger) })
 

@@ -55,3 +55,4 @@ Outbox:
   RelayInterval: 500ms # M2 实测：600 条事件 1.5s 内清空 pending
   RelayBatch: 50 # M2 实测：145 msg/s 写入下单批 50 可稳定追平
   MaxRetry: 5 # M2 故障窗口验证：耗尽后转 DLQ 并可恢复补投
+  Retention: 168h # 终态 outbox 保留期（7 天），CI/迁移可调

@@ -56,6 +56,7 @@ func main() {
 	bg := lifecycle.New(context.Background(), logger)
 	defer bg.Stop(5 * time.Second)
 	bg.Go("outbox relay", func(ctx context.Context) { logic.RunRelay(ctx, relayer, cfg.Outbox.RelayInterval, logger) })
+	bg.Go("outbox retention", func(ctx context.Context) { outbox.RunRelayerRetention(ctx, relayer, cfg.Outbox.Retention, logger) })
 	bg.Go("group event consumer", func(ctx context.Context) { consumeGroupLoop(ctx, cfg, svc, logger) })
 
 	srv, err := rpcboot.NewServer(rpcboot.ServerConfig{

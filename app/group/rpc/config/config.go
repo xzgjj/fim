@@ -100,6 +100,9 @@ func (c *Config) checkService() []string {
 	if c.NodeID < 0 || c.NodeID > 1023 {
 		problems = append(problems, "nodeId must be within 0..1023")
 	}
+	if len(c.Kafka.Brokers) == 0 || strings.TrimSpace(c.Kafka.DLQTopic) == "" {
+		problems = append(problems, "kafka brokers/dlqTopic are required")
+	}
 	if len(c.UserRPC.Endpoints) == 0 || len(c.ConvRPC.Endpoints) == 0 {
 		problems = append(problems, "userRPC.convRPC endpoints are required")
 	}
@@ -118,6 +121,9 @@ func (c *Config) checkLimits() []string {
 	}
 	if c.Outbox.RelayInterval <= 0 || c.Outbox.RelayBatch <= 0 || c.Outbox.MaxRetry <= 0 {
 		problems = append(problems, "outbox relay interval/batch/maxRetry must be positive")
+	}
+	if c.Outbox.Retention <= 0 {
+		problems = append(problems, "outbox retention must be positive")
 	}
 	if strings.TrimSpace(c.Admin.Token) == "" {
 		problems = append(problems, "admin token is required (FIM_ADMIN_TOKEN)")

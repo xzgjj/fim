@@ -35,6 +35,7 @@ Outbox:
   RelayInterval: 500ms
   RelayBatch: 50
   MaxRetry: 5
+  Retention: 168h # 终态 outbox 保留期（7 天），CI/迁移可调
   AlertPending: 100 # dev 占位阈值，生产需按告警容量实测回填
   AlertOldest: 60s  # dev 占位阈值，生产需按投递延迟实测回填
 

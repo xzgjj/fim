@@ -228,3 +228,25 @@ func TestOutboxRelayConcurrentRelayersPublishOnce(t *testing.T) {
 	mustNoErr(t, fx.db.Model(&outbox.Row{}).Where("status = ?", outbox.StatusPending).Count(&pending).Error, "count pending")
 	mustTrue(t, pending == 0, "pending rows left=%d", pending)
 }
+
+func TestOutboxRetentionCleanupBatched(t *testing.T) {
+	fx := newServiceFixture(t, nil)
+	now := time.Now()
+	old := now.Add(-48 * time.Hour)
+	recent := now.Add(-time.Hour)
+	rows := []outbox.Row{
+		{EventID: "ret-old-pub", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPublished, PublishedAt: &old, NextRetryAt: &old, CreatedAt: old},
+		{EventID: "ret-old-dlq", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusDLQSent, PublishedAt: &old, NextRetryAt: &old, CreatedAt: old},
+		{EventID: "ret-new-pub", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPublished, PublishedAt: &recent, NextRetryAt: &recent, CreatedAt: recent},
+		{EventID: "ret-pending", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPending, NextRetryAt: &old, CreatedAt: old},
+	}
+	for i := range rows {
+		mustNoErr(t, fx.db.Create(&rows[i]).Error, "seed retention row")
+	}
+	deleted, err := outbox.CleanupPublished(context.Background(), fx.db, now, 24*time.Hour, 1)
+	mustNoErr(t, err, "cleanup published")
+	mustTrue(t, deleted == 2, "deleted=%d want 2", deleted)
+	var left []outbox.Row
+	mustNoErr(t, fx.db.Where("event_id IN ?", []string{"ret-new-pub", "ret-pending", "ret-old-pub", "ret-old-dlq"}).Find(&left).Error, "reload rows")
+	mustTrue(t, len(left) == 2, "kept=%d want 2: %+v", len(left), left)
+}

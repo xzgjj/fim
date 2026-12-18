@@ -51,6 +51,7 @@ Outbox:
   RelayInterval: 500ms
   RelayBatch: 50
   MaxRetry: 5
+  Retention: 168h # 终态 outbox 保留期（7 天），CI/迁移可调
 
 Admin:
   Token: "fim-dev-admin-token" # dev 占位，生产通过 FIM_ADMIN_TOKEN 注入

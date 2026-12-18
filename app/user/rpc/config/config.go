@@ -138,7 +138,10 @@ func (c *Config) checkSocial() []string {
 	if c.Outbox.RelayInterval <= 0 || c.Outbox.RelayBatch <= 0 || c.Outbox.MaxRetry <= 0 {
 		problems = append(problems, "outbox relay interval/batch/maxRetry must be positive")
 	}
-	if c.Kafka.Group == "" || c.Kafka.AuthTopic == "" || c.Kafka.DedupTTL <= 0 {
+	if c.Outbox.Retention <= 0 {
+		problems = append(problems, "outbox retention must be positive")
+	}
+	if c.Kafka.Group == "" || c.Kafka.AuthTopic == "" || strings.TrimSpace(c.Kafka.DLQTopic) == "" || c.Kafka.DedupTTL <= 0 {
 		problems = append(problems, "kafka group/authTopic/dedupTtl are required")
 	}
 	if strings.TrimSpace(c.Admin.Token) == "" {

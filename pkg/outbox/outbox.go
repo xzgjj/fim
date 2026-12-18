@@ -104,14 +104,16 @@ func Enqueue(tx *gorm.DB, ev Event) error {
 	if err != nil {
 		return errno.New(errno.InternalError, "事件序列化失败")
 	}
+	retryAt := ev.OccurredAt
 	row := Row{
-		EventID:    ev.EventID,
-		Topic:      ev.Topic,
-		MsgKey:     ev.MsgKey,
-		Payload:    body,
-		Status:     StatusPending,
-		RetryCount: 0,
-		CreatedAt:  ev.OccurredAt,
+		EventID:     ev.EventID,
+		Topic:       ev.Topic,
+		MsgKey:      ev.MsgKey,
+		Payload:     body,
+		Status:      StatusPending,
+		RetryCount:  0,
+		CreatedAt:   ev.OccurredAt,
+		NextRetryAt: &retryAt,
 	}
 	if err := tx.Create(&row).Error; err != nil {
 		return err
@@ -199,9 +201,17 @@ func (r *Relayer) claim(ctx context.Context) ([]Row, error) {
 	var rows []Row
 	now := r.Now()
 	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		query, args := r.claimQuery(now)
-		if err := tx.Raw(query, args...).Scan(&rows).Error; err != nil {
+		pending, err := r.claimStatus(tx, StatusPending, now, r.BatchSize)
+		if err != nil {
 			return err
+		}
+		rows = pending
+		if r.DLQTopic != "" && len(rows) < r.BatchSize {
+			failed, err := r.claimStatus(tx, StatusFailed, now, r.BatchSize-len(rows))
+			if err != nil {
+				return err
+			}
+			rows = append(rows, failed...)
 		}
 		if len(rows) == 0 {
 			return nil
@@ -211,6 +221,9 @@ func (r *Relayer) claim(ctx context.Context) ([]Row, error) {
 			ids = append(ids, rows[i].ID)
 		}
 		leaseUntil := now.Add(r.Lease)
+		for i := range rows {
+			rows[i].LockedUntil = &leaseUntil
+		}
 		return tx.Model(&Row{}).Where("id IN ?", ids).Update("locked_until", leaseUntil).Error
 	})
 	if err != nil {
@@ -219,18 +232,25 @@ func (r *Relayer) claim(ctx context.Context) ([]Row, error) {
 	return rows, nil
 }
 
-func (r *Relayer) claimQuery(now time.Time) (string, []any) {
-	statuses := []int8{StatusPending}
-	if r.DLQTopic != "" {
-		statuses = append(statuses, StatusFailed)
+// claimStatus claims one lifecycle status ordered by next_retry_at/id so
+// idx_claim(status, next_retry_at, id) supplies the order without filesort.
+func (r *Relayer) claimStatus(tx *gorm.DB, status int8, now time.Time, limit int) ([]Row, error) {
+	query, args := r.claimQuery(status, now, limit)
+	var rows []Row
+	if err := tx.Raw(query, args...).Scan(&rows).Error; err != nil {
+		return nil, err
 	}
+	return rows, nil
+}
+
+func (r *Relayer) claimQuery(status int8, now time.Time, limit int) (string, []any) {
 	query := `SELECT * FROM outbox_event
-WHERE status IN ?
-  AND (next_retry_at IS NULL OR next_retry_at <= ?)
+WHERE status = ?
+  AND next_retry_at <= ?
   AND (locked_until IS NULL OR locked_until <= ?)
-ORDER BY CASE WHEN status = 0 THEN 0 ELSE 1 END, id
+ORDER BY next_retry_at, id
 LIMIT ? FOR UPDATE SKIP LOCKED`
-	return query, []any{statuses, now, now, r.BatchSize}
+	return query, []any{status, now, now, limit}
 }
 
 func (r *Relayer) process(ctx context.Context, row *Row) (bool, error) {

@@ -47,6 +47,7 @@ type OutboxOptions struct {
 	RelayInterval time.Duration
 	RelayBatch    int
 	MaxRetry      int
+	Retention     time.Duration
 }
 
 // Lookup returns a non-nil environment lookup function.

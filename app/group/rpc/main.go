@@ -53,6 +53,7 @@ func main() {
 	bg := lifecycle.New(context.Background(), logger)
 	defer bg.Stop(5 * time.Second)
 	bg.Go("outbox relay", func(ctx context.Context) { outbox.RunRelay(ctx, relayer, cfg.Outbox.RelayInterval, logger) })
+	bg.Go("outbox retention", func(ctx context.Context) { outbox.RunRelayerRetention(ctx, relayer, cfg.Outbox.Retention, logger) })
 
 	srv, err := rpcboot.NewServer(rpcboot.ServerConfig{
 		Name: cfg.Name, ListenOn: cfg.ListenOn, Timeout: cfg.Timeout,

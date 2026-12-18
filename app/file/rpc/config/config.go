@@ -171,8 +171,14 @@ func checkFileBackend(c *Config) []string {
 	if c.Outbox.MaxRetry <= 0 {
 		problems = append(problems, "outbox relay interval/batch/maxRetry must be positive")
 	}
+	if c.Outbox.Retention <= 0 {
+		problems = append(problems, "outbox retention must be positive")
+	}
 	if len(c.Kafka.Brokers) == 0 {
 		problems = append(problems, "kafka brokers are required")
+	}
+	if strings.TrimSpace(c.Kafka.DLQTopic) == "" {
+		problems = append(problems, "kafka.dlqTopic is required")
 	}
 	return problems
 }

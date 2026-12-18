@@ -89,6 +89,7 @@ func TestAuthConfigOutboxValidation(t *testing.T) {
 		{"zero alert oldest", func(c *authcfg.Config) { c.Outbox.AlertOldest = 0 }},
 		{"zero alert pending", func(c *authcfg.Config) { c.Outbox.AlertPending = 0 }},
 		{"zero relay batch", func(c *authcfg.Config) { c.Outbox.RelayBatch = 0 }},
+		{"zero retention", func(c *authcfg.Config) { c.Outbox.Retention = 0 }},
 	}
 	for _, tc := range cases {
 		bad := cfg

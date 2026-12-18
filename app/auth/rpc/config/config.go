@@ -41,6 +41,7 @@ type OutboxOptions struct {
 	RelayInterval time.Duration
 	RelayBatch    int
 	MaxRetry      int
+	Retention     time.Duration
 	AlertPending  int64
 	AlertOldest   time.Duration
 }
@@ -180,6 +181,9 @@ func (c *Config) checkOutbox() []string {
 	}
 	if c.Outbox.RelayInterval <= 0 || c.Outbox.RelayBatch <= 0 || c.Outbox.MaxRetry <= 0 {
 		problems = append(problems, "outbox relay interval/batch/maxRetry must be positive")
+	}
+	if c.Outbox.Retention <= 0 {
+		problems = append(problems, "outbox retention must be positive")
 	}
 	if c.Outbox.AlertPending <= 0 || c.Outbox.AlertOldest <= 0 {
 		problems = append(problems, "outbox alertPending and alertOldest must be positive")
