@@ -150,10 +150,11 @@ func (s *GormSocialStore) SearchUsers(ctx context.Context, meID uint64, keyword 
 	err := s.db.WithContext(ctx).Raw(`
 SELECT u.* FROM user u
 WHERE u.status = 0 AND u.deleted_at IS NULL AND u.id <> ?
+  AND (u.account = ? OR u.nickname LIKE ?)
   AND NOT EXISTS (SELECT 1 FROM user_block b WHERE (b.user_id = ? AND b.blocked_user_id = u.id) OR (b.user_id = u.id AND b.blocked_user_id = ?))
 ORDER BY CASE WHEN u.account = ? THEN 0 WHEN u.account LIKE ? THEN 1 WHEN u.nickname LIKE ? THEN 2 ELSE 3 END,
          u.id DESC
-LIMIT ?`, meID, meID, meID, keyword, prefix, pattern, limit).Scan(&users).Error
+LIMIT ?`, meID, keyword, pattern, meID, meID, keyword, prefix, pattern, limit).Scan(&users).Error
 	return users, translate(err)
 }
 
@@ -204,7 +205,7 @@ func (s *GormSocialStore) UpdateRequestStatus(ctx context.Context, id uint64, st
 func (s *GormSocialStore) InsertFriendPair(ctx context.Context, a, b uint64, now time.Time) error {
 	rows := []UserFriend{{UserID: a, FriendID: b, CreatedAt: now}, {UserID: b, FriendID: a, CreatedAt: now}}
 	for i := range rows {
-		err := s.db.WithContext(ctx).Raw(
+		err := s.db.WithContext(ctx).Exec(
 			"INSERT IGNORE INTO user_friend (id, user_id, friend_id, alias, created_at) VALUES (?, ?, ?, '', ?)",
 			friendRowID(a, b, i), rows[i].UserID, rows[i].FriendID, now).Error
 		if err != nil {
