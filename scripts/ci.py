@@ -372,12 +372,40 @@ def doc_kind(path: Path, policy: dict) -> tuple[str, int | None]:
     return "general", docs["default_max_chars"]
 
 
+def tracked_doc_files() -> list[Path]:
+    """Return versioned markdown files; local ignored notes are not part of CI."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "-z", "--", "*.md", "*.markdown"],
+            capture_output=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return [
+            path
+            for path in iter_files(MARKDOWN_SUFFIXES)
+            if path.name.lower() != "license" and "落地" not in path.parts
+        ]
+    files: list[Path] = []
+    for raw in proc.stdout.decode("utf-8", errors="replace").split("\0"):
+        if not raw:
+            continue
+        path = ROOT / raw
+        if not path.is_file():
+            continue
+        if path.suffix.lower() not in MARKDOWN_SUFFIXES:
+            continue
+        rel = path.relative_to(ROOT)
+        if any(part in EXCLUDED_DIRS for part in rel.parts):
+            continue
+        if path.name.lower() == "license" or "落地" in path.parts:
+            continue
+        files.append(path)
+    return sorted(files)
+
+
 def check_docs(report: Report, policy: dict) -> None:
-    docs = [
-        path
-        for path in iter_files(MARKDOWN_SUFFIXES)
-        if path.name.lower() != "license" and "落地" not in path.parts
-    ]
+    docs = tracked_doc_files()
     paragraph_map: dict[str, list[str]] = {}
     min_chars = policy["docs"]["duplicate_paragraph_min_chars"]
     budget_violations = 0
@@ -421,7 +449,7 @@ def check_docs(report: Report, policy: dict) -> None:
 
     if budget_violations == 0:
         report.info(
-            f"documents checked: {len(docs)} files (including local ignored docs), "
+            f"documents checked: {len(docs)} versioned files, "
             f"budget/duplicate/link checks passed"
         )
 

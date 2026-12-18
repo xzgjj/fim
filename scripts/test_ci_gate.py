@@ -3,6 +3,19 @@ import unittest
 import ci
 
 
+class TrackedDocsTests(unittest.TestCase):
+    def test_docs_gate_uses_versioned_markdown_only(self):
+        files = ci.tracked_doc_files()
+        self.assertIn((ci.ROOT / "docs" / "testing.md").resolve(), {p.resolve() for p in files})
+        self.assertTrue(all(p.suffix.lower() in {".md", ".markdown"} for p in files))
+        # Local ignored review attachments living under docs/ must not enter CI budgets.
+        tracked = {
+            p.resolve()
+            for p in files
+        }
+        self.assertFalse(any("数据库审查" in str(p) for p in tracked))
+
+
 class SelfApprovalTests(unittest.TestCase):
     def setUp(self):
         self.sha = "a" * 40
