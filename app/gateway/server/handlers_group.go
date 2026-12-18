@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	filepb "fim/app/file/rpc/pb"
 	"fim/app/gateway/response"
 	grouppb "fim/app/group/rpc/pb"
 	"fim/pkg/errno"
@@ -437,4 +438,39 @@ func (a *App) handleDisbandGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.Write(w, r, map[string]any{}, nil)
+}
+
+// handleGetGroupAvatar 返回群头像的短期签名地址。
+// 只有群成员可以取：先按调用者身份读群（顺带完成成员校验），再用头像文件的
+// 上传者身份向文件服务换取签名 URL，避免为非消息引用文件开口子。
+func (a *App) handleGetGroupAvatar(w http.ResponseWriter, r *http.Request) {
+	uid, gid, ok := a.groupPathCaller(w, r)
+	if !ok {
+		return
+	}
+	group, rpcErr := a.group.GetGroup(r.Context(), &grouppb.GetGroupReq{ViewerID: uid, GroupID: gid})
+	if a.rpcFailed(w, r, "group.GetGroup", rpcErr) {
+		return
+	}
+	if group.Group == nil || group.Group.AvatarFileID <= 0 {
+		response.Write(w, r, avatarView{}, nil)
+		return
+	}
+	if a.file == nil {
+		response.Write(w, r, nil, errno.New(errno.InternalError, "文件服务未接入"))
+		return
+	}
+	meta, metaErr := a.file.GetFileMeta(r.Context(), &filepb.GetFileMetaReq{FileID: group.Group.AvatarFileID})
+	if a.rpcFailed(w, r, "file.GetFileMeta", metaErr) {
+		return
+	}
+	if meta.Meta == nil || meta.Meta.Category != 1 || meta.Meta.UploaderID <= 0 {
+		response.Write(w, r, nil, errno.New(errno.FileNotFound, ""))
+		return
+	}
+	file, fileErr := a.file.GetFile(r.Context(), &filepb.GetFileReq{UserID: meta.Meta.UploaderID, FileID: group.Group.AvatarFileID})
+	if a.rpcFailed(w, r, "file.GetFile", fileErr) {
+		return
+	}
+	response.Write(w, r, avatarView{FileID: file.FileID, URL: file.URL, ExpiresAt: file.ExpiresAt}, nil)
 }

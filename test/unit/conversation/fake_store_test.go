@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ type memStore struct {
 	members map[string]*model.ConversationMember
 	msgs    map[uint64]*model.Message
 	events  []outbox.Event
+	favs    map[uint64]*model.Favorite
 }
 
 func newMemStore() *memStore {
@@ -31,6 +33,7 @@ func newMemStore() *memStore {
 		convs:   map[uint64]*model.Conversation{},
 		members: map[string]*model.ConversationMember{},
 		msgs:    map[uint64]*model.Message{},
+		favs:    map[uint64]*model.Favorite{},
 	}
 }
 
@@ -556,4 +559,85 @@ func newService(t *testing.T, mod func(*logic.Options)) (*logic.Service, *memSto
 		t.Fatalf("new service: %v", err)
 	}
 	return svc, st, cache, clock
+}
+
+// ListChatFiles 返回该用户可读的富媒体消息（内存实现，供单测使用）。
+func (s *memStore) ListChatFiles(_ context.Context, userID, conversationID int64, keyword string, beforeID uint64, limit int) ([]model.Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []model.Message
+	for _, m := range s.msgs {
+		if m.MsgType < model.MsgTypeImage || m.MsgType > model.MsgTypeVideo || m.Status != model.MessageNormal {
+			continue
+		}
+		if conversationID > 0 && m.ConversationID != uint64(conversationID) {
+			continue
+		}
+		if beforeID > 0 && m.ID >= beforeID {
+			continue
+		}
+		mem, ok := s.members[memberKey2(m.ConversationID, uint64(userID))]
+		if !ok || mem.Status != model.MemberActive {
+			continue
+		}
+		if keyword != "" {
+			var body struct {
+				Name string `json:"name"`
+			}
+			if json.Unmarshal(m.Content, &body) != nil || !strings.Contains(body.Name, keyword) {
+				continue
+			}
+		}
+		out = append(out, *m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// InsertFavorite 幂等收藏。
+func (s *memStore) InsertFavorite(_ context.Context, fav *model.Favorite) (*model.Favorite, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.favs {
+		if existing.UserID == fav.UserID && existing.MessageID == fav.MessageID {
+			return existing, nil
+		}
+	}
+	cp := *fav
+	cp.Content = append([]byte(nil), fav.Content...)
+	s.favs[fav.ID] = &cp
+	return &cp, nil
+}
+
+// ListFavorites 倒序分页。
+func (s *memStore) ListFavorites(_ context.Context, userID uint64, beforeID uint64, limit int) ([]model.Favorite, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []model.Favorite
+	for _, f := range s.favs {
+		if f.UserID != userID || (beforeID > 0 && f.ID >= beforeID) {
+			continue
+		}
+		out = append(out, *f)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// DeleteFavorite 删除自己的收藏。
+func (s *memStore) DeleteFavorite(_ context.Context, userID, favoriteID uint64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fav, ok := s.favs[favoriteID]
+	if !ok || fav.UserID != userID {
+		return false, nil
+	}
+	delete(s.favs, favoriteID)
+	return true, nil
 }

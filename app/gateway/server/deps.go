@@ -62,6 +62,10 @@ type ConversationClient interface {
 	DeleteConversation(ctx context.Context, req *convpb.DeleteConversationReq) (*convpb.DeleteConversationResp, error)
 	GetMessage(ctx context.Context, req *convpb.GetMessageReq) (*convpb.GetMessageResp, error)
 	AppendCallRecord(ctx context.Context, req *convpb.AppendCallRecordReq) (*convpb.AppendCallRecordResp, error)
+	ListChatFiles(ctx context.Context, req *convpb.ListChatFilesReq) (*convpb.ListChatFilesResp, error)
+	AddFavorite(ctx context.Context, req *convpb.AddFavoriteReq) (*convpb.AddFavoriteResp, error)
+	ListFavorites(ctx context.Context, req *convpb.ListFavoritesReq) (*convpb.ListFavoritesResp, error)
+	DeleteFavorite(ctx context.Context, req *convpb.DeleteFavoriteReq) (*convpb.DeleteFavoriteResp, error)
 }
 
 // FileClient is the file RPC surface consumed by gateway (spec4-1/spec4-2).

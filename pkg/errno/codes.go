@@ -32,6 +32,7 @@ const (
 	MessageNotFound       Code = 40003
 	RecallExpired         Code = 40004
 	NotGroupConversation  Code = 40005
+	FavoriteNotFound      Code = 40006
 
 	GroupNotFound         Code = 50001
 	NotGroupMember        Code = 50002
@@ -84,6 +85,7 @@ var definitions = []Meta{
 	{MessageNotFound, "MessageNotFound", "消息不存在"},
 	{RecallExpired, "RecallExpired", "超过撤回时间窗口或非本人消息"},
 	{NotGroupConversation, "NotGroupConversation", "非群会话，不支持该操作"},
+	{FavoriteNotFound, "FavoriteNotFound", "收藏不存在或已删除"},
 	{GroupNotFound, "GroupNotFound", "群不存在"},
 	{NotGroupMember, "NotGroupMember", "非群成员"},
 	{GroupDisbanded, "GroupDisbanded", "群已解散或已封禁"},

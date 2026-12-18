@@ -56,6 +56,10 @@ type fakeConvClient struct {
 	lastCallRecord *convpb.AppendCallRecordReq
 	lastListMsg    *convpb.ListMessagesReq
 	lastDelete     *convpb.DeleteConversationReq
+	lastChatFiles  *convpb.ListChatFilesReq
+	lastAddFav     *convpb.AddFavoriteReq
+	lastListFav    *convpb.ListFavoritesReq
+	lastDelFav     *convpb.DeleteFavoriteReq
 	sendErr        error
 	listErr        error
 	syncErr        error
@@ -157,6 +161,51 @@ func (f *fakeConvClient) AppendCallRecord(_ context.Context, req *convpb.AppendC
 		return nil, f.sendErr
 	}
 	return &convpb.AppendCallRecordResp{MessageID: 200, Seq: 8, ConversationID: 5, CreatedAt: 1700}, nil
+}
+
+func (f *fakeConvClient) ListChatFiles(_ context.Context, req *convpb.ListChatFilesReq) (*convpb.ListChatFilesResp, error) {
+	f.lastChatFiles = req
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &convpb.ListChatFilesResp{
+		Items: []convpb.ChatFileDTO{{
+			MessageID: 11, ConversationID: 5, SenderID: 7, MsgType: 3,
+			Content: []byte(`{"fileId":9,"name":"spec.pdf","size":1024}`), CreatedAt: 1700,
+		}},
+		HasMore: true, NextCursor: 11,
+	}, nil
+}
+
+func (f *fakeConvClient) AddFavorite(_ context.Context, req *convpb.AddFavoriteReq) (*convpb.AddFavoriteResp, error) {
+	f.lastAddFav = req
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &convpb.AddFavoriteResp{Favorite: &convpb.FavoriteDTO{
+		FavoriteID: 31, MessageID: req.MessageID, ConversationID: 5, SenderID: 7, MsgType: 1,
+		Content: []byte(`{"text":"hello"}`), CreatedAt: 1700,
+	}}, nil
+}
+
+func (f *fakeConvClient) ListFavorites(_ context.Context, req *convpb.ListFavoritesReq) (*convpb.ListFavoritesResp, error) {
+	f.lastListFav = req
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &convpb.ListFavoritesResp{
+		Items:      []convpb.FavoriteDTO{{FavoriteID: 31, MessageID: 11, ConversationID: 5, MsgType: 1, CreatedAt: 1700}},
+		HasMore:    false,
+		NextCursor: 31,
+	}, nil
+}
+
+func (f *fakeConvClient) DeleteFavorite(_ context.Context, req *convpb.DeleteFavoriteReq) (*convpb.DeleteFavoriteResp, error) {
+	f.lastDelFav = req
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &convpb.DeleteFavoriteResp{FavoriteID: req.FavoriteID}, nil
 }
 
 type fakePresence struct {

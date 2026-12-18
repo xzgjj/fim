@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -364,4 +365,81 @@ func (s *GormStore) CanAccessFile(ctx context.Context, userID, fileID int64) (bo
 			"WHERE cm.user_id = ? AND cm.status = ? AND c.status = ? AND "+fileRefCondition+" LIMIT 1",
 		userID, MemberActive, ConversationNormal, id, id).Scan(&found).Error
 	return len(found) > 0, translate(err)
+}
+
+// likePattern 转义 LIKE 通配符，避免用户输入 % 或 _ 把检索范围放大。
+func likePattern(keyword string) string {
+	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + replacer.Replace(keyword) + "%"
+}
+
+const chatFileSelect = "m.id, m.conversation_id, m.seq, m.sender_id, m.msg_type, m.content, " +
+	"m.client_msg_id, m.reply_to_id, m.status, m.created_at, m.updated_at, m.recalled_at"
+
+// ListChatFiles 返回用户可读的富媒体消息（2=图片 3=文件 4=语音 5=视频），
+// 按 id 倒序分页，供“聊天文件”面板使用。
+func (s *GormStore) ListChatFiles(ctx context.Context, userID, conversationID int64, keyword string, beforeID uint64, limit int) ([]Message, error) {
+	query := "SELECT " + chatFileSelect + " FROM message AS m " +
+		"JOIN conversation_member AS cm ON cm.conversation_id = m.conversation_id " +
+		"JOIN conversation AS c ON c.id = m.conversation_id " +
+		"WHERE cm.user_id = ? AND cm.status = ? AND c.status = ? AND m.status = ? " +
+		"AND m.msg_type IN (?, ?, ?, ?)"
+	args := []any{userID, MemberActive, ConversationNormal, MessageNormal, MsgTypeImage, MsgTypeFile, MsgTypeVoice, MsgTypeVideo}
+	if conversationID > 0 {
+		query += " AND m.conversation_id = ?"
+		args = append(args, conversationID)
+	}
+	if keyword != "" {
+		query += " AND JSON_UNQUOTE(JSON_EXTRACT(m.content, '$.name')) LIKE ?"
+		args = append(args, likePattern(keyword))
+	}
+	if beforeID > 0 {
+		query += " AND m.id < ?"
+		args = append(args, beforeID)
+	}
+	query += " ORDER BY m.id DESC LIMIT ?"
+	args = append(args, limit)
+	var out []Message
+	err := s.db.WithContext(ctx).Raw(query, args...).Scan(&out).Error
+	return out, translate(err)
+}
+
+// InsertFavorite 幂等写入收藏：命中 (user_id, message_id) 唯一键时返回已有记录。
+func (s *GormStore) InsertFavorite(ctx context.Context, fav *Favorite) (*Favorite, error) {
+	err := translate(s.db.WithContext(ctx).Create(fav).Error)
+	if err == nil {
+		return fav, nil
+	}
+	if !errors.Is(err, ErrDuplicate) {
+		return nil, err
+	}
+	var existing Favorite
+	lookupErr := s.db.WithContext(ctx).Where("user_id = ? AND message_id = ?", fav.UserID, fav.MessageID).
+		First(&existing).Error
+	if lookupErr != nil {
+		return nil, translate(lookupErr)
+	}
+	return &existing, nil
+}
+
+// ListFavorites 按 id 倒序分页。
+func (s *GormStore) ListFavorites(ctx context.Context, userID uint64, beforeID uint64, limit int) ([]Favorite, error) {
+	query := s.db.WithContext(ctx).Where("user_id = ?", userID)
+	if beforeID > 0 {
+		query = query.Where("id < ?", beforeID)
+	}
+	var out []Favorite
+	err := query.Order("id DESC").Limit(limit).Find(&out).Error
+	return out, translate(err)
+}
+
+// DeleteFavorite 只允许删除自己的收藏。
+func (s *GormStore) DeleteFavorite(ctx context.Context, userID, favoriteID uint64) (bool, error) {
+	res := s.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", favoriteID, userID).
+		Delete(&Favorite{})
+	if res.Error != nil {
+		return false, translate(res.Error)
+	}
+	return res.RowsAffected > 0, nil
 }

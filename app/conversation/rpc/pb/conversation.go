@@ -29,6 +29,10 @@ const (
 	MethodAppendCallRecord         = "/fim.conversation.Conversation/AppendCallRecord"
 	MethodCanAccessFile            = "/fim.conversation.Conversation/CanAccessFile"
 	MethodIsFileReferenced         = "/fim.conversation.Conversation/IsFileReferenced"
+	MethodListChatFiles            = "/fim.conversation.Conversation/ListChatFiles"
+	MethodAddFavorite              = "/fim.conversation.Conversation/AddFavorite"
+	MethodListFavorites            = "/fim.conversation.Conversation/ListFavorites"
+	MethodDeleteFavorite           = "/fim.conversation.Conversation/DeleteFavorite"
 )
 
 // SendMessageReq is the message send input (sender comes from auth context).
@@ -338,6 +342,10 @@ type ConversationServer interface {
 	AppendCallRecord(ctx context.Context, req *AppendCallRecordReq) (*AppendCallRecordResp, error)
 	CanAccessFile(ctx context.Context, req *CanAccessFileReq) (*CanAccessFileResp, error)
 	IsFileReferenced(ctx context.Context, req *IsFileReferencedReq) (*IsFileReferencedResp, error)
+	ListChatFiles(ctx context.Context, req *ListChatFilesReq) (*ListChatFilesResp, error)
+	AddFavorite(ctx context.Context, req *AddFavoriteReq) (*AddFavoriteResp, error)
+	ListFavorites(ctx context.Context, req *ListFavoritesReq) (*ListFavoritesResp, error)
+	DeleteFavorite(ctx context.Context, req *DeleteFavoriteReq) (*DeleteFavoriteResp, error)
 }
 
 // RegisterConversationServer registers srv on the gRPC server.
@@ -366,6 +374,10 @@ var ConversationServiceDesc = grpc.ServiceDesc{
 		{MethodName: "AppendCallRecord", Handler: rpcx.UnaryHandler(newAppendCallRecordResp, ConversationServer.AppendCallRecord)},
 		{MethodName: "CanAccessFile", Handler: rpcx.UnaryHandler(newCanAccessFileResp, ConversationServer.CanAccessFile)},
 		{MethodName: "IsFileReferenced", Handler: rpcx.UnaryHandler(newIsFileReferencedResp, ConversationServer.IsFileReferenced)},
+		{MethodName: "ListChatFiles", Handler: rpcx.UnaryHandler(newListChatFilesResp, ConversationServer.ListChatFiles)},
+		{MethodName: "AddFavorite", Handler: rpcx.UnaryHandler(newAddFavoriteResp, ConversationServer.AddFavorite)},
+		{MethodName: "ListFavorites", Handler: rpcx.UnaryHandler(newListFavoritesResp, ConversationServer.ListFavorites)},
+		{MethodName: "DeleteFavorite", Handler: rpcx.UnaryHandler(newDeleteFavoriteResp, ConversationServer.DeleteFavorite)},
 	},
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "app/conversation/rpc/conversation.proto",

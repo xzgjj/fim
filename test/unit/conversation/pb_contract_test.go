@@ -67,11 +67,23 @@ func (dummyConvServer) CanAccessFile(context.Context, *convpb.CanAccessFileReq) 
 func (dummyConvServer) IsFileReferenced(context.Context, *convpb.IsFileReferencedReq) (*convpb.IsFileReferencedResp, error) {
 	return &convpb.IsFileReferencedResp{}, nil
 }
+func (dummyConvServer) ListChatFiles(context.Context, *convpb.ListChatFilesReq) (*convpb.ListChatFilesResp, error) {
+	return &convpb.ListChatFilesResp{}, nil
+}
+func (dummyConvServer) AddFavorite(context.Context, *convpb.AddFavoriteReq) (*convpb.AddFavoriteResp, error) {
+	return &convpb.AddFavoriteResp{}, nil
+}
+func (dummyConvServer) ListFavorites(context.Context, *convpb.ListFavoritesReq) (*convpb.ListFavoritesResp, error) {
+	return &convpb.ListFavoritesResp{}, nil
+}
+func (dummyConvServer) DeleteFavorite(context.Context, *convpb.DeleteFavoriteReq) (*convpb.DeleteFavoriteResp, error) {
+	return &convpb.DeleteFavoriteResp{}, nil
+}
 
 func TestConversationServiceDescriptorAndRespBase(t *testing.T) {
 	reg := &convRegistrar{}
 	convpb.RegisterConversationServer(reg, dummyConvServer{})
-	if reg.desc == nil || reg.desc.ServiceName != "fim.conversation.Conversation" || len(reg.desc.Methods) != 16 {
+	if reg.desc == nil || reg.desc.ServiceName != "fim.conversation.Conversation" || len(reg.desc.Methods) != 20 {
 		t.Fatalf("unexpected conversation descriptor: %+v", reg.desc)
 	}
 	envs := []rpcx.Envelope{

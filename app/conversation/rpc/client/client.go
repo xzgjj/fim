@@ -171,3 +171,39 @@ func (c *Client) IsFileReferenced(ctx context.Context, req *pb.IsFileReferencedR
 	}
 	return resp, nil
 }
+
+// ListChatFiles 查询用户可读的聊天文件（spec4-7）。
+func (c *Client) ListChatFiles(ctx context.Context, req *pb.ListChatFilesReq) (*pb.ListChatFilesResp, error) {
+	resp := &pb.ListChatFilesResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodListChatFiles, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// AddFavorite 收藏一条消息。
+func (c *Client) AddFavorite(ctx context.Context, req *pb.AddFavoriteReq) (*pb.AddFavoriteResp, error) {
+	resp := &pb.AddFavoriteResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodAddFavorite, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// ListFavorites 分页读取收藏。
+func (c *Client) ListFavorites(ctx context.Context, req *pb.ListFavoritesReq) (*pb.ListFavoritesResp, error) {
+	resp := &pb.ListFavoritesResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodListFavorites, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// DeleteFavorite 删除收藏。
+func (c *Client) DeleteFavorite(ctx context.Context, req *pb.DeleteFavoriteReq) (*pb.DeleteFavoriteResp, error) {
+	resp := &pb.DeleteFavoriteResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodDeleteFavorite, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}

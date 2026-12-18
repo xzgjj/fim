@@ -107,6 +107,22 @@ type ConversationRow struct {
 	PinnedAt *time.Time `gorm:"column:pinned_at"`
 }
 
+// Favorite is a user-scoped snapshot of one message (spec4-7 收藏).
+// 保存快照而不是只存 message_id，消息撤回或清理后收藏内容仍然可读。
+type Favorite struct {
+	ID             uint64    `gorm:"primaryKey;column:id"`
+	UserID         uint64    `gorm:"column:user_id;uniqueIndex:uk_user_message"`
+	MessageID      uint64    `gorm:"column:message_id;uniqueIndex:uk_user_message"`
+	ConversationID uint64    `gorm:"column:conversation_id"`
+	SenderID       uint64    `gorm:"column:sender_id"`
+	MsgType        int8      `gorm:"column:msg_type"`
+	Content        []byte    `gorm:"column:content;type:json"`
+	CreatedAt      time.Time `gorm:"column:created_at;type:datetime(3)"`
+}
+
+// TableName pins the table name.
+func (Favorite) TableName() string { return "user_favorite" }
+
 // Store is the persistence port; Transaction hands the same port bound to a
 // database transaction to fn, so all writes commit or roll back together.
 type Store interface {
@@ -140,4 +156,13 @@ type Store interface {
 	CanAccessFile(ctx context.Context, userID, fileID int64) (bool, error)
 	// IsFileReferenced reports whether any message content references fileID.
 	IsFileReferenced(ctx context.Context, fileID int64) (bool, error)
+	// ListChatFiles pages rich-media messages (msg_type 2..5) the user can read
+	// (spec4-7 聊天文件)。conversationID<=0 表示跨会话；keyword 匹配文件名。
+	ListChatFiles(ctx context.Context, userID, conversationID int64, keyword string, beforeID uint64, limit int) ([]Message, error)
+	// InsertFavorite 幂等写入收藏：同一用户对同一消息只保留一条。
+	InsertFavorite(ctx context.Context, fav *Favorite) (*Favorite, error)
+	// ListFavorites 按 id 倒序分页返回用户收藏。
+	ListFavorites(ctx context.Context, userID uint64, beforeID uint64, limit int) ([]Favorite, error)
+	// DeleteFavorite 删除用户自己的收藏，返回是否命中。
+	DeleteFavorite(ctx context.Context, userID, favoriteID uint64) (bool, error)
 }

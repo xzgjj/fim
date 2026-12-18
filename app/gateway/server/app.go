@@ -105,6 +105,7 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodPost, "/api/v1/groups/{id}/join-requests", true, a.handleApplyJoinGroup},
 		{http.MethodGet, "/api/v1/groups/{id}/notices", true, a.handleListGroupNotices},
 		{http.MethodPost, "/api/v1/groups/{id}/notices", true, a.handlePublishNotice},
+		{http.MethodGet, "/api/v1/groups/{id}/avatar", true, a.handleGetGroupAvatar},
 		{http.MethodGet, "/api/v1/groups/{id}", true, a.handleGetGroup},
 		{http.MethodPut, "/api/v1/groups/{id}", true, a.handleUpdateGroup},
 		{http.MethodDelete, "/api/v1/groups/{id}", true, a.handleDisbandGroup},
@@ -122,6 +123,10 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodGet, "/api/v1/files/{id}", true, a.handleGetFile},
 		{http.MethodDelete, "/api/v1/files/{id}", true, a.handleDeleteFile},
 		{http.MethodGet, "/api/v1/call/ice", true, a.handleCallICE},
+		{http.MethodGet, "/api/v1/chat-files", true, a.handleListChatFiles},
+		{http.MethodGet, "/api/v1/favorites", true, a.handleListFavorites},
+		{http.MethodPost, "/api/v1/favorites", true, a.handleAddFavorite},
+		{http.MethodDelete, "/api/v1/favorites/{id}", true, a.handleDeleteFavorite},
 	}
 	if a.wsHandler != nil {
 		routes = append(routes, routeEntry{http.MethodGet, "/ws", false, a.wsHandler.ServeHTTP})
