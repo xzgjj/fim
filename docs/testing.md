@@ -8,7 +8,7 @@
 - 元数据中的 `files`、`tests`、`benchmarks` 为**脚本生成计数**：由 `scripts/gen_testing.py` 扫描测试树自动回写，请勿手工修改。
 - 计数口径：`kind=go`（缺省）扫描 `*_test.go`，`files` 为文件数、`tests` 为 `func TestXxx(` 数、`benchmarks` 为 `func BenchmarkXxx(` 数；`kind=vitest|playwright` 扫描 `*.spec.ts`，`files` 为 spec 文件数、`tests` 为 `it(`/`test(`（含 `it.each` 顶层定义）数、`benchmarks=0`。
 - 新增/调整策略行或测试后，运行 `python3 scripts/gen_testing.py` 重新生成；CI 通过 `python3 scripts/gen_testing.py --check` 校验是否已同步。
-- 前端门禁由 `python scripts/ci.py all`（或 `web` 子命令）执行：`pnpm typecheck`、`pnpm test:unit`（Vitest/jsdom）、`pnpm build`、`pnpm check:budget`（对 `build/web/assets/*.{js,css}` 统计 gzip 总量并与 `runtime.ui.bundleBudgetKb` 比较，记录写入 `build/web-budget.json`）、`pnpm test:e2e`（Playwright，默认 Chromium 路由级 mock 后端 `e2e/mockBackend.ts`，覆盖双浏览器收发/已读/撤回/置顶/ACK 重发/断线补拉/kick/auth.expired/XSS/游标历史分页且上翻不强制滚底；M3 社交出口好友链路与群链路见下方 M3 章节）。真实后端双浏览器 E2E 用例在 `web/e2e/realBackend.spec.ts`，默认由 `FIM_E2E_REAL=1` 开关跳过；设置 `FIM_DEV_BACKEND=http://<WSL_IP>:8888` 与 `FIM_E2E_REAL=1` 后执行 `pnpm exec playwright test e2e/realBackend.spec.ts`，会经公开 REST 注册两个唯一账号、建立单聊，并在真实网关/WS/Kafka/MySQL 上验证发送→实时送达→已读→撤回→置顶（按成员隔离）→断线重连补拉（M2 聊天链路 2026-12-18 曾实测通过，约 5.5s）；**该文件仅覆盖 M2 聊天链路，M3 好友/群聊真实后端 E2E 当前未验证**，本轮 M3 出口 E2E 为 mock 后端双浏览器流程。前端 runtime 默认值已在上述 M2 真实后端用例中验证连通性；WS 心跳、虚拟滚动阈值等容量项留在 E3 复测。
+- 前端门禁由 `python scripts/ci.py all`（或 `web` 子命令）执行：`pnpm typecheck`、`pnpm test:unit`（Vitest/jsdom）、`pnpm build`、`pnpm check:budget`（对 `build/web/assets/*.{js,css}` 统计 gzip 总量并与 `runtime.ui.bundleBudgetKb` 比较，记录写入 `build/web-budget.json`）、`pnpm test:e2e`（Playwright，默认 Chromium 路由级 mock 后端 `e2e/mockBackend.ts`，覆盖双浏览器收发/已读/撤回/置顶/ACK 重发/断线补拉/kick/auth.expired/XSS/游标历史分页且上翻不强制滚底；M3 社交出口好友链路与群链路见下方 M3 章节；M4 富媒体入口（图片/文件/语音录制/引用回复）与 1v1 视频通话（来电、接听、静音、挂断、通话记录）见 `web/e2e/richMedia.spec.ts`）。真实后端双浏览器 E2E 用例在 `web/e2e/realBackend.spec.ts`，默认由 `FIM_E2E_REAL=1` 开关跳过；设置 `FIM_DEV_BACKEND=http://<WSL_IP>:8888` 与 `FIM_E2E_REAL=1` 后执行 `pnpm exec playwright test e2e/realBackend.spec.ts`，会经公开 REST 注册两个唯一账号、建立单聊，并在真实网关/WS/Kafka/MySQL 上验证发送→实时送达→已读→撤回→置顶（按成员隔离）→断线重连补拉（M2 聊天链路 2026-12-18 曾实测通过，约 5.5s）；**该文件仅覆盖 M2 聊天链路，M3 好友/群聊真实后端 E2E 当前未验证**，本轮 M3 出口 E2E 为 mock 后端双浏览器流程。前端 runtime 默认值已在上述 M2 真实后端用例中验证连通性；WS 心跳、虚拟滚动阈值等容量项留在 E3 复测。
 - 测试覆盖策略：依据 `docs/研究/fim需求拆解与交付对标.md` 生成基础测试用例，明确本阶段的单元测试（unit）与集成测试（integration）覆盖目标——核心模块覆盖率不低于 95%，且每个错误码路径与每条 P0/P1 需求验收点均有对应单元/集成用例，阶段验收时以覆盖率报告与需求-用例映射表为准。
 - 核心模块覆盖率口径：`fim/app/...`、`fim/pkg/...`、`fim/internal/...` 全量语句覆盖率，按 **unit + 真实 MySQL integration** 合并统计（2026-12-18 最终复测：unit 单跑 86.18%，integration 53.88%，合并 **95.44% = 3122/3271 语句**，达到 ≥95% 门禁）。为保证 outbox 并发与 DLQ 恢复用例不受在线服务中继干扰，集成测试使用独立 MySQL 库（如 `fim_conversation_test`，避免与 systemd 服务共用 `fim_conversation`），并设置 `FIM_TEST_KAFKA_BROKERS` 打开真实 Kafka 用例。验证命令（WSL 内执行，MySQL 库可先 `CREATE DATABASE fim_conversation_test` 并授权给 `fim` 用户；DSN 变量从 `/etc/fim/conversation.env` 读取，勿在文档/日志中写明文密码）：
   - `GOMODCACHE=/mnt/d/go_project/gopath/pkg/mod GOPROXY=off go test -tags=unit -count=1 -covermode=atomic -coverpkg=fim/app/...,fim/pkg/...,fim/internal/... -coverprofile=build/cover_u_wsl.out ./test/unit/...`
@@ -22,15 +22,16 @@
 | Scope 作用域 | Level 级别 | Runner 运行器 | Args 参数 | Metadata 元数据 |
 | --- | --- | --- | --- | --- |
 | auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=12; tests=50; benchmarks=1 |
-| conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=7; tests=28; benchmarks=0 |
-| file | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/file/...` | dir=test/unit/file; files=0; tests=0; benchmarks=0 |
-| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=23; tests=131; benchmarks=1 |
+| conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=8; tests=34; benchmarks=0 |
+| file | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/file/...` | dir=test/unit/file; files=1; tests=14; benchmarks=0 |
+| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=25; tests=142; benchmarks=1 |
 | group | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/group/...` | dir=test/unit/group; files=3; tests=16; benchmarks=0 |
 | log | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/log/...` | dir=test/unit/log; files=0; tests=0; benchmarks=0 |
+| oss | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/oss/...` | dir=test/unit/oss; files=1; tests=7; benchmarks=0 |
 | system | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/system/...` | dir=test/unit/system; files=3; tests=12; benchmarks=0 |
 | user | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/user/...` | dir=test/unit/user; files=3; tests=16; benchmarks=0 |
 | auth | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/auth/...` | dir=test/integration/auth; files=3; tests=10; benchmarks=0 |
-| conversation | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/conversation/...` | dir=test/integration/conversation; files=5; tests=13; benchmarks=0 |
+| conversation | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/conversation/...` | dir=test/integration/conversation; files=6; tests=14; benchmarks=0 |
 | file | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/file/...` | dir=test/integration/file; files=0; tests=0; benchmarks=0 |
 | gateway | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/gateway/...` | dir=test/integration/gateway; files=3; tests=8; benchmarks=0 |
 | group | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/group/...` | dir=test/integration/group; files=1; tests=3; benchmarks=0 |
@@ -39,8 +40,8 @@
 | user | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/user/...` | dir=test/integration/user; files=2; tests=6; benchmarks=0 |
 | cross-service | e2e | go test | `-tags=e2e -count=1 -timeout=10m ./test/e2e/...` | dir=test/e2e; files=1; tests=1; benchmarks=0 |
 | cross-service | regression | go test | `-tags=regression -count=1 -timeout=10m ./test/regression/...` | dir=test/regression; files=1; tests=1; benchmarks=0 |
-| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=9; tests=87; benchmarks=0 |
-| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=6; tests=16; benchmarks=0 |
+| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=13; tests=126; benchmarks=0 |
+| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=7; tests=18; benchmarks=0 |
 <!-- END:TEST_STRATEGY -->
 
 ## 错误码覆盖
@@ -58,6 +59,14 @@
 - 前端组件/store 单测：`web/tests/unit/social.spec.ts` 覆盖 contact/group store 与实时事件；`web/tests/unit/socialComponents.spec.ts`（7 例）覆盖联系人“我发出的申请”展示与撤回、删除好友/拉黑二次确认、群成员 owner/admin/user 菜单可见性、踢人/退群/解散二次确认、50004/50009/50010/50008 错误文案；`web/tests/unit/error.spec.ts` 校验上述错误码映射。
 - 出口 E2E（Playwright + `mockBackend.ts`，2026-12-18 执行 `pnpm exec playwright test`：14 passed，1 skipped）：`web/e2e/social.spec.ts` 覆盖联系人搜索、建群公告/申请审批及拉黑刷新后取消拉黑恢复好友；`web/e2e/socialFlows.spec.ts` 使用多个独立浏览器上下文共享同一 mock 后端，覆盖好友链路（搜索用户→发送申请→撤回→重新申请→对方同意→presence 上线/下线/再上线→单聊双向收发）与群链路（建群→邀请→搜索并申请→审批入群→禁言→踢人→成员退群→群主解散）。
 - 真实后端社交 E2E：**当前未验证**。`web/e2e/realBackend.spec.ts` 仍只覆盖 M2 聊天链路且未设置 `FIM_E2E_REAL=1` 时跳过；本轮未启动真实 systemd 栈执行 M3 好友/群聊双浏览器真实链路。`docs/cli.md` 已包含 `fim config check` 对 conversation/group 的支持及可复制示例。
+
+## M4 文件服务、富媒体与通话测试（spec4-1 / spec4-2 / spec4-3）
+
+- 后端单测：`test/unit/file/file_test.go` 覆盖上传流式大小限制、魔术字节/扩展名/MIME 白名单、元数据重写、UUID 对象键、GetFile 权限（owner/成员/越权统一 60003）、DeleteFile 引用保护 20003、Cleanup/outbox relayer；`test/unit/oss/s3_test.go` 覆盖 SigV4 签名、EnsureBucket、multipart 分片阈值（5MiB）、RemoveObject、PresignGet 过期时间；`test/unit/conversation/rich_media_call_test.go` 覆盖富媒体 send 校验与 msgType 1–8 边界、`AppendCallRecord` 幂等、`CanAccessFile`/`IsFileReferenced`；`test/unit/gateway/call_test.go` 覆盖 Redis Lua 信令状态机（invite/accept/reject/candidate/hangup/timeout/busy/offline）与 sweep 超时/最大时长；`test/unit/gateway/media_files_test.go` 覆盖严格 JSON guard、分类映射、语音时长、视频 poster 校验、文件 REST 与限流 90001、`/call/ice` 凭据 HMAC 计算。
+- 前端单测：`web/tests/unit/media.spec.ts` 覆盖上传校验/进度/取消、签名 URL 缓存过期与单次刷新、图片/视频探测、录音器（mime 选择、自动停止、取消释放轨道、权限错误文案）；`web/tests/unit/call.spec.ts` 覆盖 CallManager 呼叫/接听/拒绝/忙线/离线/超时/ICE 断连与清理；`web/tests/unit/richComponents.spec.ts` 覆盖图片灯箱与失败刷新、文件下载、语音已读、视频封面/播放、通话记录与引用预览；`web/tests/unit/composerMedia.spec.ts` 覆盖图片/文件/语音/视频入口、本地大小拦截、录音弹窗与引用取消；`web/tests/unit/components.spec.ts` 对齐 msgType=7 系统消息。
+- 前端 E2E（`web/e2e/richMedia.spec.ts`，mock 后端）：覆盖图片→文件→语音录制发送→引用回复，以及双浏览器 1v1 视频通话（呼叫→来电弹窗→接听→静音切换→挂断→双方收到 msgType=8 通话记录）；媒体设备、MediaRecorder 与 RTCPeerConnection 通过 `addInitScript` 注入 fake 实现，`MockBackend` 扩展了 multipart 文件上传/签名访问/`/call/ice`/富媒体 guard 重写/`call.*` 信令与通话记录推送。
+- 错误码覆盖：60001/60002/60004 在前端 `utils/error.ts` 与 `media/uploader.ts` 单测及 mock 上传校验覆盖；60003 覆盖文件查询/删除越权路径；20003 覆盖删除被引用文件与富媒体文件归属校验；90001 覆盖网关上传限流；10001/10002 覆盖严格字段、msgType 6–8 直发拒绝、上传参数与大小限制；80001 覆盖 `/call/ice` 配置缺失与网络错误映射。
+- 真实后端与外部依赖限制：本分支未安装 MinIO/coturn（受“未经同意不安装/升级外部软件”约束），真实对象存储与 TURN 中继端到端不可实测；`pkg/oss` 使用真实 SigV4 协议客户端并配 fake OSS store 单测，`test/integration/conversation/rich_media_integration_test.go` 依赖 `FIM_TEST_MYSQL_DSN`（ Windows 本地未设置时 SKIP，需在配置好 MySQL 的环境执行），真实 TURN 跨 NAT 演示（E2）需在部署 MinIO/coturn 后手工验证。
 
 ## M2 压力测试与真实后端验证
 
