@@ -57,23 +57,16 @@ func RunRetention(ctx context.Context, db *gorm.DB, interval, retention time.Dur
 	if interval <= 0 {
 		interval = time.Hour
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
+	runTicker(ctx, interval, func() {
+		n, err := CleanupPublished(ctx, db, time.Now(), retention, batch)
+		if err != nil {
+			if logger != nil && ctx.Err() == nil {
+				logger.Warn("outbox retention cleanup failed", slog.Any("error", err))
+			}
 			return
-		case <-ticker.C:
-			n, err := CleanupPublished(ctx, db, time.Now(), retention, batch)
-			if err != nil {
-				if logger != nil && ctx.Err() == nil {
-					logger.Warn("outbox retention cleanup failed", slog.Any("error", err))
-				}
-				continue
-			}
-			if n > 0 && logger != nil {
-				logger.Info("outbox retention cleanup", slog.Int64("deleted", n))
-			}
 		}
-	}
+		if n > 0 && logger != nil {
+			logger.Info("outbox retention cleanup", slog.Int64("deleted", n))
+		}
+	})
 }

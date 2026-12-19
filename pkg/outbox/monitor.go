@@ -123,21 +123,14 @@ func RunMonitor(ctx context.Context, db *gorm.DB, interval time.Duration, thresh
 	if interval <= 0 {
 		interval = time.Minute
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			stats, err := QueryStats(ctx, db)
-			if err != nil {
-				if logger != nil {
-					logger.Warn("outbox monitor query failed", slog.Any("error", err))
-				}
-				continue
+	runTicker(ctx, interval, func() {
+		stats, err := QueryStats(ctx, db)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("outbox monitor query failed", slog.Any("error", err))
 			}
-			LogAlerts(logger, stats.Alerts(time.Now(), thresholds))
+			return
 		}
-	}
+		LogAlerts(logger, stats.Alerts(time.Now(), thresholds))
+	})
 }
