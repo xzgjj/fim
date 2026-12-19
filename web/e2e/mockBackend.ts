@@ -190,6 +190,7 @@ export class MockBackend {
   readonly groupNotices: Array<{ noticeId: number; groupId: number; publisherId: number; content: string; createdAt: number }> = [];
   readonly joinRequests: Array<{ requestId: number; groupId: number; userId: number; message: string; status: number; createdAt: number }> = [];
   readonly favorites: StoredFavorite[] = [];
+  readonly recallExpiredIds = new Set<number>();
   private friendSeq = 0;
   private groupSeq = 0;
   private noticeSeq = 0;
@@ -237,6 +238,21 @@ export class MockBackend {
   async install(context: BrowserContext): Promise<void> {
     await context.route("**/api/v1/**", (route) => this.handleRest(route));
     await context.routeWebSocket(/\/ws/, (route) => this.attachSocket(route));
+  }
+
+  /** Marks the latest message with matching text as older than the 24h recall window. */
+  expireRecallByText(text: string): number {
+    for (const conv of this.conversations) {
+      for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
+        const message = conv.messages[i]!;
+        const content = message.content as Record<string, unknown> | undefined;
+        if (message.msgType === 1 && content && typeof content === "object" && content.text === text) {
+          this.recallExpiredIds.add(message.id);
+          return message.id;
+        }
+      }
+    }
+    return 0;
   }
 
   duplicateLastPush(conversationId = 100): void {
@@ -687,6 +703,10 @@ export class MockBackend {
     }
     const { conv, message } = found;
     if (!this.isMember(conv, conn.userId)) return;
+    if (this.recallExpiredIds.has(messageId)) {
+      this.sendToConn(conn, { cmd: "error", reqId, ts: nowMs(), data: { code: 40004, message: "超过24小时不可撤回" } });
+      return;
+    }
     message.status = 1;
     const payload = { conversationId: conv.id, messageId, operatorId: conn.userId, recalledAt: nowMs() };
     this.sendToConn(conn, { cmd: "msg.recall", reqId, ts: nowMs(), data: payload });
@@ -1600,6 +1620,7 @@ export class MockBackend {
     if (!this.isMember(found.conv, userId)) return envelopeErr(40002, "你不在该会话中");
     if (method === "GET" && !action) return envelopeOk(this.messageDto(found.message));
     if (method === "POST" && action === "recall") {
+      if (this.recallExpiredIds.has(messageId)) return envelopeErr(40004, "超过24小时不可撤回");
       found.message.status = 1;
       const payload = { conversationId: found.conv.id, messageId, operatorId: userId, recalledAt: nowMs() };
       for (const memberId of found.conv.members) {

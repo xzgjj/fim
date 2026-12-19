@@ -38,9 +38,12 @@ export class AckTimeoutError extends Error {
 }
 
 export class RealtimeRequestError extends Error {
+  readonly code: number;
+
   constructor(code: number, message?: string) {
     super(errorMessage(code, message));
     this.name = "RealtimeRequestError";
+    this.code = code;
   }
 }
 

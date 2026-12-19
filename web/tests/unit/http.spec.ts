@@ -145,7 +145,7 @@ describe("http wrapper", () => {
     hoisted.transport = async (config) => businessError(ErrorCode.RATE_LIMITED)(config as unknown as RecordedConfig);
     await expect(http.get("/x")).rejects.toMatchObject({ code: ErrorCode.RATE_LIMITED, message: "操作过于频繁" });
     hoisted.transport = async (config) => businessError(ErrorCode.RECALL_EXPIRED)(config as unknown as RecordedConfig);
-    await expect(http.get("/x")).rejects.toMatchObject({ code: ErrorCode.RECALL_EXPIRED, message: "超过可撤回时间" });
+    await expect(http.get("/x")).rejects.toMatchObject({ code: ErrorCode.RECALL_EXPIRED, message: "超过24小时不可撤回" });
     hoisted.transport = async (config) => businessError(12345)(config as unknown as RecordedConfig);
     await expect(http.get("/x")).rejects.toMatchObject({ code: 12345, message: "操作失败" });
   });

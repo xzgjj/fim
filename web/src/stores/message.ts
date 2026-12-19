@@ -4,6 +4,7 @@ import { conversationApi } from "@/api/conversation";
 import { runtime } from "@/config/runtime";
 import { uploadMedia, validateLocalFile, isUploadCancelled, UploadCancelledError } from "@/media/uploader";
 import { Cmd } from "@/realtime/frames";
+import { RealtimeRequestError } from "@/realtime/RealtimeClient";
 import { getRealtimeClient } from "@/realtime/instance";
 import type { FileCategory, Frame, LocalMessage, MessageDTO, SyncItem } from "@/types";
 import {
@@ -496,7 +497,9 @@ export const useMessageStore = defineStore("message", {
     async recall(conversationId: number, messageId: number): Promise<void> {
       try {
         await getRealtimeClient().request(Cmd.msgRecall, { messageId });
-      } catch {
+      } catch (err) {
+        // 业务拒绝（如超过 24 小时不可撤回）直接回传给界面，不再降级重试 REST。
+        if (err instanceof RealtimeRequestError) throw err;
         await conversationApi.recall(messageId);
       }
       this.applyRecall({ conversationId, messageId, operatorId: useAuthStore().userId });

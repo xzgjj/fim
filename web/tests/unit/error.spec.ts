@@ -3,7 +3,7 @@ import { ApiError, errorCodeOf, errorMessage, ErrorCode, isApiError } from "@/ut
 describe("error mapping", () => {
   it("maps specified codes to user copy", () => {
     expect(errorMessage(ErrorCode.RATE_LIMITED)).toBe("操作过于频繁");
-    expect(errorMessage(ErrorCode.RECALL_EXPIRED)).toBe("超过可撤回时间");
+    expect(errorMessage(ErrorCode.RECALL_EXPIRED)).toBe("超过24小时不可撤回");
     expect(errorMessage(ErrorCode.FORBIDDEN)).toBe("无权限执行该操作");
     expect(errorMessage(ErrorCode.GROUP_PERMISSION_DENIED)).toBe("无权限执行该群操作");
     expect(errorMessage(ErrorCode.OWNER_CANNOT_LEAVE)).toBe("群主不能退出群聊，请先转让或解散群");

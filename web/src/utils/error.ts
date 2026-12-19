@@ -70,7 +70,7 @@ const ERROR_TEXT: Record<number, string> = {
   [ErrorCode.CONVERSATION_NOT_FOUND]: "会话不存在",
   [ErrorCode.NOT_CONVERSATION_MEMBER]: "你不在该会话中",
   [ErrorCode.MESSAGE_NOT_FOUND]: "消息不存在",
-  [ErrorCode.RECALL_EXPIRED]: "超过可撤回时间",
+  [ErrorCode.RECALL_EXPIRED]: "超过24小时不可撤回",
   [ErrorCode.FAVORITE_NOT_FOUND]: "收藏不存在或已删除",
   [ErrorCode.CANNOT_ADD_SELF]: "不能添加自己为好友",
   [ErrorCode.ALREADY_FRIENDS]: "你们已经是好友",

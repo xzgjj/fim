@@ -89,7 +89,7 @@ var definitions = []Meta{
 	{ConversationNotFound, "ConversationNotFound", "会话不存在"},
 	{NotConversationMember, "NotConversationMember", "非会话成员"},
 	{MessageNotFound, "MessageNotFound", "消息不存在"},
-	{RecallExpired, "RecallExpired", "超过撤回时间窗口或非本人消息"},
+	{RecallExpired, "RecallExpired", "超过24小时不可撤回"},
 	{NotGroupConversation, "NotGroupConversation", "非群会话，不支持该操作"},
 	{FavoriteNotFound, "FavoriteNotFound", "收藏不存在或已删除"},
 	{GroupNotFound, "GroupNotFound", "群不存在"},

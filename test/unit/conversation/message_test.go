@@ -293,6 +293,32 @@ func TestRecallMessage(t *testing.T) {
 	wantCode(t, recallErr(svc, 2, sent.MessageID), errno.RecallExpired)
 }
 
+func TestRecallWindow24HoursAndExpiredMessage(t *testing.T) {
+	svc, st, _, clock := newService(t, func(o *logic.Options) {
+		o.Limits.RecallWindow = 24 * time.Hour
+	})
+	seedSingle(st, 10, 1, 2, 0, clock.Now())
+	first, err := svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 10, SenderID: 1, ClientMsgID: "r24-1", MsgType: 1, Content: textContent("first")})
+	noErr(t, err, "send first")
+	clock.t = clock.t.Add(24 * time.Hour)
+	if _, err := svc.RecallMessage(ctx, &convpb.RecallMessageReq{UserID: 1, MessageID: first.MessageID}); err != nil {
+		t.Fatalf("recall exactly at 24h should succeed: %v", err)
+	}
+
+	second, err := svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 10, SenderID: 1, ClientMsgID: "r24-2", MsgType: 1, Content: textContent("second")})
+	noErr(t, err, "send second")
+	clock.t = clock.t.Add(24*time.Hour + time.Millisecond)
+	expired := recallErr(svc, 1, second.MessageID)
+	wantCode(t, expired, errno.RecallExpired)
+	if got := errno.FromError(expired).Msg; got != "超过24小时不可撤回" {
+		t.Fatalf("expired recall message=%q want 超过24小时不可撤回", got)
+	}
+	orig, _ := st.GetMessage(ctx, uint64(second.MessageID))
+	if orig.Status != model.MessageNormal {
+		t.Fatalf("expired recall must keep message normal, status=%d", orig.Status)
+	}
+}
+
 func TestMarkReadClampAndMonotonic(t *testing.T) {
 	svc, st, _, clock := newService(t, nil)
 	seedSingle(st, 10, 1, 2, 5, clock.Now())

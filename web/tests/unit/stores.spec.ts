@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { authApi } from "@/api/auth";
 import { conversationApi } from "@/api/conversation";
 import { runtime } from "@/config/runtime";
-import type { RealtimeClient } from "@/realtime/RealtimeClient";
+import { RealtimeRequestError, type RealtimeClient } from "@/realtime/RealtimeClient";
 import { Cmd } from "@/realtime/frames";
 import { setRealtimeClient } from "@/realtime/instance";
 import { useAuthStore } from "@/stores/auth";
@@ -490,6 +490,18 @@ describe("message store reliability", () => {
     await messages.recall(10, 1);
     expect(rest).toHaveBeenCalledWith(1);
     expect(messages.buckets[10]?.byId.get(1)?.status).toBe(1);
+  });
+
+  it("shows the 24h recall rejection from WS without falling back to REST", async () => {
+    const { conv, messages } = setup();
+    conv.upsertConversation({ id: 10, type: 1, lastSeq: 1 });
+    messages.receiveMessage(10, msg(1, 1));
+    const rt = stubRealtime();
+    rt.request.mockRejectedValue(new RealtimeRequestError(ErrorCode.RECALL_EXPIRED, "超过24小时不可撤回"));
+    const rest = vi.spyOn(conversationApi, "recall").mockResolvedValue({ messageId: 1, recalledAt: 1 });
+    await expect(messages.recall(10, 1)).rejects.toThrow("超过24小时不可撤回");
+    expect(rest).not.toHaveBeenCalled();
+    expect(messages.buckets[10]?.byId.get(1)?.status).toBe(0);
   });
 
   it("rejects empty and overlong text before optimistic insertion", async () => {

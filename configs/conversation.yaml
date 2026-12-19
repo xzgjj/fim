@@ -46,7 +46,7 @@ Conv:
   HistoryPageMax: 100
   SyncMaxConvs: 20
   SyncMaxPerConv: 100
-  RecallWindow: 2m
+  RecallWindow: 24h # 消息撤回上限：超过 24 小时不可撤回
   PageMaxSize: 50
   Producer: conversation
   CacheTTL: 30s

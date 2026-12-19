@@ -71,6 +71,21 @@ test("dual browser: realtime delivery, read receipt, recall, pin, dedupe and XSS
   await closePair(alice.context, bob.context);
 });
 
+test("recall beyond 24 hours reports the limit and keeps the message", async ({ browser }) => {
+  const { backend, alice, bob } = await setupPair(browser);
+  await sendMessage(alice.page, "old message");
+  await expect(exactText(bob.page, "old message")).toHaveCount(1);
+  expect(backend.expireRecallByText("old message")).toBeGreaterThan(0);
+
+  await messageAction(await rowFor(alice.page, "old message"), "recall-message");
+  await expect(alice.page.getByTestId("page-error")).toHaveText("超过24小时不可撤回");
+  await expect(exactText(alice.page, "old message")).toHaveCount(1);
+  await expect(exactText(bob.page, "old message")).toHaveCount(1);
+  await expect(bob.page.getByTestId("message-recalled")).toHaveCount(0);
+
+  await closePair(alice.context, bob.context);
+});
+
 test("ACK timeout resends the same frame/clientMsgId without duplicate bubbles", async ({ browser }) => {
   const { backend, alice, bob } = await setupPair(browser);
   backend.dropNextSendAck = true;
