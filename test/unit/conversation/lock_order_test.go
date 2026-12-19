@@ -88,7 +88,7 @@ func TestRecallLocksConversationBeforeMessage(t *testing.T) {
 	if readIdx < 0 || convIdx < 0 || msgIdx < 0 {
 		t.Fatalf("recall missing expected operations: %v", ops)
 	}
-	if !(readIdx < convIdx && convIdx < msgIdx) {
+	if readIdx >= convIdx || convIdx >= msgIdx {
 		t.Fatalf("recall lock order must be GetMessage -> LockConversation -> LockMessage: %v", ops)
 	}
 }
