@@ -30,7 +30,7 @@
 | `refresh_token_hash` | CHAR(64)，不落明文 refresh token |
 | `expires_at`、`last_active_at` | DATETIME(3)，刷新/过期判断 |
 | `status` | TINYINT，0 有效/1 已登出/2 已吊销 |
-| 索引 | `idx_user_device_status`、新增 `idx_user_status_expires(user_id,status,expires_at)`、`idx_expires_at` |
+| 索引与唯一约束 | `idx_user_device_status`、`idx_user_status_expires(user_id,status,expires_at)`、`idx_expires_status(status,expires_at)`、`idx_status_expires(status,expires_at)`；生成列 `active_key` + `uk_active_device(user_id,device_id,active_key)` 保证同设备仅一个活跃会话（冲突映射 `ErrSessionActive`） |
 
 **`fim_user.user`**（资料主表）
 
