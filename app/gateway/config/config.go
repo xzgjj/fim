@@ -25,6 +25,7 @@ type Config struct {
 	UserRPC         RPCClientConfig
 	ConversationRPC RPCClientConfig
 	GroupRPC        RPCClientConfig
+	FileRPC         RPCClientConfig
 	GatewayRPC      GatewayRPCConfig
 	Kafka           KafkaConfig
 	Push            PushConfig
@@ -33,6 +34,32 @@ type Config struct {
 	HTTP            HTTPConfig
 	RateLimit       RateLimitConfig
 	WS              WSConfig
+	File            FileConfig
+	Voice           VoiceConfig
+	Call            CallConfig
+}
+
+// FileConfig holds gateway-side upload limits (spec4-1 1.6).
+type FileConfig struct {
+	MaxSize       int64
+	ChunkSize     int
+	UploadTimeout time.Duration
+}
+
+// VoiceConfig holds voice message limits (spec4-2 1.3).
+type VoiceConfig struct {
+	MaxDuration int
+}
+
+// CallConfig holds call signaling timers and TURN settings (spec4-2 1.6).
+type CallConfig struct {
+	RingTimeout       time.Duration
+	StateTTL          time.Duration
+	MaxDuration       time.Duration
+	SweepInterval     time.Duration
+	TurnURLs          []string
+	TurnCredentialTTL time.Duration
+	TurnSecret        string `json:",optional"` //nolint:staticcheck // go-zero conf optional tag
 }
 
 // GatewayRPCConfig configures the internal PushRPC server and peer endpoints.
@@ -101,6 +128,7 @@ type RateLimitConfig struct {
 	RefreshIP    ratelimit.Rule
 	APIUser      ratelimit.Rule
 	WSHandshake  ratelimit.Rule
+	UploadUser   ratelimit.Rule
 }
 
 // WSConfig holds WebSocket hub settings; numeric values are dev placeholders
@@ -140,6 +168,8 @@ func (c *Config) ApplyEnv(lookup func(string) string) {
 	configx.EnvList(lookup, "FIM_GROUP_RPC_ENDPOINTS", &c.GroupRPC.Endpoints)
 	configx.EnvList(lookup, "FIM_KAFKA_BROKERS", &c.Kafka.Brokers)
 	configx.Env(lookup, "FIM_LOG_LEVEL", &c.Log.Level)
+	configx.EnvList(lookup, "FIM_FILE_RPC_ENDPOINTS", &c.FileRPC.Endpoints)
+	configx.Env(lookup, "FIM_CALL_TURN_SECRET", &c.Call.TurnSecret)
 }
 
 // Rules returns the rate-limit rule map keyed by scope.
@@ -151,6 +181,7 @@ func (c *Config) Rules() map[string]ratelimit.Rule {
 		"refresh:ip":    c.RateLimit.RefreshIP,
 		"api:user":      c.RateLimit.APIUser,
 		"ws-handshake":  c.RateLimit.WSHandshake,
+		"upload:user":   c.RateLimit.UploadUser,
 	}
 }
 
@@ -160,6 +191,7 @@ func (c *Config) Check() error {
 	problems := c.checkTransport()
 	problems = append(problems, c.checkWS()...)
 	problems = append(problems, c.checkPush()...)
+	problems = append(problems, c.checkMediaCall()...)
 	if len(problems) > 0 {
 		return errors.New("gateway config invalid: " + strings.Join(problems, "; "))
 	}
@@ -233,6 +265,38 @@ func (c *Config) checkPush() []string {
 	}
 	if c.Presence.Debounce <= 0 || c.Presence.TTL <= 0 {
 		problems = append(problems, "presence debounce and ttl must be positive")
+	}
+	if len(c.FileRPC.Endpoints) == 0 || c.FileRPC.Timeout <= 0 {
+		problems = append(problems, "file rpc endpoints and timeout are required")
+	}
+	return problems
+}
+
+func (c *Config) checkMediaCall() []string {
+	var problems []string
+	if c.File.MaxSize <= 0 || c.File.ChunkSize <= 0 || c.File.UploadTimeout <= 0 {
+		problems = append(problems, "file maxSize/chunkSize/uploadTimeout must be positive")
+	}
+	if int64(c.File.ChunkSize) > c.File.MaxSize {
+		problems = append(problems, "file chunkSize must not exceed maxSize")
+	}
+	if c.Voice.MaxDuration <= 0 {
+		problems = append(problems, "voice maxDuration must be positive")
+	}
+	if c.Call.RingTimeout <= 0 || c.Call.StateTTL <= 0 || c.Call.MaxDuration <= 0 || c.Call.SweepInterval <= 0 {
+		problems = append(problems, "call ringTimeout/stateTTL/maxDuration/sweepInterval must be positive")
+	}
+	if c.Call.StateTTL <= c.Call.RingTimeout {
+		problems = append(problems, "call stateTTL must exceed ringTimeout")
+	}
+	if c.Call.SweepInterval > c.Call.RingTimeout {
+		problems = append(problems, "call sweepInterval must not exceed ringTimeout")
+	}
+	if len(c.Call.TurnURLs) == 0 || c.Call.TurnCredentialTTL <= 0 {
+		problems = append(problems, "call turnURLs and turnCredentialTTL are required")
+	}
+	if !c.RateLimit.UploadUser.Valid() {
+		problems = append(problems, "rateLimit.uploadUser must be a valid rule")
 	}
 	return problems
 }

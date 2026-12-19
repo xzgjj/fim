@@ -1,3 +1,10 @@
+export interface ChatUserBrief {
+  userId: number;
+  nickname?: string;
+  account?: string;
+  avatarFileId?: number;
+}
+
 /** Social DTOs matching gateway REST contracts (spec3-1/3-2). */
 
 export interface FriendDTO {

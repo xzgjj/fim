@@ -1,0 +1,123 @@
+import { flushPromises, mount } from "@vue/test-utils";
+import { ElMessage } from "element-plus";
+import { createPinia, setActivePinia } from "pinia";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
+const authApiMock = vi.hoisted(() => ({
+  listSessions: vi.fn(),
+  kickSession: vi.fn()
+}));
+
+vi.mock("vue-router", () => ({ useRouter: () => router }));
+vi.mock("@/api/auth", () => ({ authApi: authApiMock }));
+
+import SettingsDialog from "@/components/settings/SettingsDialog.vue";
+import { useAuthStore } from "@/stores/auth";
+import { usePreferencesStore } from "@/stores/preferences";
+
+const DialogStub = {
+  props: ["modelValue"],
+  template: `<div v-if="modelValue"><slot /></div>`
+};
+
+const stubs = { ElDialog: DialogStub };
+
+function login(): void {
+  setActivePinia(createPinia());
+  const auth = useAuthStore();
+  auth.applyLogin({
+    accessToken: "a",
+    refreshToken: "r",
+    expiresIn: 3600,
+    user: { userId: 1, account: "alice", nickname: "Alice" }
+  });
+}
+
+async function mountSettings() {
+  const wrapper = mount(SettingsDialog, { props: { modelValue: false }, global: { stubs } });
+  await wrapper.setProps({ modelValue: true });
+  await flushPromises();
+  return wrapper;
+}
+
+describe("SettingsDialog", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    login();
+    authApiMock.listSessions.mockReset();
+    authApiMock.listSessions.mockResolvedValue({ items: [] });
+    authApiMock.kickSession.mockReset();
+    vi.spyOn(ElMessage, "success").mockImplementation(() => undefined as never);
+    vi.spyOn(ElMessage, "error").mockImplementation(() => undefined as never);
+    vi.spyOn(ElMessage, "warning").mockImplementation(() => undefined as never);
+  });
+
+  it("按微信分组提供 7 个设置分区，且不含快捷键/插件/关于", async () => {
+    const wrapper = await mountSettings();
+    const nav = wrapper.get('[data-testid="settings-nav"]').text();
+    for (const label of ["账号设置", "消息通知", "通用设置", "文件管理", "备份与恢复", "存储空间", "消息设置"]) {
+      expect(nav).toContain(label);
+    }
+    expect(nav).not.toContain("快捷键");
+    expect(nav).not.toContain("插件");
+    expect(nav).not.toContain("关于微信");
+  });
+
+  it("打开时加载多端登录会话", async () => {
+    authApiMock.listSessions.mockResolvedValue({
+      items: [
+        { deviceId: "d1", deviceName: "Windows 工作站", ip: "10.0.0.2", lastActiveAt: 1, current: true },
+        { deviceId: "d2", deviceName: "MacBook", ip: "10.0.0.3", lastActiveAt: 2, current: false }
+      ]
+    });
+    const wrapper = await mountSettings();
+    expect(authApiMock.listSessions).toHaveBeenCalled();
+    const text = wrapper.get('[data-testid="settings-sessions"]').text();
+    expect(text).toContain("Windows 工作站");
+    expect(text).toContain("MacBook");
+    expect(text).toContain("当前设备");
+  });
+
+  it("通用设置可以改界面缩放并落盘", async () => {
+    const wrapper = await mountSettings();
+    await wrapper.get('[data-testid="settings-nav-general"]').trigger("click");
+    const select = wrapper.get('[data-testid="select-ui-scale"]');
+    await select.setValue("1.1");
+    expect(usePreferencesStore().prefs.uiScale).toBe(1.1);
+    expect(localStorage.getItem("fim.prefs.1")).toContain('"uiScale":1.1');
+  });
+
+  it("通用设置可以关闭群成员昵称", async () => {
+    const wrapper = await mountSettings();
+    await wrapper.get('[data-testid="settings-nav-general"]').trigger("click");
+    await wrapper.get('[data-testid="switch-show-sender"]').trigger("click");
+    expect(usePreferencesStore().prefs.showSenderName).toBe(false);
+  });
+
+  it("文件管理可跳到聊天文件页", async () => {
+    const wrapper = await mountSettings();
+    await wrapper.get('[data-testid="settings-nav-files"]').trigger("click");
+    await wrapper.get('[data-testid="open-chat-files"]').trigger("click");
+    expect(router.push).toHaveBeenCalledWith({ name: "files" });
+  });
+
+  it("备份导出包含当前账号偏好", async () => {
+    const wrapper = await mountSettings();
+    await wrapper.get('[data-testid="settings-nav-backup"]').trigger("click");
+    const createObjectURL = vi.fn(() => "blob:settings");
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL: vi.fn() });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    await wrapper.get('[data-testid="export-settings"]').trigger("click");
+    expect(createObjectURL).toHaveBeenCalled();
+    expect(click).toHaveBeenCalled();
+    click.mockRestore();
+    vi.unstubAllGlobals();
+  });
+
+  it("添加账号带 add=1 打开登录页", async () => {
+    const wrapper = await mountSettings();
+    await wrapper.get('[data-testid="add-account"]').trigger("click");
+    expect(router.push).toHaveBeenCalledWith({ name: "login", query: { add: "1" } });
+  });
+});

@@ -3,12 +3,14 @@ package model
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"fim/pkg/dbtx"
 	"fim/pkg/outbox"
 )
 
@@ -39,8 +41,10 @@ var ErrDuplicate = errors.New("conversation: duplicate key")
 
 // Transaction runs fn against a transaction-bound store.
 func (s *GormStore) Transaction(ctx context.Context, fn func(tx Store) error) error {
-	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(&GormStore{db: tx})
+	return translate(dbtx.Retry(ctx, dbtx.DefaultAttempts, func() error {
+		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return fn(&GormStore{db: tx})
+		})
 	}))
 }
 
@@ -77,8 +81,6 @@ func (s *GormStore) CreateGroupConversation(ctx context.Context, conv *Conversat
 	return s.createConversationWithMembers(ctx, conv, members)
 }
 
-// createConversationWithMembers inserts the conversation idempotently on
-// unique_key, resolves the stored row and attaches every member row.
 func (s *GormStore) createConversationWithMembers(ctx context.Context, conv *Conversation, members []*ConversationMember) (*Conversation, error) {
 	var result Conversation
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -90,6 +92,9 @@ func (s *GormStore) createConversationWithMembers(ctx context.Context, conv *Con
 		}
 		for _, member := range members {
 			member.ConversationID = result.ID
+			if member.LastMessageAt.IsZero() {
+				member.LastMessageAt = result.LastMessageAt
+			}
 			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(member).Error; err != nil {
 				return err
 			}
@@ -114,9 +119,10 @@ func (s *GormStore) UpsertMemberActive(ctx context.Context, convID, userID uint6
 	var m ConversationMember
 	err := s.db.WithContext(ctx).Where("conversation_id = ? AND user_id = ?", convID, userID).First(&m).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
+		tail := s.conversationTail(ctx, convID, now)
 		return translate(s.db.WithContext(ctx).Create(&ConversationMember{
 			ID: uint64(now.UnixNano()) + userID, ConversationID: convID, UserID: userID,
-			Status: MemberActive, JoinedAt: now, UpdatedAt: now,
+			Status: MemberActive, LastMessageAt: tail, JoinedAt: now, UpdatedAt: now,
 		}).Error)
 	}
 	if err != nil {
@@ -125,8 +131,19 @@ func (s *GormStore) UpsertMemberActive(ctx context.Context, convID, userID uint6
 	if m.Status == MemberActive {
 		return nil
 	}
+	tail := s.conversationTail(ctx, convID, now)
 	return translate(s.db.WithContext(ctx).Model(&ConversationMember{}).Where("id = ?", m.ID).
-		Updates(map[string]any{"status": MemberActive, "updated_at": now}).Error)
+		Updates(map[string]any{"status": MemberActive, "last_message_at": tail, "updated_at": now}).Error)
+}
+
+func (s *GormStore) conversationTail(ctx context.Context, convID uint64, fallback time.Time) time.Time {
+	var tail time.Time
+	err := s.db.WithContext(ctx).Model(&Conversation{}).Where("id = ?", convID).
+		Pluck("last_message_at", &tail).Error
+	if err != nil || tail.IsZero() {
+		return fallback
+	}
+	return tail
 }
 
 // ListMemberIDsPage lists active member ids greater than cursor.
@@ -253,12 +270,20 @@ func (s *GormStore) ReactivateSingleMembers(ctx context.Context, convID uint64, 
 		Updates(map[string]any{"status": MemberActive, "updated_at": now}).Error)
 }
 
-// UpdateConversationTail advances last_seq / last_message_id / last_message_at.
+// UpdateConversationTail advances last_seq / last_message_id / last_message_at
+// and mirrors last_message_at onto every member row so the member list index
+// (user_id, status, pinned, pinned_at, last_message_at, conversation_id)
+// provides ordering without temporary filesort.
 func (s *GormStore) UpdateConversationTail(ctx context.Context, id uint64, seq int64, msgID uint64, at time.Time) error {
-	return translate(s.db.WithContext(ctx).Model(&Conversation{}).Where("id = ?", id).
+	if err := s.db.WithContext(ctx).Model(&Conversation{}).Where("id = ?", id).
 		Updates(map[string]any{
 			"last_seq": seq, "last_message_id": msgID, "last_message_at": at, "updated_at": at,
-		}).Error)
+		}).Error; err != nil {
+		return translate(err)
+	}
+	return translate(s.db.WithContext(ctx).Model(&ConversationMember{}).
+		Where("conversation_id = ?", id).
+		Updates(map[string]any{"last_message_at": at}).Error)
 }
 
 // InsertMessage inserts a message row.
@@ -286,20 +311,27 @@ func (s *GormStore) LockMessage(ctx context.Context, id uint64) (*Message, error
 	return &m, nil
 }
 
-// FindByClientMsgID looks up the idempotency key (sender_id, client_msg_id).
-func (s *GormStore) FindByClientMsgID(ctx context.Context, senderID uint64, clientMsgID string) (*Message, error) {
+// FindByClientMsgID looks up the idempotency key
+// (conversation_id, sender_id, client_msg_id).
+func (s *GormStore) FindByClientMsgID(ctx context.Context, conversationID, senderID uint64, clientMsgID string) (*Message, error) {
 	var m Message
-	err := s.db.WithContext(ctx).Where("sender_id = ? AND client_msg_id = ?", senderID, clientMsgID).First(&m).Error
+	err := s.db.WithContext(ctx).Where("conversation_id = ? AND sender_id = ? AND client_msg_id = ?", conversationID, senderID, clientMsgID).First(&m).Error
 	if err != nil {
 		return nil, translate(err)
 	}
 	return &m, nil
 }
 
-// MarkMessageRecalled flips status=1 and records recalled_at.
+// MarkMessageRecalled flips status=1, records recalled_at and replaces the
+// body with an empty JSON object so recalled content is not retained.
 func (s *GormStore) MarkMessageRecalled(ctx context.Context, id uint64, at time.Time) error {
 	return translate(s.db.WithContext(ctx).Model(&Message{}).Where("id = ?", id).
-		Updates(map[string]any{"status": MessageRecalled, "recalled_at": at, "updated_at": at}).Error)
+		Updates(map[string]any{
+			"status":      MessageRecalled,
+			"recalled_at": at,
+			"updated_at":  at,
+			"content":     []byte(RecalledContentJSON),
+		}).Error)
 }
 
 // ListMessagesBefore returns up to limit messages with seq < beforeSeq
@@ -331,7 +363,7 @@ func (s *GormStore) ListConversationRows(ctx context.Context, userID uint64, off
 			"m.read_seq, m.pinned, m.pinned_at").
 		Joins("JOIN conversation AS c ON c.id = m.conversation_id").
 		Where("m.user_id = ? AND m.status = ? AND c.status = ?", userID, MemberActive, ConversationNormal).
-		Order("m.pinned DESC, m.pinned_at DESC, c.last_message_at DESC, c.id DESC").
+		Order("m.pinned DESC, m.pinned_at DESC, m.last_message_at DESC, m.conversation_id DESC").
 		Limit(limit).Offset(offset).Scan(&rows).Error
 	return rows, translate(err)
 }
@@ -339,4 +371,124 @@ func (s *GormStore) ListConversationRows(ctx context.Context, userID uint64, off
 // EnqueueOutbox appends an outbox row on the current transaction handle.
 func (s *GormStore) EnqueueOutbox(ctx context.Context, ev outbox.Event) error {
 	return outbox.Enqueue(s.db.WithContext(ctx), ev)
+}
+
+// fileRefColumns are the indexed STORED generated columns extracted from
+// message.content (fileId and posterFileId), avoiding full-table JSON_EXTRACT.
+var fileRefColumns = []string{"file_ref_id", "poster_ref_id"}
+
+// IsFileReferenced checks the generated reference columns for fileId and
+// posterFileId references written by MediaGuard. Each probe is an indexed
+// look-up on idx_file_ref / idx_poster_ref.
+func (s *GormStore) IsFileReferenced(ctx context.Context, fileID int64) (bool, error) {
+	for _, col := range fileRefColumns {
+		var found []int
+		err := s.db.WithContext(ctx).Raw(
+			"SELECT 1 FROM message WHERE "+col+" = ? LIMIT 1", fileID).Scan(&found).Error
+		if err != nil {
+			return false, translate(err)
+		}
+		if len(found) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// CanAccessFile allows a user when any message in an active conversation they
+// are an active member of references the file via fileId or posterFileId.
+func (s *GormStore) CanAccessFile(ctx context.Context, userID, fileID int64) (bool, error) {
+	for _, col := range fileRefColumns {
+		var found []int
+		err := s.db.WithContext(ctx).Raw(
+			"SELECT 1 FROM message AS m "+
+				"JOIN conversation_member AS cm ON cm.conversation_id = m.conversation_id "+
+				"JOIN conversation AS c ON c.id = m.conversation_id "+
+				"WHERE cm.user_id = ? AND cm.status = ? AND c.status = ? AND m."+col+" = ? LIMIT 1",
+			userID, MemberActive, ConversationNormal, fileID).Scan(&found).Error
+		if err != nil {
+			return false, translate(err)
+		}
+		if len(found) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// likePattern 转义 LIKE 通配符，避免用户输入 % 或 _ 把检索范围放大。
+func likePattern(keyword string) string {
+	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + replacer.Replace(keyword) + "%"
+}
+
+const chatFileSelect = "m.id, m.conversation_id, m.seq, m.sender_id, m.msg_type, m.content, " +
+	"m.client_msg_id, m.reply_to_id, m.status, m.created_at, m.updated_at, m.recalled_at"
+
+// ListChatFiles 返回用户可读的富媒体消息（2=图片 3=文件 4=语音 5=视频），
+// 按 id 倒序分页，供“聊天文件”面板使用。
+func (s *GormStore) ListChatFiles(ctx context.Context, userID, conversationID int64, keyword string, beforeID uint64, limit int) ([]Message, error) {
+	query := "SELECT " + chatFileSelect + " FROM message AS m " +
+		"JOIN conversation_member AS cm ON cm.conversation_id = m.conversation_id " +
+		"JOIN conversation AS c ON c.id = m.conversation_id " +
+		"WHERE cm.user_id = ? AND cm.status = ? AND c.status = ? AND m.status = ? " +
+		"AND m.msg_type IN (?, ?, ?, ?)"
+	args := []any{userID, MemberActive, ConversationNormal, MessageNormal, MsgTypeImage, MsgTypeFile, MsgTypeVoice, MsgTypeVideo}
+	if conversationID > 0 {
+		query += " AND m.conversation_id = ?"
+		args = append(args, conversationID)
+	}
+	if keyword != "" {
+		query += " AND JSON_UNQUOTE(JSON_EXTRACT(m.content, '$.name')) LIKE ?"
+		args = append(args, likePattern(keyword))
+	}
+	if beforeID > 0 {
+		query += " AND m.id < ?"
+		args = append(args, beforeID)
+	}
+	query += " ORDER BY m.id DESC LIMIT ?"
+	args = append(args, limit)
+	var out []Message
+	err := s.db.WithContext(ctx).Raw(query, args...).Scan(&out).Error
+	return out, translate(err)
+}
+
+// InsertFavorite 幂等写入收藏：命中 (user_id, message_id) 唯一键时返回已有记录。
+func (s *GormStore) InsertFavorite(ctx context.Context, fav *Favorite) (*Favorite, error) {
+	err := translate(s.db.WithContext(ctx).Create(fav).Error)
+	if err == nil {
+		return fav, nil
+	}
+	if !errors.Is(err, ErrDuplicate) {
+		return nil, err
+	}
+	var existing Favorite
+	lookupErr := s.db.WithContext(ctx).Where("user_id = ? AND message_id = ?", fav.UserID, fav.MessageID).
+		First(&existing).Error
+	if lookupErr != nil {
+		return nil, translate(lookupErr)
+	}
+	return &existing, nil
+}
+
+// ListFavorites 按 id 倒序分页。
+func (s *GormStore) ListFavorites(ctx context.Context, userID uint64, beforeID uint64, limit int) ([]Favorite, error) {
+	query := s.db.WithContext(ctx).Where("user_id = ?", userID)
+	if beforeID > 0 {
+		query = query.Where("id < ?", beforeID)
+	}
+	var out []Favorite
+	err := query.Order("id DESC").Limit(limit).Find(&out).Error
+	return out, translate(err)
+}
+
+// DeleteFavorite 只允许删除自己的收藏。
+func (s *GormStore) DeleteFavorite(ctx context.Context, userID, favoriteID uint64) (bool, error) {
+	res := s.db.WithContext(ctx).
+		Where("id = ? AND user_id = ?", favoriteID, userID).
+		Delete(&Favorite{})
+	if res.Error != nil {
+		return false, translate(res.Error)
+	}
+	return res.RowsAffected > 0, nil
 }

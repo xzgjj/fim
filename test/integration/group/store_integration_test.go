@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -127,4 +129,49 @@ func TestGormStoreGroupNotices(t *testing.T) {
 	igNoErr(t, err, "list notices")
 	igTrue(t, len(notices) == 1, "notices=%+v", notices)
 	igTrue(t, notices[0].Content == "公告", "notices=%+v", notices)
+}
+
+func TestGormStoreConcurrentInviteMemberIdempotent(t *testing.T) {
+	store := model.NewGormStore(openGroupTestDB(t))
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Second)
+	igNoErr(t, store.InsertGroup(ctx, &model.GroupInfo{
+		ID: 9101, GroupNo: "GRCONC", Name: "并发群", OwnerID: 9101,
+		MemberCount: 1, MaxMember: 500, Status: model.GroupActive, CreatedAt: now, UpdatedAt: now,
+	}), "insert group")
+	var nextID atomic.Uint64
+	nextID.Store(9900)
+	errCh := make(chan error, 2)
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errCh <- store.Transaction(ctx, func(tx model.Store) error {
+				if _, err := tx.LockMember(ctx, 9101, 9103); err == nil {
+					return nil
+				} else if !errors.Is(err, model.ErrNotFound) {
+					return err
+				}
+				err := tx.InsertMember(ctx, &model.GroupMember{
+					ID: nextID.Add(1), GroupID: 9101, UserID: 9103, Role: model.RoleUser,
+					Status: model.MemberActive, JoinedAt: now, UpdatedAt: now,
+				})
+				if errors.Is(err, model.ErrDuplicate) {
+					return nil
+				}
+				return err
+			})
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		if err != nil {
+			t.Fatalf("concurrent invite member: %v", err)
+		}
+	}
+	got, err := store.GetMember(ctx, 9101, 9103)
+	igNoErr(t, err, "get invited member")
+	igTrue(t, got.Status == model.MemberActive, "member=%+v", got)
 }

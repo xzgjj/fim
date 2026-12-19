@@ -3,7 +3,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-CORE_UNITS=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-gateway)
+CORE_UNITS=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-file fim-gateway)
 FULL_EXTRA_UNITS=(fim-kafka fim-minio fim-coturn)
 
 log() { printf '[fim] %s\n' "$*"; }
@@ -15,12 +15,12 @@ start_order() {
   if [[ "${group}" == "full" ]]; then
     printf '%s\n' fim-kafka fim-minio fim-coturn
   fi
-  printf '%s\n' fim-user fim-auth fim-group fim-conversation fim-gateway
+  printf '%s\n' fim-user fim-auth fim-group fim-conversation fim-file fim-gateway
 }
 
 stop_order() {
   local group="$1"
-  printf '%s\n' fim-gateway fim-conversation fim-group fim-auth fim-user
+  printf '%s\n' fim-gateway fim-file fim-conversation fim-group fim-auth fim-user
   if [[ "${group}" == "full" ]]; then
     printf '%s\n' fim-coturn fim-minio fim-kafka
   fi
@@ -36,5 +36,6 @@ build_binaries() {
     && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-group" ./app/group/rpc \
     && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-gateway" ./app/gateway \
     && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-conversation" ./app/conversation/rpc \
+    && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-file" ./app/file/rpc \
     && GOOS=linux GOARCH=amd64 go build -o "${out}/fim" ./cmd/fim)
 }

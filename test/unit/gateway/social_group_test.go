@@ -69,6 +69,12 @@ func (f *fakeGroupClient) SetMuteAll(context.Context, *grouppb.SetMuteAllReq) (*
 func (f *fakeGroupClient) PublishNotice(context.Context, *grouppb.PublishNoticeReq) (*grouppb.PublishNoticeResp, error) {
 	return &grouppb.PublishNoticeResp{Notice: &grouppb.GroupNoticeDTO{Content: "c"}}, f.fail("publish")
 }
+func (f *fakeGroupClient) UpdateNotice(context.Context, *grouppb.UpdateNoticeReq) (*grouppb.UpdateNoticeResp, error) {
+	return &grouppb.UpdateNoticeResp{Notice: &grouppb.GroupNoticeDTO{Content: "c"}}, f.fail("publish")
+}
+func (f *fakeGroupClient) DeleteNotice(context.Context, *grouppb.DeleteNoticeReq) (*grouppb.DeleteNoticeResp, error) {
+	return &grouppb.DeleteNoticeResp{}, f.fail("publish")
+}
 func (f *fakeGroupClient) ListNotices(context.Context, *grouppb.ListNoticesReq) (*grouppb.ListNoticesResp, error) {
 	return &grouppb.ListNoticesResp{Items: []*grouppb.GroupNoticeDTO{{Content: "c"}}}, f.fail("notices")
 }
@@ -164,6 +170,8 @@ func TestGatewayGroupEndpointsSmoke(t *testing.T) {
 		{http.MethodPost, "/api/v1/groups/join-requests/8/handle", map[string]any{"action": "accept"}},
 		{http.MethodGet, "/api/v1/groups/5/notices?page=1&pageSize=10", nil},
 		{http.MethodPost, "/api/v1/groups/5/notices", map[string]any{"content": "hello"}},
+		{http.MethodPut, "/api/v1/groups/5/notices/7", map[string]any{"content": "edited"}},
+		{http.MethodDelete, "/api/v1/groups/5/notices/7", nil},
 		{http.MethodDelete, "/api/v1/groups/5", nil},
 	}
 	for _, tc := range cases {

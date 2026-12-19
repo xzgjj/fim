@@ -73,6 +73,9 @@ func (s *Service) Login(ctx context.Context, req *authpb.LoginReq) (*authpb.Logi
 		"ip":        req.IP,
 	})
 	if err := s.opts.Store.CreateSessionWithEvent(ctx, sess, ev); err != nil {
+		if errors.Is(err, model.ErrSessionActive) {
+			return nil, errno.New(errno.SessionAlreadyActive, "")
+		}
 		return nil, err
 	}
 	s.setSessionCache(ctx, sessionID)

@@ -8,6 +8,7 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -371,12 +372,40 @@ def doc_kind(path: Path, policy: dict) -> tuple[str, int | None]:
     return "general", docs["default_max_chars"]
 
 
+def tracked_doc_files() -> list[Path]:
+    """Return versioned markdown files; local ignored notes are not part of CI."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "-z", "--", "*.md", "*.markdown"],
+            capture_output=True,
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return [
+            path
+            for path in iter_files(MARKDOWN_SUFFIXES)
+            if path.name.lower() != "license" and "落地" not in path.parts
+        ]
+    files: list[Path] = []
+    for raw in proc.stdout.decode("utf-8", errors="replace").split("\0"):
+        if not raw:
+            continue
+        path = ROOT / raw
+        if not path.is_file():
+            continue
+        if path.suffix.lower() not in MARKDOWN_SUFFIXES:
+            continue
+        rel = path.relative_to(ROOT)
+        if any(part in EXCLUDED_DIRS for part in rel.parts):
+            continue
+        if path.name.lower() == "license" or "落地" in path.parts:
+            continue
+        files.append(path)
+    return sorted(files)
+
+
 def check_docs(report: Report, policy: dict) -> None:
-    docs = [
-        path
-        for path in iter_files(MARKDOWN_SUFFIXES)
-        if path.name.lower() != "license" and "落地" not in path.parts
-    ]
+    docs = tracked_doc_files()
     paragraph_map: dict[str, list[str]] = {}
     min_chars = policy["docs"]["duplicate_paragraph_min_chars"]
     budget_violations = 0
@@ -420,7 +449,7 @@ def check_docs(report: Report, policy: dict) -> None:
 
     if budget_violations == 0:
         report.info(
-            f"documents checked: {len(docs)} files (including local ignored docs), "
+            f"documents checked: {len(docs)} versioned files, "
             f"budget/duplicate/link checks passed"
         )
 
@@ -843,15 +872,32 @@ def check_quality(report: Report, policy: dict) -> None:
         report.skip("go.mod missing; go toolchain checks skipped")
         return
     go_bin = shutil.which("go")
-    if go_bin:
-        gofmt = shutil.which("gofmt")
-        if gofmt:
-            proc = subprocess.run(
-                [gofmt, "-l", "."],
-                cwd=ROOT,
-                capture_output=True,
-                text=True,
+    wsl_go = "" if os.environ.get("FIM_CI_NATIVE_GO") else find_wsl_go()
+    if go_bin or wsl_go:
+        def run_go_tool(tool: str, args: list[str], local_bin: str | None) -> subprocess.CompletedProcess:
+            if wsl_go and not os.environ.get("FIM_CI_NATIVE_GO"):
+                wsl_root = "/mnt/" + ROOT.drive[0].lower() + ROOT.as_posix()[2:]
+                wsl_go_path = find_wsl_gopath(wsl_root)
+                cmd = (
+                    f"cd {shlex.quote(wsl_root)} && env "
+                    "PATH=/usr/local/bin:/usr/bin:/bin "
+                    f"GOPATH={shlex.quote(wsl_go_path)} "
+                    f"GOMODCACHE={shlex.quote(wsl_go_path + '/pkg/mod')} "
+                    f"GOFLAGS=-mod=mod {tool} {shlex.join(args)}"
+                )
+                return subprocess.run(
+                    ["wsl.exe", "bash", "-c", cmd],
+                    cwd=ROOT, capture_output=True, text=True,
+                    encoding="utf-8", errors="replace",
+                )
+            return subprocess.run(
+                [local_bin or tool, *args],
+                cwd=ROOT, capture_output=True, text=True,
             )
+
+        gofmt = "gofmt" if wsl_go else shutil.which("gofmt")
+        if gofmt:
+            proc = run_go_tool("gofmt", ["-l", "."], gofmt)
             unformatted = [
                 line
                 for line in proc.stdout.splitlines()
@@ -862,12 +908,10 @@ def check_quality(report: Report, policy: dict) -> None:
             else:
                 report.info("gofmt passed")
         for label, args in (
-            ("go build", [go_bin, "build", "./..."]),
-            ("go vet", [go_bin, "vet", "./..."]),
+            ("go build", ["build", "./..."]),
+            ("go vet", ["vet", "./..."]),
         ):
-            proc = subprocess.run(
-                args, cwd=ROOT, capture_output=True, text=True
-            )
+            proc = run_go_tool("go", args, go_bin)
             if proc.returncode != 0:
                 report.fail(f"{label} failed: {proc.stderr.strip()[:300]}")
             else:
@@ -880,9 +924,7 @@ def check_quality(report: Report, policy: dict) -> None:
             ]
             commands = go_tests.get("commands") or [go_tests.get("args", default_args)]
             for test_args in commands:
-                proc = subprocess.run(
-                    [go_bin, "test", *test_args], cwd=ROOT, capture_output=True, text=True
-                )
+                proc = run_go_tool("go", ["test", *test_args], go_bin)
                 if proc.returncode != 0:
                     output = (proc.stdout + proc.stderr).strip()
                     report.fail(f"go tests failed ({' '.join(test_args)}): {output[-800:]}")
@@ -892,23 +934,102 @@ def check_quality(report: Report, policy: dict) -> None:
         report.skip("Go toolchain not installed locally; build/vet skipped")
 
     lint_bin = shutil.which("golangci-lint")
-    if lint_bin:
-        proc = subprocess.run(
-            [lint_bin, "run", "--config", ".golangci.yml", "./..."],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-        )
+    wsl_lint = ""
+    if not lint_bin and sys.platform == "win32" and shutil.which("wsl.exe"):
+        wsl_lint = find_wsl_golangci_lint()
+    if lint_bin or wsl_lint:
+        if wsl_lint:
+            wsl_root = "/mnt/" + ROOT.drive[0].lower() + ROOT.as_posix()[2:]
+            wsl_go_path = find_wsl_gopath(wsl_root)
+            wsl_bin_dir = wsl_lint.rsplit("/", 1)[0]
+            lint_cmd = (
+                f"cd {shlex.quote(wsl_root)} && env "
+                f"PATH=/usr/local/bin:/usr/bin:/bin:{shlex.quote(wsl_bin_dir)} "
+                f"GOPATH={shlex.quote(wsl_go_path)} "
+                f"GOMODCACHE={shlex.quote(wsl_go_path + '/pkg/mod')} "
+                f"GOFLAGS=-mod=mod {shlex.quote(wsl_lint)} "
+                "run --config .golangci.yml ./..."
+            )
+            proc = subprocess.run(
+                ["wsl.exe", "bash", "-c", lint_cmd],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            lint_label = "golangci-lint (WSL)"
+        else:
+            proc = subprocess.run(
+                [lint_bin, "run", "--config", ".golangci.yml", "./..."],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            lint_label = "golangci-lint"
         if proc.returncode != 0:
             report.fail(
-                "golangci-lint failed: " + (proc.stdout + proc.stderr).strip()[:500]
+                f"{lint_label} failed: " + (proc.stdout + proc.stderr).strip()[:500]
             )
         else:
-            report.info("golangci-lint passed (typecheck/lint/unused)")
+            report.info(f"{lint_label} passed (typecheck/lint/unused)")
     elif os.environ.get("CI"):
         report.fail("golangci-lint is required in CI when go.mod exists")
     else:
         report.skip("golangci-lint not installed locally; CI installs it")
+
+
+def find_wsl_go() -> str:
+    """Returns the WSL go binary path on Windows when available, else ''."""
+    if sys.platform != "win32" or not shutil.which("wsl.exe"):
+        return ""
+    proc = subprocess.run(
+        ["wsl.exe", "bash", "-c", "command -v go"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    return proc.stdout.strip()
+
+
+def find_wsl_gopath(wsl_root: str) -> str:
+    """Locate the shared Go module cache for main repo and git worktrees."""
+    explicit = os.environ.get("FIM_WSL_GOPATH")
+    if explicit:
+        return explicit
+    parts = wsl_root.strip("/").split("/")
+    for end in range(len(parts), 0, -1):
+        candidate = "/" + "/".join(parts[:end]) + "/gopath"
+        probe = subprocess.run(
+            ["wsl.exe", "bash", "-c",
+             f"[ -d {shlex.quote(candidate + '/pkg/mod/cache/download')} ] && echo {shlex.quote(candidate)}"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        if probe.returncode == 0 and probe.stdout.strip():
+            return probe.stdout.strip()
+    proc = subprocess.run(
+        ["wsl.exe", "bash", "-c", "go env GOPATH"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    return proc.stdout.strip()
+
+
+def find_wsl_golangci_lint() -> str:
+    """Returns the golangci-lint path inside the default WSL distro, or ''."""
+    drive = ROOT.drive[0].lower()
+    candidates = [
+        f"/mnt/{drive}/devtools/go/bin/golangci-lint",
+        "golangci-lint",
+    ]
+    probe = " || ".join(
+        f"[ -x {shlex.quote(c)} ]" if c.startswith("/") else f"command -v {shlex.quote(c)} >/dev/null"
+        for c in candidates
+    )
+    proc = subprocess.run(
+        ["wsl.exe", "bash", "-c", f"if {probe}; then "
+         f"[ -x {candidates[0]} ] && echo {candidates[0]} || echo {candidates[1]}; fi"],
+        capture_output=True,
+        text=True,
+    )
+    return proc.stdout.strip()
 
 
 def find_web_stray_js() -> list[str]:
@@ -1000,6 +1121,160 @@ def check_web_typecheck_precommit(report: Report) -> None:
     check_web_emit(report)
 
 
+SQL_BASELINE_FILES = (
+    "00_schemas.sql",
+    "10_auth.sql",
+    "20_user.sql",
+    "30_conversation.sql",
+    "40_group.sql",
+    "50_file.sql",
+    "60_log_system.sql",
+)
+SQL_VERIFY_PREFIX = "fim_verify_ci_"
+
+
+def render_sql_baseline(prefix: str, root: Path | None = None) -> list[tuple[str, str]]:
+    """Return (filename, SQL) pairs with fim_ schemas redirected to prefix.
+
+    The returned script only creates objects in throwaway verification schemas;
+    callers must drop those schemas in a finally block.
+    """
+    base = root or ROOT
+    rendered: list[tuple[str, str]] = []
+    for name in SQL_BASELINE_FILES:
+        path = base / "deploy" / "sql" / name
+        if not path.is_file():
+            raise FileNotFoundError(f"baseline SQL missing: {path}")
+        rendered.append((name, path.read_text(encoding="utf-8").replace("fim_", prefix)))
+    return rendered
+
+
+def expected_baseline_tables(scripts: list[tuple[str, str]]) -> list[str]:
+    """Parse USE/CREATE TABLE statements to derive expected schema.table names."""
+    current = ""
+    tables: list[str] = []
+    for _name, sql in scripts:
+        for line in sql.splitlines():
+            stripped = line.strip()
+            use_match = re.match(r"USE\s+([A-Za-z0-9_]+)\s*;", stripped, re.I)
+            if use_match:
+                current = use_match.group(1)
+                continue
+            create_match = re.match(
+                r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?([A-Za-z0-9_]+)`?",
+                stripped,
+                re.I,
+            )
+            if create_match and current:
+                tables.append(f"{current}.{create_match.group(1)}")
+    return sorted(tables)
+
+
+def _mysql_command(prefix: str) -> tuple[list[str], dict[str, str] | None]:
+    """Choose the mysql client invocation for the current environment."""
+    env = dict(os.environ)
+    explicit = os.environ.get("FIM_SQL_VALIDATE_MYSQL", "").strip()
+    if explicit:
+        return shlex.split(explicit), None
+    host = os.environ.get("FIM_SQL_MYSQL_HOST")
+    if host or os.environ.get("CI"):
+        binary = shutil.which("mysql")
+        if not binary:
+            raise RuntimeError("mysql client not found for SQL baseline validation")
+        host = host or "127.0.0.1"
+        user = os.environ.get("FIM_SQL_MYSQL_USER", "root")
+        port = os.environ.get("FIM_SQL_MYSQL_PORT", "3306")
+        env["MYSQL_PWD"] = os.environ.get("FIM_SQL_MYSQL_PASSWORD", "root")
+        return [binary, "-N", "-h", host, "-P", port, "-u", user], env
+    if sys.platform == "win32" and shutil.which("wsl.exe"):
+        probe = subprocess.run(
+            ["wsl.exe", "bash", "-c", "command -v mysql"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+        if probe.returncode == 0 and probe.stdout.strip():
+            return [
+                "wsl.exe", "bash", "-c",
+                "mysql -uroot -N --default-character-set=utf8mb4",
+            ], None
+    binary = shutil.which("mysql")
+    if binary:
+        user = os.environ.get("FIM_SQL_MYSQL_USER", "root")
+        host = os.environ.get("FIM_SQL_MYSQL_HOST", "127.0.0.1")
+        port = os.environ.get("FIM_SQL_MYSQL_PORT", "3306")
+        if "FIM_SQL_MYSQL_PASSWORD" in os.environ:
+            env["MYSQL_PWD"] = os.environ["FIM_SQL_MYSQL_PASSWORD"]
+        return [binary, "-N", "-h", host, "-P", port, "-u", user], env
+    return [], None
+
+
+def _run_mysql(cmd: list[str], env: dict[str, str] | None, sql: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd, input=sql, capture_output=True, text=True, env=env,
+        encoding="utf-8", errors="replace",
+    )
+
+
+def check_sql_baseline(report: Report) -> None:
+    """Import deploy/sql/*.sql into isolated schemas and compare expected tables."""
+    prefix = f"{SQL_VERIFY_PREFIX}{os.getpid()}_"
+    scripts = render_sql_baseline(prefix)
+    expected = expected_baseline_tables(scripts)
+    try:
+        cmd, env = _mysql_command(prefix)
+    except RuntimeError as exc:
+        if os.environ.get("CI"):
+            report.fail(str(exc))
+        else:
+            report.skip(f"SQL baseline import check skipped: {exc}")
+        return
+    if not cmd:
+        message = "mysql client unavailable; SQL baseline import check skipped"
+        if os.environ.get("CI"):
+            report.fail(message)
+        else:
+            report.skip(message)
+        return
+    schemas = sorted({name.split(".", 1)[0] for name in expected})
+    drop_all = "".join(f"DROP DATABASE IF EXISTS `{s}`;\n" for s in schemas)
+    try:
+        for name, sql in scripts:
+            proc = _run_mysql(cmd, env, sql)
+            if proc.returncode != 0:
+                detail = (proc.stderr or proc.stdout).strip().replace("\n", " ")[:400]
+                report.fail(f"SQL baseline import failed at {name}: {detail}")
+                return
+        migrations_dir = ROOT / "deploy" / "sql" / "migrations"
+        migration_files = sorted(migrations_dir.glob("*.sql")) if migrations_dir.is_dir() else []
+        for path in migration_files:
+            sql = path.read_text(encoding="utf-8").replace("fim_", prefix)
+            proc = _run_mysql(cmd, env, sql)
+            if proc.returncode != 0:
+                detail = (proc.stderr or proc.stdout).strip().replace("\n", " ")[:400]
+                report.fail(f"SQL migration failed at {path.name}: {detail}")
+                return
+        query = (
+            "SELECT CONCAT(table_schema, '.', table_name) "
+            "FROM information_schema.tables "
+            f"WHERE table_schema LIKE '{prefix}%' ORDER BY 1;"
+        )
+        proc = _run_mysql(cmd, env, query)
+        if proc.returncode != 0:
+            report.fail(f"SQL baseline verification query failed: {(proc.stderr or proc.stdout).strip()[:300]}")
+            return
+        actual = sorted(line.strip() for line in proc.stdout.splitlines() if line.strip())
+        if actual != expected:
+            missing = sorted(set(expected) - set(actual))
+            extra = sorted(set(actual) - set(expected))
+            report.fail(f"SQL baseline tables mismatch: missing={missing} extra={extra}")
+            return
+        report.info(
+            f"SQL baseline import passed: {len(scripts)} files, {len(actual)} tables in isolated schemas; "
+            f"{len(migration_files)} migrations applied idempotently"
+        )
+    finally:
+        _run_mysql(cmd, env, drop_all)
+
+
 def check_memory(report: Report, policy: dict) -> None:
     mem = policy["memory"]
     c_exts = {ext.lower() for ext in mem["c_extensions"]}
@@ -1062,6 +1337,7 @@ def main() -> int:
             "all",
             "docs",
             "sync",
+            "sql",
             "tests",
             "budget",
             "governance",
@@ -1096,12 +1372,15 @@ def main() -> int:
         check_budget(report, policy, base, ctx)
         check_governance(report, policy, base, ctx)
         check_quality(report, policy)
+        check_sql_baseline(report)
         check_web(report, policy)
         check_memory(report, policy)
     elif args.command == "docs":
         check_docs(report, policy)
     elif args.command == "sync":
         run_sync(report)
+    elif args.command == "sql":
+        check_sql_baseline(report)
     elif args.command == "tests":
         check_tests(report, policy, base, ctx)
     elif args.command == "budget":

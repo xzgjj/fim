@@ -13,24 +13,27 @@ import (
 	"fim/app/group/rpc/logic"
 	"fim/app/group/rpc/model"
 	groupb "fim/app/group/rpc/pb"
+	"fim/pkg/adminauth"
 	"fim/pkg/errno"
 	"fim/pkg/outbox"
 )
 
 type memStore struct {
-	groups  map[uint64]*model.GroupInfo
-	members map[string]*model.GroupMember
-	joins   map[uint64]*model.GroupJoinRequest
-	notices map[uint64]*model.GroupNotice
-	events  []outbox.Event
-	failOp  string
-	failErr error
+	groups   map[uint64]*model.GroupInfo
+	members  map[string]*model.GroupMember
+	joins    map[uint64]*model.GroupJoinRequest
+	notices  map[uint64]*model.GroupNotice
+	events   []outbox.Event
+	failOp   string
+	failErr  error
+	skipLock map[string]bool
 }
 
 func newMemStore() *memStore {
 	return &memStore{
 		groups: map[uint64]*model.GroupInfo{}, members: map[string]*model.GroupMember{},
 		joins: map[uint64]*model.GroupJoinRequest{}, notices: map[uint64]*model.GroupNotice{},
+		skipLock: map[string]bool{},
 	}
 }
 
@@ -60,6 +63,9 @@ func (s *memStore) clone() *memStore {
 	}
 	c.events = append([]outbox.Event(nil), s.events...)
 	c.failOp, c.failErr = s.failOp, s.failErr
+	for k, v := range s.skipLock {
+		c.skipLock[k] = v
+	}
 	return c
 }
 
@@ -256,6 +262,11 @@ func (s *memStore) GetMember(_ context.Context, gid, uid uint64) (*model.GroupMe
 }
 
 func (s *memStore) LockMember(ctx context.Context, gid, uid uint64) (*model.GroupMember, error) {
+	key := mkey(gid, uid)
+	if s.skipLock[key] {
+		delete(s.skipLock, key)
+		return nil, model.ErrNotFound
+	}
 	return s.GetMember(ctx, gid, uid)
 }
 
@@ -446,6 +457,43 @@ func (s *memStore) InsertNotice(_ context.Context, n *model.GroupNotice) error {
 	return nil
 }
 
+func (s *memStore) CountNotices(_ context.Context, gid uint64) (int64, error) {
+	var count int64
+	for _, n := range s.notices {
+		if n.GroupID == gid {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (s *memStore) GetNotice(_ context.Context, gid, noticeID uint64) (*model.GroupNotice, error) {
+	n, ok := s.notices[noticeID]
+	if !ok || n.GroupID != gid {
+		return nil, model.ErrNotFound
+	}
+	cp := *n
+	return &cp, nil
+}
+
+func (s *memStore) UpdateNotice(_ context.Context, gid, noticeID uint64, content string) error {
+	n, ok := s.notices[noticeID]
+	if !ok || n.GroupID != gid {
+		return model.ErrNotFound
+	}
+	n.Content = content
+	return nil
+}
+
+func (s *memStore) DeleteNotice(_ context.Context, gid, noticeID uint64) error {
+	n, ok := s.notices[noticeID]
+	if !ok || n.GroupID != gid {
+		return model.ErrNotFound
+	}
+	delete(s.notices, noticeID)
+	return nil
+}
+
 func (s *memStore) ListNotices(_ context.Context, gid uint64, offset, limit int) ([]model.GroupNotice, error) {
 	var out []model.GroupNotice
 	for _, n := range s.notices {
@@ -541,7 +589,7 @@ func newHarness(t *testing.T) *harness {
 	h := &harness{store: st, users: users, conv: conv, now: time.Unix(1700000000, 0)}
 	h.seq = 100
 	svc, err := logic.New(logic.Options{
-		Store: st, Users: users, Conv: conv,
+		Store: st, Users: users, Conv: conv, AdminToken: "test-admin-token",
 		IDs: func() int64 { h.seq++; return h.seq },
 		Now: func() time.Time { return h.now },
 		Limits: logic.Limits{
@@ -914,6 +962,48 @@ func TestMuteAndCheckSendPermission(t *testing.T) {
 	gAssert(t, len(ids.UserIDs) == 3, "member ids=%+v", ids)
 }
 
+func TestNoticeLimitEditDelete(t *testing.T) {
+	h := newHarness(t)
+	gid := h.createGroup(t, 1, []int64{2, 3, 4}, "群")
+	resp1, err := h.svc.PublishNotice(t.Context(), &groupb.PublishNoticeReq{OperatorID: 1, GroupID: gid, Content: "第一条"})
+	gFine(t, err, "publish first")
+	resp2, err := h.svc.PublishNotice(t.Context(), &groupb.PublishNoticeReq{OperatorID: 1, GroupID: gid, Content: "第二条"})
+	gFine(t, err, "publish second")
+	_, err = h.svc.PublishNotice(t.Context(), &groupb.PublishNoticeReq{OperatorID: 1, GroupID: gid, Content: "第三条"})
+	gWantCode(t, err, errno.NoticeLimitExceeded, "third notice should hit limit")
+
+	_, err = h.svc.UpdateNotice(t.Context(), &groupb.UpdateNoticeReq{OperatorID: 2, GroupID: gid, NoticeID: resp1.Notice.NoticeID, Content: "x"})
+	gWantCode(t, err, errno.GroupPermissionDenied, "member cannot edit notice")
+	_, err = h.svc.UpdateNotice(t.Context(), &groupb.UpdateNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: resp1.Notice.NoticeID, Content: " "})
+	gWantCode(t, err, errno.InvalidParam, "blank edit")
+	_, err = h.svc.UpdateNotice(t.Context(), &groupb.UpdateNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: 999999, Content: "x"})
+	gWantCode(t, err, errno.NoticeNotFound, "missing notice edit")
+	_, err = h.svc.UpdateNotice(t.Context(), &groupb.UpdateNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: 0, Content: "x"})
+	gWantCode(t, err, errno.InvalidParam, "invalid notice id")
+
+	updated, err := h.svc.UpdateNotice(t.Context(), &groupb.UpdateNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: resp1.Notice.NoticeID, Content: "  修改后的第一条  "})
+	gFine(t, err, "edit notice")
+	gAssert(t, updated.Notice.Content == "修改后的第一条" && updated.Notice.NoticeID == resp1.Notice.NoticeID, "updated=%+v", updated.Notice)
+	gAssert(t, h.lastEvent().EventType == logic.EventNoticeUpdated, "update event=%s", h.lastEvent().EventType)
+
+	_, err = h.svc.DeleteNotice(t.Context(), &groupb.DeleteNoticeReq{OperatorID: 3, GroupID: gid, NoticeID: resp2.Notice.NoticeID})
+	gWantCode(t, err, errno.GroupPermissionDenied, "member cannot delete")
+	_, err = h.svc.DeleteNotice(t.Context(), &groupb.DeleteNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: 999999})
+	gWantCode(t, err, errno.NoticeNotFound, "missing notice delete")
+	_, err = h.svc.DeleteNotice(t.Context(), &groupb.DeleteNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: resp1.Notice.NoticeID})
+	gFine(t, err, "delete notice")
+	gAssert(t, h.lastEvent().EventType == logic.EventNoticeDeleted, "delete event=%s", h.lastEvent().EventType)
+	_, err = h.svc.DeleteNotice(t.Context(), &groupb.DeleteNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: resp1.Notice.NoticeID})
+	gWantCode(t, err, errno.NoticeNotFound, "double delete")
+
+	resp3, err := h.svc.PublishNotice(t.Context(), &groupb.PublishNoticeReq{OperatorID: 1, GroupID: gid, Content: "删除后可发布"})
+	gFine(t, err, "publish after delete")
+	gAssert(t, resp3.Notice.Content == "删除后可发布", "third=%+v", resp3.Notice)
+	list, err := h.svc.ListNotices(t.Context(), &groupb.ListNoticesReq{ViewerID: 2, GroupID: gid})
+	gFine(t, err, "list notices")
+	gAssert(t, len(list.Items) == 2, "notices should keep two: %+v", list.Items)
+}
+
 func TestNoticesAdminAndEventThreshold(t *testing.T) {
 	h := newHarness(t)
 	gid := h.createGroup(t, 1, []int64{2, 3, 4}, "群")
@@ -936,26 +1026,36 @@ func TestNoticesAdminAndEventThreshold(t *testing.T) {
 	gAssert(t, len(list.Items) == 1, "notices=%+v", list)
 	_, err = h.svc.ListNotices(t.Context(), &groupb.ListNoticesReq{ViewerID: 5, GroupID: gid})
 	gWantCode(t, err, errno.NotGroupMember, "outsider notice list")
-	_, err = h.svc.AdminSetGroupStatus(t.Context(), &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: 9})
+	adminCtx := adminauth.WithIncoming(t.Context(), "test-admin-token", 7, adminauth.RoleAdmin)
+	_, err = h.svc.AdminSetGroupStatus(adminCtx, &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: 9})
 	gWantCode(t, err, errno.InvalidParam, "bad status")
-	_, err = h.svc.AdminSetGroupStatus(t.Context(), &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupBanned), Reason: "spam"})
+	_, err = h.svc.AdminSetGroupStatus(adminCtx, &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupBanned), Reason: "spam"})
 	gFine(t, err, "ban")
 	gAssert(t, h.lastEvent().EventType == logic.EventBanned, "ban event=%s", h.lastEvent().EventType)
 	_, err = h.svc.CheckSendPermission(t.Context(), &groupb.CheckSendPermissionReq{GroupID: gid, UserID: 1})
 	gWantCode(t, err, errno.GroupDisbanded, "banned group send")
-	_, err = h.svc.AdminSetGroupStatus(t.Context(), &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupActive)})
+	_, err = h.svc.AdminSetGroupStatus(adminCtx, &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupActive)})
 	gFine(t, err, "unban")
 	gAssert(t, h.lastEvent().EventType == logic.EventUnbanned, "unban event missing")
 	ban := int32(model.GroupBanned)
-	adminList, err := h.svc.AdminListGroups(t.Context(), &groupb.AdminListGroupsReq{Keyword: "群", Status: &ban})
+	adminList, err := h.svc.AdminListGroups(adminCtx, &groupb.AdminListGroupsReq{Keyword: "群", Status: &ban})
 	gFine(t, err, "admin list banned")
 	gAssert(t, len(adminList.Items) == 0, "admin list=%+v", adminList)
 	gAssert(t, adminList.Total == 0, "admin list=%+v", adminList)
-	all, err := h.svc.AdminListGroups(t.Context(), &groupb.AdminListGroupsReq{Page: 1, PageSize: 1})
+	all, err := h.svc.AdminListGroups(adminCtx, &groupb.AdminListGroupsReq{Page: 1, PageSize: 1})
 	gFine(t, err, "admin all")
 	gAssert(t, len(all.Items) == 1, "admin all=%+v", all)
 	gAssert(t, all.Total == 1, "admin all=%+v", all)
 	gAssert(t, !all.HasMore, "admin all=%+v", all)
+	// Missing credentials must be rejected before handler logic runs.
+	_, err = h.svc.AdminListGroups(t.Context(), &groupb.AdminListGroupsReq{})
+	gWantCode(t, err, errno.Unauthorized, "missing admin identity")
+	_, err = h.svc.AdminSetGroupStatus(t.Context(), &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupBanned)})
+	gWantCode(t, err, errno.Unauthorized, "missing admin identity on mutation")
+	_, err = h.svc.AdminSetGroupStatus(adminauth.WithIncoming(t.Context(), "test-admin-token", 7, "user"), &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupBanned)})
+	gWantCode(t, err, errno.Forbidden, "non-admin role")
+	_, err = h.svc.AdminSetGroupStatus(adminauth.WithIncoming(t.Context(), "wrong-token", 7, adminauth.RoleAdmin), &groupb.AdminSetGroupStatusReq{GroupID: gid, Status: int32(model.GroupBanned)})
+	gWantCode(t, err, errno.Unauthorized, "bad admin token")
 }
 
 func TestPageDefaultsAndMemberKeywordFilter(t *testing.T) {

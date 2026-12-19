@@ -21,7 +21,7 @@
 
 **会话与消息（conversation）**：单聊会话、幂等发送、游标历史、同步补拉、撤回、已读、置顶；集成群事件生成系统消息，并做群聊发送权限强校验。
 
-**群组（group）**：建群、搜索、我的群、成员管理、邀请、申请审批、角色、禁言与全员禁言、公告、解散，以及管理端封禁 / 解封。
+**群组（group）**：建群、搜索、我的群、成员管理、邀请、申请审批、角色、禁言与全员禁言、公告（每群最多 2 条，支持编辑替换与删除）、解散，以及管理端封禁 / 解封。
 
 **网关与推送（gateway）**：统一响应信封、JWT 与会话鉴权、限流、CORS、`/healthz`；`/ws` WebSocket Hub 负责握手、心跳、会话抽查和优雅下线；通过 Kafka 消费消息事件并推送，维护 Redis 连接注册表和在线状态（presence），支持跨节点 PushRPC。
 
@@ -169,7 +169,7 @@ go build -o bin\fim.exe .\cmd\fim
 | gateway RPC | `127.0.0.1:9094` | 跨节点推送（PushRPC） |
 | auth | `127.0.0.1:9090` | zRPC |
 | user | `127.0.0.1:9091` | zRPC |
-| group | `127.0.0.1:9093` | zRPC |
+| group | `127.0.0.1:9094` | zRPC |
 | conversation | `127.0.0.1:9095` | zRPC |
 | MySQL / Redis / etcd / Kafka | `3306` / `6379` / `2379` / `9092` | WSL2 内运行 |
 
@@ -244,7 +244,7 @@ pnpm test:e2e
 - **中间件与环境**：`deploy/wsl/setup.sh --group core|full` 安装并初始化 MySQL、Redis、etcd（core），以及 Kafka、MinIO、coturn（full）；服务单元定义在 `deploy/systemd/fim-*.service`。
 - **后端发布**：`deploy/wsl/start.sh` 会交叉编译 `GOOS=linux GOARCH=amd64` 的二进制到 `build/bin`，再按依赖顺序 `systemctl start` 各单元（mysql → redis → etcd → user → auth → group → conversation → gateway，full 组追加 kafka / minio / coturn）。
 - **生命周期**：`deploy/wsl/stop.sh --group full` 逆序停止；服务内置优雅退出（后台循环 `cancel → wait → cleanup`，网关 WebSocket 下发 `server.reconnect` 后等待连接排空）。
-- **数据库**：建表脚本位于 `deploy/sql/`（`00_schemas.sql`、`10_auth.sql`、`20_user.sql`、`30_conversation.sql`、`40_group.sql`）；`90_demo_cheese_family.sql` 为本地演示数据，不属于正式交付物。
+- **数据库**：建表脚本位于 `deploy/sql/`（`00_schemas.sql`、`10_auth.sql`、`20_user.sql`、`30_conversation.sql`、`40_group.sql`、`50_file.sql`、`60_log_system.sql`）；`90_demo_cheese_family.sql` 为本地演示数据，不属于正式交付物。
 
 
 

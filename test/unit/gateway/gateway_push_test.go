@@ -47,24 +47,30 @@ func testGatewayConfig() config.Config {
 }
 
 type fakeConvClient struct {
-	lastSend     *convpb.SendMessageReq
-	lastSync     *convpb.SyncMessagesReq
-	lastRead     *convpb.MarkReadReq
-	lastPin      *convpb.PinConversationReq
-	lastRecall   *convpb.RecallMessageReq
-	lastGet      *convpb.GetMessageReq
-	lastListMsg  *convpb.ListMessagesReq
-	lastDelete   *convpb.DeleteConversationReq
-	sendErr      error
-	listErr      error
-	syncErr      error
-	readErr      error
-	pinErr       error
-	recallErr    error
-	getErr       error
-	deleteErr    error
-	message      *imdto.MessageDTO
-	syncMessages []imdto.MessageDTO
+	lastSend       *convpb.SendMessageReq
+	lastSync       *convpb.SyncMessagesReq
+	lastRead       *convpb.MarkReadReq
+	lastPin        *convpb.PinConversationReq
+	lastRecall     *convpb.RecallMessageReq
+	lastGet        *convpb.GetMessageReq
+	lastCallRecord *convpb.AppendCallRecordReq
+	lastListMsg    *convpb.ListMessagesReq
+	lastDelete     *convpb.DeleteConversationReq
+	lastChatFiles  *convpb.ListChatFilesReq
+	lastAddFav     *convpb.AddFavoriteReq
+	lastListFav    *convpb.ListFavoritesReq
+	lastDelFav     *convpb.DeleteFavoriteReq
+	sendErr        error
+	listErr        error
+	syncErr        error
+	readErr        error
+	pinErr         error
+	recallErr      error
+	getErr         error
+	deleteErr      error
+	message        *imdto.MessageDTO
+	messages       map[int64]*imdto.MessageDTO
+	syncMessages   []imdto.MessageDTO
 }
 
 func (f *fakeConvClient) SendMessage(_ context.Context, req *convpb.SendMessageReq) (*convpb.SendMessageResp, error) {
@@ -144,10 +150,68 @@ func (f *fakeConvClient) GetMessage(_ context.Context, req *convpb.GetMessageReq
 	if f.getErr != nil {
 		return nil, f.getErr
 	}
+	if f.messages != nil {
+		if msg, ok := f.messages[req.MessageID]; ok {
+			return &convpb.GetMessageResp{Message: msg}, nil
+		}
+	}
 	if f.message != nil {
 		return &convpb.GetMessageResp{Message: f.message}, nil
 	}
 	return &convpb.GetMessageResp{Message: &imdto.MessageDTO{ID: req.MessageID, ConversationID: 5, Seq: 7}}, nil
+}
+
+func (f *fakeConvClient) AppendCallRecord(_ context.Context, req *convpb.AppendCallRecordReq) (*convpb.AppendCallRecordResp, error) {
+	f.lastCallRecord = req
+	if f.sendErr != nil {
+		return nil, f.sendErr
+	}
+	return &convpb.AppendCallRecordResp{MessageID: 200, Seq: 8, ConversationID: 5, CreatedAt: 1700}, nil
+}
+
+func (f *fakeConvClient) ListChatFiles(_ context.Context, req *convpb.ListChatFilesReq) (*convpb.ListChatFilesResp, error) {
+	f.lastChatFiles = req
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &convpb.ListChatFilesResp{
+		Items: []convpb.ChatFileDTO{{
+			MessageID: 11, ConversationID: 5, SenderID: 7, MsgType: 3,
+			Content: []byte(`{"fileId":9,"name":"spec.pdf","size":1024}`), CreatedAt: 1700,
+		}},
+		HasMore: true, NextCursor: 11,
+	}, nil
+}
+
+func (f *fakeConvClient) AddFavorite(_ context.Context, req *convpb.AddFavoriteReq) (*convpb.AddFavoriteResp, error) {
+	f.lastAddFav = req
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &convpb.AddFavoriteResp{Favorite: &convpb.FavoriteDTO{
+		FavoriteID: 31, MessageID: req.MessageID, ConversationID: 5, SenderID: 7, MsgType: 1,
+		Content: []byte(`{"text":"hello"}`), CreatedAt: 1700,
+	}}, nil
+}
+
+func (f *fakeConvClient) ListFavorites(_ context.Context, req *convpb.ListFavoritesReq) (*convpb.ListFavoritesResp, error) {
+	f.lastListFav = req
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &convpb.ListFavoritesResp{
+		Items:      []convpb.FavoriteDTO{{FavoriteID: 31, MessageID: 11, ConversationID: 5, MsgType: 1, CreatedAt: 1700}},
+		HasMore:    false,
+		NextCursor: 31,
+	}, nil
+}
+
+func (f *fakeConvClient) DeleteFavorite(_ context.Context, req *convpb.DeleteFavoriteReq) (*convpb.DeleteFavoriteResp, error) {
+	f.lastDelFav = req
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &convpb.DeleteFavoriteResp{FavoriteID: req.FavoriteID}, nil
 }
 
 type fakePresence struct {
@@ -438,7 +502,7 @@ func TestGatewayWSHandleFrameErrors(t *testing.T) {
 	mustTrue(t, f.Cmd == wsproto.CmdError, "pin err: %+v", f)
 
 	f, data = mustOneFrame(t, h.app.HandleFrame(ctx, 1, "d1", wsFrame(t, wsproto.CmdCallInvite, "r13", map[string]any{})))
-	mustTrue(t, f.Cmd == wsproto.CmdError && data["message"] == "能力未开放", "unimplemented: %+v %v", f, data)
+	mustTrue(t, f.Cmd == wsproto.CmdError && data["code"].(float64) == float64(errno.InternalError) && data["message"] == "通话服务未接入", "call unavailable: %+v %v", f, data)
 	f, data = mustOneFrame(t, h.app.HandleFrame(ctx, 1, "d1", wsFrame(t, "bogus.cmd", "r14", map[string]any{})))
 	mustTrue(t, f.Cmd == wsproto.CmdError && data["message"] == "未知命令", "unknown: %+v %v", f, data)
 }

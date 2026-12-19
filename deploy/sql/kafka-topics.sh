@@ -15,6 +15,7 @@ topics=(
   im.event.user
   im.event.group
   im.event.presence
+  im.event.file
   im.event.dlq
 )
 

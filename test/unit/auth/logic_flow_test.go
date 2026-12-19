@@ -67,6 +67,34 @@ func TestLoginDependencyFailures(t *testing.T) {
 	}
 }
 
+func TestLoginRejectsDuplicateOnSameDevice(t *testing.T) {
+	h := newHarness(t)
+	reg, _ := h.registerAndLogin(t, "alice_01", "dev-a")
+	// 同账号同设备第二次登录必须被拒绝（30009），且不产生新会话。
+	if _, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "dev-a"}); errcode(err) != 30009 {
+		t.Fatalf("duplicate device login code=%d want 30009", errcode(err))
+	}
+	if active, _ := h.store.ListActiveSessions(t.Context(), uint64(reg.UserID), *h.now); len(active) != 1 {
+		t.Fatalf("active sessions=%d want 1", len(active))
+	}
+	// 另一台设备允许同时在线（多端登录）。
+	if _, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "dev-b"}); err != nil {
+		t.Fatalf("second device login: %v", err)
+	}
+	// 退出登录后本设备可再次登录。
+	if _, err := h.svc.Logout(t.Context(), &authpb.LogoutReq{UserID: reg.UserID, DeviceID: "dev-a"}); err != nil {
+		t.Fatalf("logout: %v", err)
+	}
+	if _, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "dev-a"}); err != nil {
+		t.Fatalf("re-login after logout: %v", err)
+	}
+	// 会话过期后同设备也允许重新登录。
+	*h.now = h.now.Add(25 * time.Hour)
+	if _, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "dev-a"}); err != nil {
+		t.Fatalf("re-login after expiry: %v", err)
+	}
+}
+
 func TestRefreshRotationAndReplayRevokesDevice(t *testing.T) {
 	h := newHarness(t)
 	_, login := h.registerAndLogin(t, "alice_01", "dev-a")

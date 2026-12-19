@@ -1,9 +1,11 @@
 import { createPinia } from "pinia";
+import { watch } from "vue";
 import { createApp } from "vue";
 import "element-plus/dist/index.css";
 
 import App from "./App.vue";
 import { configureHttpHooks } from "./api/http";
+import { installUiScale } from "./composables/uiScale";
 import { initRuntime } from "./config/runtime";
 import { RealtimeClient } from "./realtime/RealtimeClient";
 import { setRealtimeClient } from "./realtime/instance";
@@ -14,7 +16,9 @@ import { useContactStore } from "./stores/contact";
 import { useConversationStore } from "./stores/conversation";
 import { useGroupStore } from "./stores/group";
 import { useMessageStore } from "./stores/message";
+import { usePreferencesStore } from "./stores/preferences";
 import "./styles.css";
+import "./styles/wechat.css";
 
 async function bootstrap(): Promise<void> {
   await initRuntime();
@@ -28,6 +32,16 @@ async function bootstrap(): Promise<void> {
   const messageStore = useMessageStore(pinia);
   const contactStore = useContactStore(pinia);
   const groupStore = useGroupStore(pinia);
+  const preferences = usePreferencesStore(pinia);
+  // 登录/切换账号后把偏好重新绑定到当前账号，避免备注等账号级偏误写到 guest 键。
+  watch(
+    () => auth.userId,
+    (userId) => {
+      preferences.bindAccount(userId);
+      installUiScale(preferences.prefs.uiScale);
+    },
+    { immediate: true }
+  );
 
   const clearSessionState = (): void => {
     messageStore.reset();

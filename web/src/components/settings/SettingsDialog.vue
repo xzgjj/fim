@@ -1,0 +1,584 @@
+<script setup lang="ts">
+import { ElDialog, ElMessage, ElMessageBox } from "element-plus";
+import { computed, ref, watch } from "vue";
+import { useRouter } from "vue-router";
+
+import { authApi } from "@/api/auth";
+import { clearAvatarCache } from "@/avatar/avatarCache";
+import BaseIcon from "@/components/BaseIcon.vue";
+import UserAvatar from "@/components/UserAvatar.vue";
+import WxSwitch from "@/components/WxSwitch.vue";
+import { setUiScaleMode } from "@/composables/uiScale";
+import { getRealtimeClient, hasRealtimeClient } from "@/realtime/instance";
+import { useAuthStore } from "@/stores/auth";
+import { useConnectionStore } from "@/stores/connection";
+import { useContactStore } from "@/stores/contact";
+import { useConversationStore } from "@/stores/conversation";
+import { useGroupStore } from "@/stores/group";
+import { useMessageStore } from "@/stores/message";
+import { defaultPreferences, parsePreferences, prefsStorageKey, usePreferencesStore } from "@/stores/preferences";
+import type { SessionDTO } from "@/types";
+import { errorMessage } from "@/utils/error";
+
+const props = defineProps<{ modelValue: boolean }>();
+const emit = defineEmits<{ (e: "update:modelValue", value: boolean): void }>();
+
+const auth = useAuthStore();
+const prefs = usePreferencesStore();
+const conversation = useConversationStore();
+const messageStore = useMessageStore();
+const contact = useContactStore();
+const groupStore = useGroupStore();
+const connection = useConnectionStore();
+const router = useRouter();
+
+type SectionKey = "account" | "notify" | "general" | "files" | "backup" | "storage" | "message";
+
+const sections: Array<{ key: SectionKey; label: string; icon: string }> = [
+  { key: "account", label: "账号设置", icon: "user" },
+  { key: "notify", label: "消息通知", icon: "bell" },
+  { key: "general", label: "通用设置", icon: "monitor" },
+  { key: "files", label: "文件管理", icon: "folder" },
+  { key: "backup", label: "备份与恢复", icon: "backup" },
+  { key: "storage", label: "存储空间", icon: "database" },
+  { key: "message", label: "消息设置", icon: "message" }
+];
+
+const active = ref<SectionKey>("account");
+const sessions = ref<SessionDTO[]>([]);
+const sessionsLoading = ref(false);
+const importInput = ref<HTMLInputElement | null>(null);
+
+const visible = computed({
+  get: () => props.modelValue,
+  set: (value: boolean) => emit("update:modelValue", value)
+});
+
+const me = computed(() => auth.user);
+const displayName = computed(() => me.value?.nickname || me.value?.account || "我");
+const mutedConversations = computed(() =>
+  conversation.list.filter((conv) => prefs.isMuted(conv.id))
+);
+
+watch(visible, (open) => {
+  if (!open) return;
+  active.value = "account";
+  prefs.bindAccount(auth.userId);
+  void loadSessions();
+});
+
+async function loadSessions(): Promise<void> {
+  if (!auth.isAuthenticated) return;
+  sessionsLoading.value = true;
+  try {
+    const resp = await authApi.listSessions();
+    sessions.value = resp.items ?? [];
+  } catch (err) {
+    console.warn("load sessions failed", err);
+  } finally {
+    sessionsLoading.value = false;
+  }
+}
+
+function formatTime(ms: number): string {
+  if (!ms) return "—";
+  const date = new Date(ms);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} ${String(
+    date.getHours()
+  ).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+async function kickSession(session: SessionDTO): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`确定退出「${session.deviceName || session.deviceId}」的登录？`, "退出登录", {
+      type: "warning"
+    });
+  } catch {
+    return;
+  }
+  try {
+    await authApi.kickSession(session.deviceId);
+    sessions.value = sessions.value.filter((item) => item.deviceId !== session.deviceId);
+    ElMessage.success("已退出该设备");
+  } catch (err) {
+    ElMessage.error(errorMessage(-1, err instanceof Error ? err.message : ""));
+  }
+}
+
+/** 切换账号后整页重载：实时连接、内存仓库与路由状态都按新账号重建。 */
+function reloadPage(): void {
+  const win = globalThis.window;
+  if (win?.location && typeof win.location.reload === "function") {
+    win.location.reload();
+  }
+}
+
+function switchAccount(userId: number): void {
+  if (userId === auth.userId) return;
+  if (!auth.switchAccount(userId)) {
+    ElMessage.error("该账号登录状态已失效，请重新登录");
+    return;
+  }
+  if (hasRealtimeClient()) getRealtimeClient().disconnect();
+  resetDomainState();
+  reloadPage();
+}
+
+function resetDomainState(): void {
+  messageStore.reset();
+  conversation.$reset();
+  contact.resetData();
+  groupStore.resetData();
+  connection.reset();
+  clearAvatarCache();
+}
+
+async function logout(): Promise<void> {
+  try {
+    await ElMessageBox.confirm("退出当前账号？", "退出登录", { type: "warning" });
+  } catch {
+    return;
+  }
+  visible.value = false;
+  if (hasRealtimeClient()) getRealtimeClient().disconnect();
+  const nextAccount = await auth.logout();
+  resetDomainState();
+  if (nextAccount > 0) {
+    reloadPage();
+    return;
+  }
+  await router.push({ name: "login" });
+}
+
+function addAccount(): void {
+  visible.value = false;
+  void router.push({ name: "login", query: { add: "1" } });
+}
+
+function setScale(value: string): void {
+  const mode = value === "auto" ? "auto" : Number(value);
+  prefs.setUiScale(mode);
+  setUiScaleMode(mode);
+}
+
+async function toggleDesktopNotify(next: boolean): Promise<void> {
+  if (!next) {
+    prefs.setNotify({ desktop: false });
+    return;
+  }
+  const notification = globalThis.Notification;
+  if (!notification || typeof notification.requestPermission !== "function") {
+    ElMessage.warning("当前环境不支持桌面通知");
+    return;
+  }
+  const permission = await notification.requestPermission();
+  if (permission !== "granted") {
+    ElMessage.warning("浏览器未授权通知，请在地址栏权限中开启");
+    return;
+  }
+  prefs.setNotify({ desktop: true });
+}
+
+function goFiles(): void {
+  visible.value = false;
+  void router.push({ name: "files" });
+}
+
+function clearAvatar(): void {
+  clearAvatarCache();
+  ElMessage.success("头像缓存已清理，重新打开资料会自动刷新");
+}
+
+function cacheBytes(): { prefs: number; accounts: number; other: number; total: number } {
+  let prefsBytes = 0;
+  let accountsBytes = 0;
+  let otherBytes = 0;
+  const storage = globalThis.localStorage;
+  if (!storage) return { prefs: 0, accounts: 0, other: 0, total: 0 };
+  for (let i = 0; i < storage.length; i += 1) {
+    const key = storage.key(i);
+    if (!key) continue;
+    const value = storage.getItem(key) ?? "";
+    const size = (key.length + value.length) * 2;
+    if (key.startsWith("fim.prefs.")) prefsBytes += size;
+    else if (key === "fim.accounts" || key === "fim.session") accountsBytes += size;
+    else otherBytes += size;
+  }
+  return { prefs: prefsBytes, accounts: accountsBytes, other: otherBytes, total: prefsBytes + accountsBytes + otherBytes };
+}
+
+function kb(value: number): string {
+  if (value <= 0) return "0 KB";
+  if (value < 1024 * 1024) return `${Math.max(1, Math.round(value / 1024))} KB`;
+  return `${(value / 1024 / 1024).toFixed(1)} MB`;
+}
+
+const storageStats = computed(() => {
+  // 依赖 localStorage 的读写触发点：打开设置页或清理缓存后重新计算。
+  void active.value;
+  void prefs.prefs;
+  return cacheBytes();
+});
+
+const storageSegments = computed(() => {
+  const stats = storageStats.value;
+  const total = Math.max(1, stats.total);
+  return [
+    { key: "prefs", label: "本机偏好", color: "#07c160", size: stats.prefs, ratio: (stats.prefs / total) * 100 },
+    { key: "accounts", label: "账号信息", color: "#4a7dff", size: stats.accounts, ratio: (stats.accounts / total) * 100 },
+    { key: "other", label: "其他缓存", color: "#f0b429", size: stats.other, ratio: (stats.other / total) * 100 }
+  ];
+});
+
+const localMessageCount = computed(() =>
+  Object.values(messageStore.buckets).reduce((sum, bucket) => sum + (bucket?.byId.size ?? 0), 0)
+);
+
+async function clearLocalCache(): Promise<void> {
+  try {
+    await ElMessageBox.confirm("清理后本机偏好会恢复默认，账号登录状态保留。继续？", "清理本机缓存", {
+      type: "warning"
+    });
+  } catch {
+    return;
+  }
+  try {
+    globalThis.localStorage?.removeItem(prefsStorageKey(auth.userId));
+  } catch {
+    // 存储不可用时忽略。
+  }
+  prefs.prefs = defaultPreferences();
+  prefs.persist();
+  setUiScaleMode(prefs.prefs.uiScale);
+  clearAvatarCache();
+  ElMessage.success("本机缓存已清理");
+}
+
+function exportSettings(): void {
+  const payload = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    prefs: prefs.prefs
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `fim-settings-${auth.userId || "guest"}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+  ElMessage.success("本机设置已导出");
+}
+
+async function onImportChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement | null;
+  const file = input?.files?.[0];
+  if (input) input.value = "";
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const parsed = parsePreferences(text.includes('"prefs"') ? JSON.stringify((JSON.parse(text) as { prefs?: unknown }).prefs ?? {}) : text);
+    prefs.prefs = parsed;
+    prefs.persist();
+    setUiScaleMode(parsed.uiScale);
+    ElMessage.success("设置已恢复");
+  } catch {
+    ElMessage.error("文件格式不正确，无法恢复");
+  }
+}
+
+function unmute(conversationId: number): void {
+  prefs.toggleMute(conversationId, false);
+}
+
+function titleOf(conversationId: number): string {
+  const conv = conversation.list.find((item) => item.id === conversationId);
+  if (!conv) return `会话 ${conversationId}`;
+  return conversation.titleOf(conv);
+}
+</script>
+
+<template>
+  <ElDialog
+    v-model="visible"
+    class="settings-dialog"
+    width="820px"
+    :show-close="false"
+    data-testid="settings-dialog"
+  >
+    <div class="settings-window">
+      <nav class="settings-nav" data-testid="settings-nav">
+        <div class="settings-nav-title">设置</div>
+        <button
+          v-for="item in sections"
+          :key="item.key"
+          type="button"
+          :class="{ active: active === item.key }"
+          :data-testid="`settings-nav-${item.key}`"
+          @click="active = item.key"
+        >
+          <BaseIcon :name="item.icon" :size="16" />
+          {{ item.label }}
+        </button>
+        <button type="button" class="rail-close" aria-label="关闭设置" data-testid="settings-close" @click="visible = false">
+          <BaseIcon name="close" :size="14" />
+        </button>
+      </nav>
+
+      <div class="settings-content" data-testid="settings-content">
+        <template v-if="active === 'account'">
+          <h3>账号设置</h3>
+          <p class="settings-sub">登录状态与设备管理，多账号可在此切换。</p>
+          <div class="settings-card">
+            <div class="settings-account-head">
+              <UserAvatar :user-id="me?.userId" :avatar-file-id="me?.avatarFileId" :name="displayName" :size="56" />
+              <div class="account-meta">
+                <strong data-testid="settings-account-name">{{ displayName }}</strong>
+                <span>账号：{{ me?.account || "—" }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div class="setting-label"><strong>已登录设备</strong><small>同一账号的多端登录会话，可单独退出。</small></div>
+            <div class="settings-account-list" data-testid="settings-sessions">
+              <div v-for="session in sessions" :key="session.deviceId" class="account-item">
+                <BaseIcon name="monitor" :size="18" />
+                <div class="account-name">
+                  <strong>{{ session.deviceName || session.deviceId }}</strong>
+                  <span>{{ session.ip || "未知 IP" }} · 最近活跃 {{ formatTime(session.lastActiveAt) }}</span>
+                </div>
+                <span v-if="session.current" class="current-tag">当前设备</span>
+                <button v-else type="button" class="ghost-button compact" @click="kickSession(session)">退出</button>
+              </div>
+              <div v-if="!sessionsLoading && sessions.length === 0" class="settings-note">暂无其它登录设备</div>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div class="setting-label"><strong>切换账号</strong><small>账号数据按 userId 隔离保存，切换后自动加载对应记录。</small></div>
+            <div class="settings-account-list" data-testid="settings-accounts">
+              <div
+                v-for="account in auth.accounts"
+                :key="account.userId"
+                class="account-item"
+                :class="{ current: account.userId === auth.userId }"
+              >
+                <UserAvatar
+                  :user-id="account.userId"
+                  :avatar-file-id="account.user?.avatarFileId"
+                  :name="account.user?.nickname || account.account"
+                  :size="32"
+                />
+                <div class="account-name">
+                  <strong>{{ account.user?.nickname || account.account }}</strong>
+                  <span>{{ account.account }}</span>
+                </div>
+                <button
+                  v-if="account.userId !== auth.userId"
+                  type="button"
+                  class="ghost-button compact"
+                  data-testid="switch-account"
+                  @click="switchAccount(account.userId)"
+                >
+                  切换
+                </button>
+                <span v-else class="current-tag">使用中</span>
+              </div>
+            </div>
+            <div class="settings-actions">
+              <button type="button" class="ghost-button" data-testid="add-account" @click="addAccount">
+                <BaseIcon name="plus" :size="14" />
+                添加账号
+              </button>
+              <button type="button" class="danger-link" data-testid="settings-logout" @click="logout">退出登录</button>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="active === 'notify'">
+          <h3>消息通知</h3>
+          <p class="settings-sub">控制新消息在系统中的提醒方式。</p>
+          <div class="settings-card">
+            <div class="setting-row">
+              <div class="setting-label"><strong>桌面通知</strong><small>需要浏览器授权，窗口最小化时也能收到提醒。</small></div>
+              <WxSwitch
+                :model-value="prefs.prefs.notify.desktop"
+                aria-label="桌面通知"
+                data-testid="switch-desktop-notify"
+                @update:model-value="toggleDesktopNotify"
+              />
+            </div>
+            <div class="setting-row">
+              <div class="setting-label"><strong>新消息提示音</strong><small>收到消息时播放提示音。</small></div>
+              <WxSwitch
+                :model-value="prefs.prefs.notify.sound"
+                aria-label="新消息提示音"
+                data-testid="switch-notify-sound"
+                @update:model-value="(v: boolean) => prefs.setNotify({ sound: v })"
+              />
+            </div>
+            <div class="setting-row">
+              <div class="setting-label"><strong>通知显示消息详情</strong><small>关闭后通知只显示“你收到一条新消息”。</small></div>
+              <WxSwitch
+                :model-value="prefs.prefs.notify.preview"
+                aria-label="通知显示消息详情"
+                data-testid="switch-notify-preview"
+                @update:model-value="(v: boolean) => prefs.setNotify({ preview: v })"
+              />
+            </div>
+          </div>
+          <p class="settings-note">免打扰的会话不会弹出提醒，可在「消息设置」中统一管理。</p>
+        </template>
+
+        <template v-else-if="active === 'general'">
+          <h3>通用设置</h3>
+          <p class="settings-sub">界面比例与显示偏好，按账号分别保存。</p>
+          <div class="settings-card">
+            <div class="setting-row">
+              <div class="setting-label"><strong>界面缩放</strong><small>自适应会按窗口大小等比缩放，保持字号与间距比例。</small></div>
+              <select
+                class="setting-select"
+                :value="String(prefs.prefs.uiScale)"
+                data-testid="select-ui-scale"
+                @change="setScale(($event.target as HTMLSelectElement).value)"
+              >
+                <option value="auto">跟随窗口</option>
+                <option value="1">100%</option>
+                <option value="1.1">110%</option>
+                <option value="1.25">125%</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <div class="setting-label"><strong>群聊显示成员昵称</strong><small>关闭后群消息只保留头像。</small></div>
+              <WxSwitch
+                :model-value="prefs.prefs.showSenderName"
+                aria-label="群聊显示成员昵称"
+                data-testid="switch-show-sender"
+                @update:model-value="prefs.setShowSenderName"
+              />
+            </div>
+            <div class="setting-row">
+              <div class="setting-label"><strong>语言</strong><small>当前仅支持简体中文。</small></div>
+              <select class="setting-select" disabled>
+                <option>简体中文</option>
+              </select>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="active === 'files'">
+          <h3>文件管理</h3>
+          <p class="settings-sub">聊天文件的查看入口与本机缓存清理。</p>
+          <div class="settings-card">
+            <div class="setting-row">
+              <div class="setting-label"><strong>聊天文件</strong><small>按会话与时间查看所有图片、视频与文件。</small></div>
+              <button type="button" class="ghost-button compact" data-testid="open-chat-files" @click="goFiles">打开</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-label"><strong>头像缓存</strong><small>头像使用短期签名地址，清理后会自动重新获取。</small></div>
+              <button type="button" class="ghost-button compact" data-testid="clear-avatar-cache" @click="clearAvatar">清理</button>
+            </div>
+          </div>
+          <p class="settings-note">文件下载由浏览器接管，保存位置遵循浏览器的下载设置。</p>
+        </template>
+
+        <template v-else-if="active === 'backup'">
+          <h3>备份与恢复</h3>
+          <p class="settings-sub">聊天记录保存在服务端，这里备份的是本机设置与显示偏好。</p>
+          <div class="settings-card">
+            <div class="setting-row">
+              <div class="setting-label"><strong>导出本机设置</strong><small>生成 JSON 文件，包含缩放、通知、免打扰与备注。</small></div>
+              <button type="button" class="ghost-button compact" data-testid="export-settings" @click="exportSettings">导出</button>
+            </div>
+            <div class="setting-row">
+              <div class="setting-label"><strong>从文件恢复</strong><small>导入此前导出的 JSON，覆盖当前账号的本机偏好。</small></div>
+              <button type="button" class="ghost-button compact" data-testid="import-settings" @click="importInput?.click()">导入</button>
+              <input ref="importInput" class="hidden-input" type="file" accept="application/json" data-testid="import-input" @change="onImportChange" />
+            </div>
+          </div>
+          <p class="settings-note">换设备登录后，会话与消息会自动同步；本机偏好不会跨设备同步。</p>
+        </template>
+
+        <template v-else-if="active === 'storage'">
+          <h3>存储空间</h3>
+          <p class="settings-sub">本机缓存的估算占用，聊天记录本体保存在服务端。</p>
+          <div class="settings-card">
+            <div class="setting-label">
+              <strong>本机缓存 {{ kb(storageStats.total) }}</strong>
+              <small>当前会话消息 {{ localMessageCount }} 条</small>
+            </div>
+            <div class="storage-bar">
+              <span
+                v-for="seg in storageSegments"
+                :key="seg.key"
+                class="seg"
+                :style="{ width: `${Math.max(seg.ratio, seg.size > 0 ? 2 : 0)}%`, background: seg.color }"
+              />
+            </div>
+            <div class="storage-legend">
+              <span v-for="seg in storageSegments" :key="seg.key">
+                <i :style="{ background: seg.color }" />{{ seg.label }} {{ kb(seg.size) }}
+              </span>
+            </div>
+            <div class="settings-actions">
+              <button type="button" class="ghost-button" data-testid="clear-local-cache" @click="clearLocalCache">清理本机缓存</button>
+              <button type="button" class="ghost-button" @click="clearAvatar">清理头像缓存</button>
+            </div>
+          </div>
+        </template>
+
+        <template v-else-if="active === 'message'">
+          <h3>消息设置</h3>
+          <p class="settings-sub">免打扰会话与本机消息缓存。</p>
+          <div class="settings-card">
+            <div class="setting-label"><strong>免打扰会话</strong><small>共 {{ mutedConversations.length }} 个，不弹出提醒但保留未读计数。</small></div>
+            <div class="settings-account-list">
+              <div v-for="conv in mutedConversations" :key="conv.id" class="account-item">
+                <BaseIcon name="bell" :size="16" />
+                <div class="account-name"><strong>{{ titleOf(conv.id) }}</strong><span>消息免打扰</span></div>
+                <button type="button" class="ghost-button compact" @click="unmute(conv.id)">取消</button>
+              </div>
+              <div v-if="mutedConversations.length === 0" class="settings-note">暂无免打扰会话</div>
+            </div>
+          </div>
+          <div class="settings-card">
+            <div class="setting-row">
+              <div class="setting-label"><strong>清空本机消息缓存</strong><small>只清空当前页面缓存，重新进入会话会从服务端重新拉取。</small></div>
+              <button type="button" class="ghost-button compact" data-testid="clear-message-cache" @click="messageStore.reset()">清空</button>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+  </ElDialog>
+</template>
+
+<style scoped>
+.rail-close {
+  margin-top: auto;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #999;
+}
+
+.rail-close:hover {
+  background: #ececec;
+  color: #333;
+}
+
+.current-tag {
+  font-size: 11px;
+  color: var(--accent);
+  border: 1px solid rgba(7, 193, 96, 0.4);
+  border-radius: 10px;
+  padding: 1px 8px;
+}
+</style>

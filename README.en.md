@@ -169,7 +169,7 @@ go build -o bin\fim.exe .\cmd\fim
 | gateway RPC | `127.0.0.1:9094` | Cross-node push (PushRPC) |
 | auth | `127.0.0.1:9090` | zRPC |
 | user | `127.0.0.1:9091` | zRPC |
-| group | `127.0.0.1:9093` | zRPC |
+| group | `127.0.0.1:9094` | zRPC |
 | conversation | `127.0.0.1:9095` | zRPC |
 | MySQL / Redis / etcd / Kafka | `3306` / `6379` / `2379` / `9092` | Running inside WSL2 |
 
@@ -244,7 +244,7 @@ The project uses **native systemd deployment on WSL2 (Ubuntu-26.04)**; no Docker
 - **Middleware & environment**: `deploy/wsl/setup.sh --group core|full` installs and initializes MySQL, Redis, etcd (core) plus Kafka, MinIO, coturn (full); service units live in `deploy/systemd/fim-*.service`.
 - **Backend release**: `deploy/wsl/start.sh` cross-compiles `GOOS=linux GOARCH=amd64` binaries into `build/bin`, then runs `systemctl start` on each unit in dependency order (mysql → redis → etcd → user → auth → group → conversation → gateway; the full group adds kafka / minio / coturn).
 - **Lifecycle**: `deploy/wsl/stop.sh --group full` stops units in reverse order; services shut down gracefully (background loops `cancel → wait → cleanup`; the gateway sends a WebSocket `server.reconnect` frame and waits for connections to drain).
-- **Database**: schema scripts live in `deploy/sql/` (`00_schemas.sql`, `10_auth.sql`, `20_user.sql`, `30_conversation.sql`, `40_group.sql`); `90_demo_cheese_family.sql` is local demo data and not part of the deliverable.
+- **Database**: schema scripts live in `deploy/sql/` (`00_schemas.sql`, `10_auth.sql`, `20_user.sql`, `30_conversation.sql`, `40_group.sql`, `50_file.sql`, `60_log_system.sql`); `90_demo_cheese_family.sql` is local demo data and not part of the deliverable.
 
 
 

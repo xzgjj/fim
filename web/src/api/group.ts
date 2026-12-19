@@ -77,9 +77,19 @@ export const groupApi = {
   publishNotice(groupId: number, content: string): Promise<{ notice: GroupNoticeDTO }> {
     return http.post<{ notice: GroupNoticeDTO }>(`/groups/${groupId}/notices`, { content });
   },
+  updateNotice(groupId: number, noticeId: number, content: string): Promise<{ notice: GroupNoticeDTO }> {
+    return http.put<{ notice: GroupNoticeDTO }>(`/groups/${groupId}/notices/${noticeId}`, { content });
+  },
+  deleteNotice(groupId: number, noticeId: number): Promise<Record<string, never>> {
+    return http.delete<Record<string, never>>(`/groups/${groupId}/notices/${noticeId}`);
+  },
   notices(groupId: number, page = 1, pageSize?: number): Promise<ListResult<GroupNoticeDTO>> {
     const query = new URLSearchParams({ page: String(page) });
     if (pageSize !== undefined) query.set("pageSize", String(pageSize));
     return http.get<ListResult<GroupNoticeDTO>>(`/groups/${groupId}/notices?${query.toString()}`);
   }
 };
+/** 群头像短期签名地址（仅群成员可取）。 */
+export function groupAvatar(groupId: number): Promise<{ fileId: number; url: string; expiresAt: number }> {
+  return http.get<{ fileId: number; url: string; expiresAt: number }>(`/groups/${groupId}/avatar`);
+}

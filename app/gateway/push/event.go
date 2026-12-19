@@ -115,7 +115,7 @@ func (t *Translator) Translate(ctx context.Context, topic string, ev *Envelope) 
 	case TopicMessage:
 		return t.translateMessage(ctx, ev)
 	case TopicConversation:
-		return t.translateConversation(ev)
+		return t.translateConversation(ctx, ev)
 	case TopicAuth:
 		return t.translateAuth(ev)
 	case TopicPresence:
@@ -149,7 +149,8 @@ func (t *Translator) translateMessage(ctx context.Context, ev *Envelope) ([]Acti
 		return nil, errors.New("push: encode msg.push: " + err.Error())
 	}
 	conv := imdto.ConversationDTO{
-		ID: p.Conversation.ID, Type: p.ConversationType, LastSeq: p.Conversation.LastSeq,
+		ID: p.Conversation.ID, Type: p.ConversationType, GroupID: p.Conversation.GroupID,
+		LastSeq:       p.Conversation.LastSeq,
 		LastMessageID: p.Conversation.LastMessageID, LastMessageAt: p.Conversation.LastMessageAt,
 		LastMessage: &p.Message,
 	}
@@ -160,12 +161,12 @@ func (t *Translator) translateMessage(ctx context.Context, ev *Envelope) ([]Acti
 	return fanout(p.MemberIDs, pushFrame, convFrame), nil
 }
 
-func (t *Translator) translateConversation(ev *Envelope) ([]Action, error) {
+func (t *Translator) translateConversation(ctx context.Context, ev *Envelope) ([]Action, error) {
 	switch ev.EventType {
 	case "message.recalled":
-		return t.translateRecall(ev)
+		return t.translateRecall(ctx, ev)
 	case "conv.read":
-		return t.translateRead(ev)
+		return t.translateRead(ctx, ev)
 	case "conv.pin":
 		return t.translatePin(ev)
 	case "conv.deleted":
@@ -175,9 +176,13 @@ func (t *Translator) translateConversation(ev *Envelope) ([]Action, error) {
 	}
 }
 
-func (t *Translator) translateRecall(ev *Envelope) ([]Action, error) {
+func (t *Translator) translateRecall(ctx context.Context, ev *Envelope) ([]Action, error) {
 	var p RecallPayload
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return nil, err
+	}
+	recipients, err := t.conversationRecipients(ctx, p.ConversationID, p.MemberIDs, p.OperatorID)
+	if err != nil {
 		return nil, err
 	}
 	recall := mustFrame(wsproto.CmdMsgRecall, map[string]any{
@@ -187,18 +192,43 @@ func (t *Translator) translateRecall(ev *Envelope) ([]Action, error) {
 	conv := mustFrame(wsproto.CmdConvUpdate, map[string]any{
 		"conversation": map[string]any{"id": p.ConversationID, "lastSeq": p.Seq},
 	})
-	return fanout(p.MemberIDs, recall, conv), nil
+	return fanout(recipients, recall, conv), nil
 }
 
-func (t *Translator) translateRead(ev *Envelope) ([]Action, error) {
+func (t *Translator) translateRead(ctx context.Context, ev *Envelope) ([]Action, error) {
 	var p ReadPayload
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return nil, err
+	}
+	recipients, err := t.conversationRecipients(ctx, p.ConversationID, p.MemberIDs, p.UserID)
+	if err != nil {
 		return nil, err
 	}
 	frame := mustFrame(wsproto.CmdMsgRead, map[string]any{
 		"conversationId": p.ConversationID, "userId": p.UserID, "readSeq": p.ReadSeq,
 	})
-	return fanout(p.MemberIDs, frame), nil
+	return fanout(recipients, frame), nil
+}
+
+// conversationRecipients resolves members lazily for large conversations whose
+// event payload omits memberIds to keep Kafka messages bounded.
+func (t *Translator) conversationRecipients(ctx context.Context, convID int64, memberIDs []int64, fallback int64) ([]int64, error) {
+	if len(memberIDs) > 0 {
+		return memberIDs, nil
+	}
+	if t.GroupMembers != nil && convID > 0 {
+		ids, err := t.GroupMembers(ctx, 0, convID)
+		if err != nil {
+			return nil, err
+		}
+		if len(ids) > 0 {
+			return ids, nil
+		}
+	}
+	if fallback > 0 {
+		return []int64{fallback}, nil
+	}
+	return nil, nil
 }
 
 func (t *Translator) translatePin(ev *Envelope) ([]Action, error) {

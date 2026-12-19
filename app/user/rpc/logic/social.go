@@ -455,6 +455,9 @@ func (s *Service) IsBlocked(ctx context.Context, req *userpb.IsBlockedReq) (*use
 
 // AdminSetUserStatus bans (1) or restores (0) a profile.
 func (s *Service) AdminSetUserStatus(ctx context.Context, req *userpb.AdminSetUserStatusReq) (*userpb.AdminSetUserStatusResp, error) {
+	if _, err := s.admin.Authorize(ctx); err != nil {
+		return nil, err
+	}
 	if req == nil || !validID(req.UserID) || (req.Status != int32(model.StatusNormal) && req.Status != int32(model.StatusBanned)) {
 		return nil, errno.New(errno.InvalidParam, "")
 	}
@@ -477,6 +480,9 @@ func (s *Service) AdminSetUserStatus(ctx context.Context, req *userpb.AdminSetUs
 
 // AdminListUsers lists profiles with keyword/status filters.
 func (s *Service) AdminListUsers(ctx context.Context, req *userpb.AdminListUsersReq) (*userpb.AdminListUsersResp, error) {
+	if _, err := s.admin.Authorize(ctx); err != nil {
+		return nil, err
+	}
 	if req == nil {
 		return nil, errno.New(errno.InvalidParam, "")
 	}

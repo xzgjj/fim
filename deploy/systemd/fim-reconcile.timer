@@ -1,0 +1,12 @@
+[Unit]
+Description=Run FIM database reconciliation hourly
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+AccuracySec=1min
+Persistent=true
+Unit=fim-reconcile.service
+
+[Install]
+WantedBy=timers.target

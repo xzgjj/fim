@@ -1,22 +1,49 @@
 <script setup lang="ts">
-import { ElButton, ElMessage } from "element-plus";
-import { computed, onMounted, ref, watch } from "vue";
+import { ElMessage } from "element-plus";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
 
+import { addFavorite } from "@/api/archive";
+import { createDefaultCallManager, type CallManager } from "@/call/CallManager";
+import CallOverlay from "@/call/CallOverlay.vue";
+import IncomingCallDialog from "@/call/IncomingCallDialog.vue";
 import AppNav from "@/components/AppNav.vue";
-import Composer from "@/components/Composer.vue";
+import BaseIcon from "@/components/BaseIcon.vue";
+import Composer, { type ComposerMediaKind } from "@/components/Composer.vue";
+import ChatDetailDrawer from "@/components/chat/ChatDetailDrawer.vue";
+import GroupDetailDrawer from "@/components/chat/GroupDetailDrawer.vue";
 import ConversationList from "@/components/ConversationList.vue";
+import ForwardDialog from "@/components/ForwardDialog.vue";
 import GroupManageDrawer from "@/components/group/GroupManageDrawer.vue";
 import MessageList from "@/components/MessageList.vue";
 import StatusBanner from "@/components/StatusBanner.vue";
-import { getRealtimeClient } from "@/realtime/instance";
+import { runtime } from "@/config/runtime";
+import { captureVideoPoster, probeImage, probeVideo } from "@/media/probe";
+import { isUploadCancelled } from "@/media/uploader";
+import { getRealtimeClient, hasRealtimeClient } from "@/realtime/instance";
 import { useAuthStore } from "@/stores/auth";
 import { useConnectionStore } from "@/stores/connection";
 import { useContactStore } from "@/stores/contact";
 import { useConversationStore } from "@/stores/conversation";
 import { useGroupStore } from "@/stores/group";
 import { useMessageStore } from "@/stores/message";
+import { usePreferencesStore } from "@/stores/preferences";
+import {
+  CONV_TYPE_SINGLE,
+  FILE_CATEGORY_FILE,
+  FILE_CATEGORY_IMAGE,
+  FILE_CATEGORY_VIDEO,
+  FILE_CATEGORY_VOICE,
+  MSG_TYPE_FILE,
+  MSG_TYPE_IMAGE,
+  MSG_TYPE_VIDEO,
+  MSG_TYPE_VOICE,
+  type CallMedia,
+  type CallState,
+  type LocalMessage
+} from "@/types";
 import { errorMessage } from "@/utils/error";
+import { messagePreview } from "@/utils/format";
 
 const auth = useAuthStore();
 const connection = useConnectionStore();
@@ -24,28 +51,106 @@ const contact = useContactStore();
 const conversation = useConversationStore();
 const groupStore = useGroupStore();
 const messageStore = useMessageStore();
+const prefs = usePreferencesStore();
 const router = useRouter();
 const pageError = ref("");
 const manageVisible = ref(false);
+const detailVisible = ref(false);
+let callManager: CallManager | undefined;
+const callState = shallowRef<CallState>({ name: "idle" });
+const localStream = shallowRef<MediaStream | null>(null);
+const remoteStream = shallowRef<MediaStream | null>(null);
+const muted = ref(false);
+const cameraEnabled = ref(true);
+const replyTarget = ref<LocalMessage | null>(null);
+const forwardTarget = ref<LocalMessage | null>(null);
+const forwardVisible = ref(false);
+const forwarding = ref(false);
+const forwardTargets = computed(() =>
+  conversation.list.map((conv) => ({ id: conv.id, title: conversation.titleOf(conv) }))
+);
+const replyToLabel = computed(() =>
+  replyTarget.value ? messagePreview(replyTarget.value.msgType, replyTarget.value.content) : ""
+);
+const isSingleChat = computed(
+  () => activeConversation.value?.type === CONV_TYPE_SINGLE && Boolean(activeConversation.value?.peer?.userId)
+);
+const callPeerName = computed(() => {
+  const state = callState.value;
+  if (state.name === "idle") return "";
+  const conv = conversation.list.find((c) => c.peer?.userId === state.peerUserId);
+  return conv ? conversation.titleOf(conv) : `用户 ${state.peerUserId}`;
+});
 
 const activeId = computed(() => conversation.activeId);
 const activeConversation = computed(() => conversation.activeConversation);
 const isPinned = computed(() => Boolean(activeConversation.value?.pinned));
-const messages = computed(() => (activeId.value === null ? [] : messageStore.sortedMessages(activeId.value)));
+const clearedSeq = computed(() => (activeId.value === null ? 0 : prefs.clearedSeqOf(activeId.value)));
+const messages = computed(() => {
+  if (activeId.value === null) return [];
+  const all = messageStore.sortedMessages(activeId.value);
+  const floor = clearedSeq.value;
+  if (!floor) return all;
+  // 清空聊天记录是账号级本地行为：只隐藏水位之前的服务端消息，未发送成功的本地消息仍要显示。
+  return all.filter((msg) => msg.seq <= 0 || msg.seq > floor);
+});
 const activeBucket = computed(() => (activeId.value === null ? undefined : messageStore.buckets[activeId.value]));
 const hasMore = computed(() => activeBucket.value?.hasMore ?? false);
 const loadingMore = computed(() => activeBucket.value?.loadingMore ?? false);
 const peerReadSeq = computed(() => activeBucket.value?.peerReadSeq ?? 0);
-const headerTitle = computed(() => (activeConversation.value ? conversation.titleOf(activeConversation.value) : ""));
+const headerTitle = computed(() => {
+  const conv = activeConversation.value;
+  if (!conv) return "";
+  const title = conversation.titleOf(conv);
+  if (title.startsWith("会话 ")) {
+    const groupName = groupStore.allGroups.find((g) => g.conversationId === conv.id)?.name;
+    if (groupName) return groupName;
+  }
+  return title;
+});
 const peerPresence = computed(() => {
   const peerId = activeConversation.value?.peer?.userId;
   return peerId ? conversation.presenceByUser[peerId]?.online : undefined;
 });
+const isGroupChat = computed(() => activeConversation.value?.type === 2);
 const activeGroupId = computed<number | null>(() => {
   const conv = activeConversation.value;
   if (!conv || conv.type !== 2) return null;
-  return conv.groupId ?? conv.group?.id ?? null;
+  const gid = Number(conv.groupId ?? (conv.group as { groupId?: number } | undefined)?.groupId ?? 0);
+  return Number.isFinite(gid) && gid > 0 ? gid : null;
 });
+const selfUser = computed(() => ({
+  userId: auth.userId,
+  nickname: auth.user?.nickname || auth.user?.account || "我",
+  account: auth.user?.account,
+  avatarFileId: auth.user?.avatarFileId
+}));
+const peerUser = computed(() => activeConversation.value?.peer);
+const groupSenderMap = computed(() => {
+  const map: Record<number, { userId: number; nickname?: string; account?: string; avatarFileId?: number }> = {};
+  for (const member of groupStore.members) {
+    map[member.userId] = {
+      userId: member.userId,
+      nickname: member.nicknameInGroup || member.nickname,
+      account: member.account,
+      avatarFileId: member.avatarFileId
+    };
+  }
+  return map;
+});
+
+watch(
+  activeGroupId,
+  (groupId) => {
+    if (groupId === null) return;
+    void groupStore.fetchMembers(groupId).catch(() => undefined);
+  },
+  { immediate: true }
+);
+
+function goCreateGroup(): void {
+  void router.push({ name: "groups", query: { create: "1" } });
+}
 
 watch(
   () => groupStore.lastDisbandedGroupId,
@@ -73,6 +178,153 @@ function warnDebug(scope: string, err: unknown): void {
   console.warn(`${scope} failed`, err);
 }
 
+function ensureCallManager(): CallManager | undefined {
+  if (callManager) return callManager;
+  if (!hasRealtimeClient()) return undefined;
+  try {
+    callManager = createDefaultCallManager({
+      onStateChange: (state) => {
+        callState.value = state;
+        muted.value = callManager?.micMuted ?? false;
+        cameraEnabled.value = callManager?.cameraOn ?? true;
+      },
+      onNotice: (message) => {
+        if (message) ElMessage.info(message);
+      },
+      onStreamsChange: (local, remote) => {
+        localStream.value = local;
+        remoteStream.value = remote;
+      }
+    });
+  } catch (err) {
+    warnDebug("call manager", err);
+    callManager = undefined;
+  }
+  return callManager;
+}
+
+async function startCall(media: CallMedia): Promise<void> {
+  const peerId = activeConversation.value?.peer?.userId;
+  if (!peerId) return;
+  const manager = ensureCallManager();
+  if (!manager) return;
+  try {
+    await manager.startCall(peerId, media);
+  } catch (err) {
+    pageError.value = errorMessage(-1, err instanceof Error ? err.message : "");
+  }
+}
+
+function acceptCall(): void {
+  void callManager?.accept();
+}
+
+function rejectCall(): void {
+  callManager?.reject();
+}
+
+function hangupCall(): void {
+  callManager?.hangup();
+}
+
+function dismissCall(): void {
+  callManager?.dismiss();
+  callState.value = { name: "idle" };
+}
+
+function toggleMute(): void {
+  if (!callManager) return;
+  muted.value = callManager.toggleMic();
+}
+
+function toggleCamera(): void {
+  if (!callManager) return;
+  cameraEnabled.value = callManager.toggleCamera();
+}
+
+function disposeCallManager(): void {
+  callManager?.dispose();
+  callManager = undefined;
+  callState.value = { name: "idle" };
+  localStream.value = null;
+  remoteStream.value = null;
+}
+
+async function onComposerMedia(payload: { kind: ComposerMediaKind; file: File }): Promise<void> {
+  const convId = activeId.value;
+  if (convId === null) return;
+  pageError.value = "";
+  try {
+    if (payload.kind === "image") {
+      const meta = await probeImage(payload.file);
+      await messageStore.sendMedia(convId, {
+        msgType: MSG_TYPE_IMAGE,
+        file: payload.file,
+        filename: payload.file.name || "image",
+        category: FILE_CATEGORY_IMAGE,
+        width: meta.width,
+        height: meta.height
+      });
+    } else if (payload.kind === "video") {
+      const meta = await probeVideo(payload.file);
+      const poster = await captureVideoPoster(payload.file);
+      await messageStore.sendMedia(convId, {
+        msgType: MSG_TYPE_VIDEO,
+        file: payload.file,
+        filename: payload.file.name || "video.mp4",
+        category: FILE_CATEGORY_VIDEO,
+        duration: meta.duration,
+        width: meta.width,
+        height: meta.height,
+        poster,
+        posterFilename: `${(payload.file.name || "video").replace(/\.[^.]+$/, "")}-poster.jpg`
+      });
+    } else {
+      await messageStore.sendMedia(convId, {
+        msgType: MSG_TYPE_FILE,
+        file: payload.file,
+        filename: payload.file.name || "file",
+        category: FILE_CATEGORY_FILE
+      });
+    }
+  } catch (err) {
+    if (isUploadCancelled(err)) return;
+    const message = err instanceof Error && err.message ? err.message : "上传失败，请重试";
+    pageError.value = message;
+    ElMessage.error(message);
+  }
+}
+
+async function onComposerVoice(payload: { blob: Blob; filename: string; duration: number }): Promise<void> {
+  const convId = activeId.value;
+  if (convId === null) return;
+  pageError.value = "";
+  const duration = Math.min(runtime.voice.maxDuration, Math.max(1, Math.round(payload.duration)));
+  try {
+    await messageStore.sendMedia(convId, {
+      msgType: MSG_TYPE_VOICE,
+      file: payload.blob,
+      filename: payload.filename,
+      category: FILE_CATEGORY_VOICE,
+      duration
+    });
+  } catch (err) {
+    if (isUploadCancelled(err)) return;
+    const message = err instanceof Error && err.message ? err.message : "上传失败，请重试";
+    pageError.value = message;
+    ElMessage.error(message);
+  }
+}
+
+function cancelUpload(clientMsgId: string): void {
+  if (activeId.value === null || !clientMsgId) return;
+  messageStore.cancelUpload(activeId.value, clientMsgId);
+}
+
+onBeforeUnmount(() => {
+  disposeCallManager();
+});
+
 onMounted(async () => {
   if (!auth.isAuthenticated) {
     await router.replace({ name: "login" });
@@ -83,6 +335,11 @@ onMounted(async () => {
   } catch (err) {
     pageError.value = errorMessage(-1, err instanceof Error ? err.message : "");
     warnDebug("conversation list", err);
+  }
+  try {
+    await Promise.all([groupStore.fetchMine("created"), groupStore.fetchMine("joined")]);
+  } catch (err) {
+    warnDebug("group list", err);
   }
   try {
     await messageStore.resyncAll();
@@ -99,6 +356,7 @@ onMounted(async () => {
       warnDebug("query conversation", err);
     }
   }
+  ensureCallManager();
   try {
     await getRealtimeClient().start();
   } catch (err) {
@@ -108,6 +366,7 @@ onMounted(async () => {
 
 async function selectConversation(conversationId: number): Promise<void> {
   pageError.value = "";
+  replyTarget.value = null;
   conversation.select(conversationId);
   try {
     await messageStore.loadHistory(conversationId);
@@ -121,10 +380,17 @@ async function sendText(text: string): Promise<void> {
   if (activeId.value === null) return;
   pageError.value = "";
   try {
-    await messageStore.sendText(activeId.value, text);
+    await messageStore.sendText(activeId.value, text, replyTarget.value?.id ?? 0);
+    replyTarget.value = null;
   } catch (err) {
     pageError.value = errorMessage(-1, err instanceof Error ? err.message : "");
   }
+}
+
+function setReplyTarget(messageId: number): void {
+  if (activeId.value === null) return;
+  const found = messageStore.sortedMessages(activeId.value).find((msg) => msg.id === messageId);
+  replyTarget.value = found ?? null;
 }
 
 async function retry(clientMsgId: string): Promise<void> {
@@ -161,71 +427,220 @@ async function togglePin(): Promise<void> {
   }
 }
 
-async function logout(): Promise<void> {
-  getRealtimeClient().disconnect();
-  await auth.logout();
-  messageStore.reset();
-  conversation.$reset();
-  contact.resetData();
-  groupStore.resetData();
-  connection.reset();
-  await router.push({ name: "login" });
+async function favoriteMessage(messageId: number): Promise<void> {
+  if (!messageId) return;
+  try {
+    await addFavorite(messageId);
+    ElMessage.success("已收藏");
+  } catch (err) {
+    ElMessage.error(errorMessage(-1, err instanceof Error ? err.message : ""));
+  }
 }
+
+function openForward(messageId: number): void {
+  if (!messageId) return;
+  forwardTarget.value = messages.value.find((msg) => msg.id === messageId) ?? null;
+  if (forwardTarget.value) forwardVisible.value = true;
+}
+
+async function confirmForward(targetConversationId: number): Promise<void> {
+  const source = forwardTarget.value;
+  if (!source || forwarding.value) return;
+  forwarding.value = true;
+  try {
+    await messageStore.forwardMessage(source.id, targetConversationId);
+    ElMessage.success("已转发");
+    forwardVisible.value = false;
+    forwardTarget.value = null;
+  } catch (err) {
+    ElMessage.error(errorMessage(-1, err instanceof Error ? err.message : ""));
+  } finally {
+    forwarding.value = false;
+  }
+}
+
+function onDetailCleared(conversationId: number): void {
+  if (conversationId !== activeId.value) return;
+  replyTarget.value = null;
+}
+
+function onDetailLeft(): void {
+  detailVisible.value = false;
+  manageVisible.value = false;
+  conversation.activeId = null;
+  void router.push({ name: "chat" });
+}
+
 </script>
 
 <template>
   <div class="chat-page" data-testid="chat-view">
-    <StatusBanner />
-    <div class="chat-layout">
+    <div class="shell-layout">
+      <AppNav />
       <ConversationList
         :conversations="conversation.list"
         :active-id="conversation.activeId"
+        :groups="groupStore.allGroups"
         @select="selectConversation"
-      />
+        @create-group="goCreateGroup"
+      >
+        <template #footer>
+          <StatusBanner />
+        </template>
+      </ConversationList>
       <main class="chat-main">
         <header class="chat-header">
-          <AppNav />
           <div class="chat-header-title">
             <strong data-testid="chat-header-title">{{ headerTitle || "请选择会话" }}</strong>
             <span v-if="peerPresence !== undefined" :class="['status-dot', peerPresence ? 'open' : 'closed']" />
           </div>
           <div class="chat-header-actions">
-            <ElButton
+            <button
+              v-if="isSingleChat"
+              type="button"
+              class="icon-button"
+              title="语音通话"
+              aria-label="语音通话"
+              data-testid="call-audio-button"
+              :disabled="!connection.connected || callState.name !== 'idle'"
+              @click="startCall('audio')"
+            >
+              <BaseIcon name="phone" :size="19" />
+            </button>
+            <button
+              v-if="isSingleChat"
+              type="button"
+              class="icon-button"
+              title="视频通话"
+              aria-label="视频通话"
+              data-testid="call-video-button"
+              :disabled="!connection.connected || callState.name !== 'idle'"
+              @click="startCall('video')"
+            >
+              <BaseIcon name="video-call" :size="19" />
+            </button>
+            <button
               v-if="activeConversation"
-              size="small"
+              type="button"
+              class="icon-button"
+              :class="{ active: isPinned }"
+              :title="isPinned ? '取消置顶' : '置顶会话'"
+              :aria-label="isPinned ? '取消置顶' : '置顶会话'"
               data-testid="pin-button"
               @click="togglePin"
             >
-              {{ isPinned ? "取消置顶" : "置顶" }}
-            </ElButton>
-            <ElButton
+              <BaseIcon name="pin" :size="18" />
+            </button>
+            <button
               v-if="activeGroupId !== null"
-              size="small"
+              type="button"
+              class="icon-button"
+              title="群成员管理"
+              aria-label="群成员管理"
               data-testid="open-group-manage"
               @click="manageVisible = true"
             >
-              群管理
-            </ElButton>
-            <ElButton size="small" data-testid="logout-button" @click="logout">退出登录</ElButton>
+              <BaseIcon name="contacts" :size="18" />
+            </button>
+            <button
+              v-if="activeConversation && activeId !== null"
+              type="button"
+              class="icon-button"
+              :class="{ active: detailVisible }"
+              title="聊天信息"
+              aria-label="聊天信息"
+              data-testid="open-chat-detail"
+              @click="detailVisible = !detailVisible"
+            >
+              <BaseIcon name="more" :size="20" />
+            </button>
           </div>
         </header>
         <div v-if="pageError" class="login-error" data-testid="page-error">{{ pageError }}</div>
-        <template v-if="activeId !== null">
-          <MessageList
-            :messages="messages"
-            :self-id="auth.userId"
-            :peer-read-seq="peerReadSeq"
-            :has-more="hasMore"
-            :loading-more="loadingMore"
-            @load-more="loadMore"
-            @retry="retry"
-            @recall="recall"
+        <div class="chat-body">
+          <div class="chat-column">
+            <template v-if="activeId !== null">
+              <MessageList
+                :key="activeId"
+                :messages="messages"
+                :self-id="auth.userId"
+                :self-user="selfUser"
+                :peer-user="peerUser"
+                :sender-map="isGroupChat ? groupSenderMap : undefined"
+                :show-sender-name="isGroupChat && prefs.prefs.showSenderName"
+                :peer-read-seq="peerReadSeq"
+                :has-more="hasMore"
+                :loading-more="loadingMore"
+                @load-more="loadMore"
+                @retry="retry"
+                @recall="recall"
+                @cancel-upload="cancelUpload"
+                @reply="setReplyTarget"
+                @favorite="favoriteMessage"
+                @forward="openForward"
+              />
+              <Composer
+                :disabled="!connection.connected"
+                :reply-to="replyTarget ? { label: replyToLabel } : null"
+                :video-call-enabled="isSingleChat && connection.connected && callState.name === 'idle'"
+                @send="sendText"
+                @media="onComposerMedia"
+                @voice="onComposerVoice"
+                @video-call="startCall('video')"
+                @cancel-reply="replyTarget = null"
+              />
+            </template>
+            <div v-else class="chat-placeholder">
+              <div class="empty-illustration"><BaseIcon name="chat" :size="46" /></div>
+              <strong>选择一个会话开始聊天</strong>
+              <span>从左侧选择好友或群聊，或前往通讯录发起新对话</span>
+            </div>
+          </div>
+          <GroupDetailDrawer
+            v-if="isGroupChat"
+            v-model="detailVisible"
+            :conversation-id="activeId"
+            :group-id="activeGroupId"
+            @left="onDetailLeft"
+            @cleared="onDetailCleared"
           />
-          <Composer :disabled="!connection.connected" @send="sendText" />
-        </template>
-        <div v-else class="chat-placeholder">选择一个会话开始聊天</div>
+          <ChatDetailDrawer
+            v-else
+            v-model="detailVisible"
+            :conversation-id="activeId"
+            @cleared="onDetailCleared"
+            @call="startCall"
+          />
+        </div>
       </main>
     </div>
     <GroupManageDrawer v-model="manageVisible" :group-id="activeGroupId" />
+    <ForwardDialog
+      v-model="forwardVisible"
+      :targets="forwardTargets"
+      :submitting="forwarding"
+      @confirm="confirmForward"
+    />
+    <IncomingCallDialog
+      :visible="callState.name === 'ringing'"
+      :caller-name="callPeerName"
+      :media="callState.name === 'ringing' ? callState.media : 'audio'"
+      @accept="acceptCall"
+      @reject="rejectCall"
+    />
+    <CallOverlay
+      v-if="callState.name !== 'idle' && callState.name !== 'ringing'"
+      :state="callState"
+      :peer-name="callPeerName"
+      :peer-user="activeConversation?.peer ?? null"
+      :local-stream="callState.name === 'connected' ? localStream : null"
+      :remote-stream="callState.name === 'connected' ? remoteStream : null"
+      :muted="muted"
+      :camera-enabled="cameraEnabled"
+      @hangup="hangupCall"
+      @toggle-mute="toggleMute"
+      @toggle-camera="toggleCamera"
+      @dismiss="dismissCall"
+    />
   </div>
 </template>

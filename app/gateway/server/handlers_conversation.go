@@ -185,18 +185,29 @@ func (a *App) handleSendMessageREST(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
+	content, gerr := a.guardContent(r.Context(), c.userID, req.MsgType, req.Content)
+	if gerr != nil {
+		response.Write(w, r, nil, gerr)
+		return
+	}
 	ack, rpcErr := a.conv.SendMessage(r.Context(), &convpb.SendMessageReq{
 		ConversationID: convID, SenderID: c.userID, DeviceID: c.deviceID,
-		ClientMsgID: req.ClientMsgID, MsgType: req.MsgType, Content: req.Content, ReplyToID: req.ReplyToID,
+		ClientMsgID: req.ClientMsgID, MsgType: req.MsgType, Content: content, ReplyToID: req.ReplyToID,
 	})
 	if a.rpcFailed(w, r, "conversation.SendMessage", rpcErr) {
 		return
 	}
+	a.respondSendAck(w, r, c.userID, ack)
+}
+
+// respondSendAck writes the sent message, re-reading it when an RPC ack only
+// carries MessageID. Shared by normal send and single-message forward.
+func (a *App) respondSendAck(w http.ResponseWriter, r *http.Request, callerUserID int64, ack *convpb.SendMessageResp) {
 	if ack.Message != nil {
 		response.Write(w, r, ack.Message, nil)
 		return
 	}
-	msgResp, rpcErr := a.conv.GetMessage(r.Context(), &convpb.GetMessageReq{UserID: c.userID, MessageID: ack.MessageID})
+	msgResp, rpcErr := a.conv.GetMessage(r.Context(), &convpb.GetMessageReq{UserID: callerUserID, MessageID: ack.MessageID})
 	if a.rpcFailed(w, r, "conversation.GetMessage", rpcErr) {
 		return
 	}

@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext, type BrowserContext, type WebSocketRoute } from "@playwright/test";
 
 import { runtime } from "../src/config/runtime";
-import { exactText, loginAs, selectConversation, sendMessage } from "./helpers";
+import { exactText, loginAs, messageAction, selectConversation, sendMessage } from "./helpers";
 
 /**
  * Real-backend dual-browser E2E. Runs only when FIM_E2E_REAL=1 and the Vite
@@ -129,15 +129,15 @@ test.describe("real backend dual browser", () => {
     const late = `recall real ${Date.now()}`;
     await sendMessage(pageB, late);
     await expect(exactText(pageA, late)).toHaveCount(1, { timeout: 15_000 });
-    await (await rowFor(pageB, late)).getByTestId("recall-message").click();
+    await messageAction(await rowFor(pageB, late), "recall-message");
     await expect(pageA.getByTestId("message-recalled")).toContainText("消息已撤回", { timeout: 15_000 });
     await expect(pageA.locator(".conversation-preview")).toContainText("[消息已撤回]", { timeout: 15_000 });
 
     // 4. Pin is per-member: Alice sees her own pin, Bob's membership is unaffected.
     await pageA.getByTestId("pin-button").click();
-    await expect(pageA.getByTestId("pin-button")).toHaveText("取消置顶", { timeout: 10_000 });
+    await expect(pageA.getByTestId("pin-button")).toHaveAttribute("aria-label", "取消置顶", { timeout: 10_000 });
     await expect(pageA.getByTestId("conversation-item")).toContainText("置顶");
-    await expect(pageB.getByTestId("pin-button")).toHaveText("置顶");
+    await expect(pageB.getByTestId("pin-button")).toHaveAttribute("aria-label", "置顶会话");
 
     // 5. Disconnect Bob, send while offline, reconnect and verify missed message resync.
     await wsSwitch.disconnect();

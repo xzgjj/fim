@@ -2,10 +2,19 @@ import { defineStore } from "pinia";
 
 import { conversationApi } from "@/api/conversation";
 import { runtime } from "@/config/runtime";
+import { uploadMedia, validateLocalFile, isUploadCancelled, UploadCancelledError } from "@/media/uploader";
 import { Cmd } from "@/realtime/frames";
 import { getRealtimeClient } from "@/realtime/instance";
-import type { Frame, LocalMessage, MessageDTO, SyncItem } from "@/types";
-import { MSG_STATUS_RECALLED, MSG_TYPE_TEXT } from "@/types";
+import type { FileCategory, Frame, LocalMessage, MessageDTO, SyncItem } from "@/types";
+import {
+  FILE_CATEGORY_IMAGE,
+  MSG_STATUS_RECALLED,
+  MSG_TYPE_FILE,
+  MSG_TYPE_IMAGE,
+  MSG_TYPE_TEXT,
+  MSG_TYPE_VIDEO,
+  MSG_TYPE_VOICE
+} from "@/types";
 import { nextId } from "@/utils/ulid";
 import { useAuthStore } from "./auth";
 import { useConversationStore } from "./conversation";
@@ -83,6 +92,52 @@ function dataOf(frame: Frame): Record<string, unknown> {
 
 function num(value: unknown, fallback = 0): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+/** In-flight uploads keyed by `${senderId}:${clientMsgId}` so cancellation can abort the request. */
+const uploadAborts = new Map<string, AbortController>();
+
+export interface SendMediaInput {
+  msgType: typeof MSG_TYPE_IMAGE | typeof MSG_TYPE_FILE | typeof MSG_TYPE_VOICE | typeof MSG_TYPE_VIDEO;
+  file: Blob;
+  filename: string;
+  category: FileCategory;
+  width?: number;
+  height?: number;
+  duration?: number;
+  poster?: Blob;
+  posterFilename?: string;
+}
+
+function buildWireContent(
+  msgType: SendMediaInput["msgType"],
+  fileId: number,
+  input: SendMediaInput,
+  posterFileId?: number
+): Record<string, unknown> {
+  if (msgType === MSG_TYPE_FILE) return { fileId };
+  if (msgType === MSG_TYPE_VOICE) return { fileId, duration: Math.max(1, Math.round(input.duration ?? 1)) };
+  if (msgType === MSG_TYPE_IMAGE) {
+    const content: Record<string, unknown> = { fileId };
+    if (input.width && input.width > 0) content.width = Math.round(input.width);
+    if (input.height && input.height > 0) content.height = Math.round(input.height);
+    return content;
+  }
+  const content: Record<string, unknown> = { fileId, duration: Math.max(0, Math.round(input.duration ?? 0)) };
+  if (input.width && input.width > 0) content.width = Math.round(input.width);
+  if (input.height && input.height > 0) content.height = Math.round(input.height);
+  if (posterFileId && posterFileId > 0) content.posterFileId = posterFileId;
+  return content;
+}
+
+function revokePreview(msg: LocalMessage | undefined): void {
+  if (msg?.previewUrl && msg.previewUrl.startsWith("blob:")) {
+    try {
+      URL.revokeObjectURL(msg.previewUrl);
+    } catch {
+      // Object URL may already be revoked.
+    }
+  }
 }
 
 export const useMessageStore = defineStore("message", {
@@ -278,7 +333,7 @@ export const useMessageStore = defineStore("message", {
         }
       }
     },
-    async sendText(conversationId: number, text: string): Promise<void> {
+    async sendText(conversationId: number, text: string, replyToId = 0): Promise<void> {
       if (text.length === 0) throw new Error("消息不能为空");
       if (text.length > runtime.msg.textMaxLen) throw new Error("消息内容过长");
       const auth = useAuthStore();
@@ -292,7 +347,7 @@ export const useMessageStore = defineStore("message", {
         msgType: MSG_TYPE_TEXT,
         content: { text },
         clientMsgId,
-        replyToId: 0,
+        replyToId: replyToId > 0 ? replyToId : 0,
         status: 0,
         createdAt: Date.now(),
         sending: true
@@ -300,6 +355,89 @@ export const useMessageStore = defineStore("message", {
       this.nextLocalId -= 1;
       bucket.byClient.set(clientKey(auth.userId, clientMsgId), local);
       await this.dispatchSend(bucket, local);
+    },
+    async sendMedia(conversationId: number, input: SendMediaInput): Promise<void> {
+      const localError = validateLocalFile(input.file);
+      if (localError) throw new Error(localError);
+      const auth = useAuthStore();
+      const bucket = this.ensureBucket(conversationId);
+      const clientMsgId = nextId();
+      const senderKey = clientKey(auth.userId, clientMsgId);
+      const local: LocalMessage = {
+        id: this.nextLocalId,
+        conversationId,
+        seq: 0,
+        senderId: auth.userId,
+        msgType: input.msgType,
+        content: {},
+        clientMsgId,
+        replyToId: 0,
+        status: 0,
+        createdAt: Date.now(),
+        sending: true,
+        uploading: true,
+        uploadProgress: 0,
+        uploadName: input.filename
+      };
+      this.nextLocalId -= 1;
+      bucket.byClient.set(senderKey, local);
+      const abort = new AbortController();
+      uploadAborts.set(senderKey, abort);
+      try {
+        let posterFileId: number | undefined;
+        if (input.msgType === MSG_TYPE_VIDEO && input.poster && input.poster.size > 0) {
+          try {
+            const posterResult = await uploadMedia({
+              file: input.poster,
+              filename: input.posterFilename ?? "poster.jpg",
+              category: FILE_CATEGORY_IMAGE,
+              signal: abort.signal
+            });
+            posterFileId = posterResult.fileId;
+          } catch (err) {
+            if (isUploadCancelled(err) || abort.signal.aborted) throw new UploadCancelledError();
+            // Poster is optional: keep sending the video without it.
+          }
+        }
+        const result = await uploadMedia({
+          file: input.file,
+          filename: input.filename,
+          category: input.category,
+          signal: abort.signal,
+          onProgress: (percent) => {
+            const tracked = bucket.byClient.get(senderKey);
+            if (tracked) tracked.uploadProgress = percent;
+          }
+        });
+        if (abort.signal.aborted) throw new UploadCancelledError();
+        const tracked = bucket.byClient.get(senderKey);
+        if (!tracked) return;
+        tracked.uploading = false;
+        tracked.uploadProgress = 100;
+        tracked.content = buildWireContent(input.msgType, result.fileId, input, posterFileId);
+        await this.dispatchSend(bucket, tracked);
+      } catch (err) {
+        uploadAborts.delete(senderKey);
+        if (isUploadCancelled(err) || abort.signal.aborted) return;
+        const tracked = bucket.byClient.get(senderKey);
+        revokePreview(tracked);
+        bucket.byClient.delete(senderKey);
+        throw err;
+      } finally {
+        uploadAborts.delete(senderKey);
+      }
+    },
+    cancelUpload(conversationId: number, clientMsgId: string): void {
+      const auth = useAuthStore();
+      const bucket = this.buckets[conversationId];
+      const senderKey = clientKey(auth.userId, clientMsgId);
+      const abort = uploadAborts.get(senderKey);
+      abort?.abort();
+      uploadAborts.delete(senderKey);
+      if (!bucket) return;
+      const local = bucket.byClient.get(senderKey);
+      revokePreview(local);
+      bucket.byClient.delete(senderKey);
     },
     async dispatchSend(bucket: MessageBucket, local: LocalMessage): Promise<void> {
       const payload = {
@@ -363,6 +501,15 @@ export const useMessageStore = defineStore("message", {
       }
       this.applyRecall({ conversationId, messageId, operatorId: useAuthStore().userId });
     },
+    async forwardMessage(sourceMessageId: number, targetConversationId: number): Promise<void> {
+      if (sourceMessageId <= 0) throw new Error("消息无效");
+      if (targetConversationId <= 0) throw new Error("请选择转发目标");
+      const message = await conversationApi.forwardMessage(sourceMessageId, {
+        conversationId: targetConversationId,
+        clientMsgId: nextId()
+      });
+      this.receiveMessage(targetConversationId, message);
+    },
     async markRead(conversationId: number): Promise<void> {
       const bucket = this.ensureBucket(conversationId);
       const seq = bucket.maxSeq;
@@ -376,6 +523,8 @@ export const useMessageStore = defineStore("message", {
       }
     },
     reset(): void {
+      for (const abort of uploadAborts.values()) abort.abort();
+      uploadAborts.clear();
       this.buckets = {};
     }
   }

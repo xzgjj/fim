@@ -1,18 +1,38 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
+import BaseIcon from "@/components/BaseIcon.vue";
+import VoiceRecordDialog from "@/components/chat/VoiceRecordDialog.vue";
 import { runtime } from "@/config/runtime";
+import { validateLocalFile } from "@/media/uploader";
 
-const props = defineProps<{
-  disabled: boolean;
-}>();
+export type ComposerMediaKind = "image" | "file" | "video";
+
+const props = withDefaults(
+  defineProps<{
+    disabled: boolean;
+    replyTo?: { label: string } | null;
+    videoCallEnabled?: boolean;
+  }>(),
+  { replyTo: null, videoCallEnabled: true }
+);
 
 const emit = defineEmits<{
   (e: "send", text: string): void;
+  (e: "media", payload: { kind: ComposerMediaKind; file: File }): void;
+  (e: "voice", payload: { blob: Blob; filename: string; duration: number }): void;
+  (e: "video-call"): void;
+  (e: "cancel-reply"): void;
 }>();
+
+const EMOJIS = ["😀", "😄", "😊", "😉", "😍", "🤔", "👍", "👏", "🎉", "❤️", "😂", "🙏"];
 
 const text = ref("");
 const localError = ref("");
+const imageInput = ref<HTMLInputElement | null>(null);
+const fileInput = ref<HTMLInputElement | null>(null);
+const voiceOpen = ref(false);
+const emojiOpen = ref(false);
 
 const maxLen = computed(() => runtime.msg.textMaxLen);
 
@@ -30,6 +50,7 @@ function submit(): void {
   if (props.disabled) return;
   emit("send", value);
   text.value = "";
+  emojiOpen.value = false;
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -38,14 +59,153 @@ function onKeydown(event: KeyboardEvent): void {
     submit();
   }
 }
+
+function pick(kind: "image" | "file"): void {
+  if (props.disabled) return;
+  localError.value = "";
+  emojiOpen.value = false;
+  const input = kind === "image" ? imageInput.value : fileInput.value;
+  input?.click();
+}
+
+function onFileChange(kind: "image" | "file", event: Event): void {
+  const input = event.target as HTMLInputElement | null;
+  const file = input?.files?.[0];
+  if (input) input.value = "";
+  if (!file) return;
+  const error = validateLocalFile(file);
+  if (error) {
+    localError.value = error;
+    return;
+  }
+  localError.value = "";
+  // WeChat exposes one "文件" entry; video clips picked there keep the video bubble.
+  const resolved: ComposerMediaKind = kind === "file" && file.type.startsWith("video/") ? "video" : kind;
+  emit("media", { kind: resolved, file });
+}
+
+function startVideoCall(): void {
+  if (props.disabled || props.videoCallEnabled === false) return;
+  localError.value = "";
+  emojiOpen.value = false;
+  voiceOpen.value = false;
+  emit("video-call");
+}
+
+function openVoice(): void {
+  if (props.disabled) return;
+  localError.value = "";
+  emojiOpen.value = false;
+  voiceOpen.value = true;
+}
+
+function toggleEmoji(): void {
+  if (props.disabled) return;
+  emojiOpen.value = !emojiOpen.value;
+}
+
+function addEmoji(emoji: string): void {
+  if (text.value.length + emoji.length > maxLen.value) return;
+  text.value += emoji;
+}
+
+function onVoiceSend(payload: { blob: Blob; filename: string; duration: number }): void {
+  emit("voice", payload);
+  voiceOpen.value = false;
+}
+
+function onVoiceVisible(value: boolean): void {
+  voiceOpen.value = value;
+}
 </script>
 
 <template>
-  <div class="composer" data-testid="composer">
+  <div class="composer" :class="{ disabled }" data-testid="composer">
+    <div v-if="replyTo" class="composer-reply" data-testid="composer-reply">
+      <BaseIcon name="reply" :size="14" />
+      <span class="composer-reply-label">回复：{{ replyTo.label }}</span>
+      <button type="button" class="composer-reply-close" aria-label="取消引用" data-testid="cancel-reply" @click="emit('cancel-reply')">
+        <BaseIcon name="close" :size="13" />
+      </button>
+    </div>
+    <div class="composer-toolbar" role="toolbar" aria-label="消息工具栏">
+      <button
+        type="button"
+        class="composer-tool"
+        :class="{ active: emojiOpen }"
+        :disabled="disabled"
+        data-tip="表情"
+        title="表情"
+        aria-label="表情"
+        @click="toggleEmoji"
+      >
+        <BaseIcon name="emoji" :size="21" />
+      </button>
+      <button
+        type="button"
+        class="composer-tool"
+        data-testid="composer-file"
+        :disabled="disabled"
+        data-tip="文件"
+        title="文件"
+        aria-label="文件"
+        @click="pick('file')"
+      >
+        <BaseIcon name="file" :size="21" />
+      </button>
+      <button
+        type="button"
+        class="composer-tool"
+        data-testid="composer-image"
+        :disabled="disabled"
+        data-tip="图片"
+        title="图片"
+        aria-label="图片"
+        @click="pick('image')"
+      >
+        <BaseIcon name="image" :size="21" />
+      </button>
+      <button
+        type="button"
+        class="composer-tool"
+        :class="{ active: voiceOpen }"
+        data-testid="composer-voice"
+        :disabled="disabled"
+        data-tip="语音"
+        title="语音"
+        aria-label="语音"
+        @click="openVoice"
+      >
+        <BaseIcon name="mic" :size="21" />
+      </button>
+      <button
+        type="button"
+        class="composer-tool"
+        data-testid="composer-video"
+        :disabled="disabled || videoCallEnabled === false"
+        data-tip="视频通话"
+        title="视频通话"
+        aria-label="视频通话"
+        @click="startVideoCall"
+      >
+        <BaseIcon name="video-call" :size="21" />
+      </button>
+    </div>
+    <div v-if="emojiOpen" class="emoji-panel" data-testid="emoji-panel">
+      <button
+        v-for="emoji in EMOJIS"
+        :key="emoji"
+        type="button"
+        class="emoji-item"
+        @click="addEmoji(emoji)"
+      >
+        {{ emoji }}
+      </button>
+    </div>
     <textarea
       v-model="text"
       data-testid="composer-input"
-      :rows="2"
+      :rows="3"
       :maxlength="maxLen"
       :disabled="disabled"
       placeholder="输入消息，Enter 发送，Shift+Enter 换行"
@@ -55,7 +215,32 @@ function onKeydown(event: KeyboardEvent): void {
       <span :class="{ 'composer-error': localError.length > 0 }" data-testid="composer-hint">
         {{ localError || `${text.length}/${maxLen}` }}
       </span>
-      <button type="button" data-testid="composer-send" :disabled="disabled" @click="submit">发送</button>
+      <button
+        type="button"
+        class="composer-send-button"
+        data-testid="composer-send"
+        :disabled="disabled"
+        @click="submit"
+      >
+        <BaseIcon name="send" :size="15" />
+        发送
+      </button>
     </div>
+    <input
+      ref="imageInput"
+      class="hidden-input"
+      type="file"
+      accept="image/*"
+      data-testid="composer-image-input"
+      @change="onFileChange('image', $event)"
+    />
+    <input
+      ref="fileInput"
+      class="hidden-input"
+      type="file"
+      data-testid="composer-file-input"
+      @change="onFileChange('file', $event)"
+    />
+    <VoiceRecordDialog v-model="voiceOpen" @send="onVoiceSend" @update:model-value="onVoiceVisible" />
   </div>
 </template>

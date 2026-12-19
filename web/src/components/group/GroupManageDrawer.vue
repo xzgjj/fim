@@ -16,6 +16,7 @@ import {
 import { computed, ref, watch } from "vue";
 
 import GroupMemberItem from "@/components/group/GroupMemberItem.vue";
+import GroupNoticePanel from "@/components/group/GroupNoticePanel.vue";
 import { runtime } from "@/config/runtime";
 import { useAuthStore } from "@/stores/auth";
 import { useContactStore } from "@/stores/contact";
@@ -48,7 +49,6 @@ const activeTab = ref("info");
 const memberKeyword = ref("");
 const inviteVisible = ref(false);
 const inviteUserIds = ref<number[]>([]);
-const noticeContent = ref("");
 const editName = ref("");
 
 const visible = computed({
@@ -181,27 +181,6 @@ async function handleJoin(requestId: number, action: "accept" | "reject"): Promi
   }
 }
 
-async function publishNotice(): Promise<void> {
-  const id = props.groupId;
-  if (!id) return;
-  const content = noticeContent.value.trim();
-  if (!content) {
-    ElMessage.error("公告内容不能为空");
-    return;
-  }
-  if (content.length > runtime.group.noticeMaxLen) {
-    ElMessage.error(`公告不能超过 ${runtime.group.noticeMaxLen} 个字符`);
-    return;
-  }
-  try {
-    await groupStore.publishNotice(id, content);
-    noticeContent.value = "";
-    ElMessage.success("公告已发布");
-  } catch (err) {
-    reportError(err);
-  }
-}
-
 async function leaveGroup(): Promise<void> {
   const id = props.groupId;
   if (!id) return;
@@ -309,24 +288,14 @@ async function disbandGroup(): Promise<void> {
           </div>
         </ElTabPane>
         <ElTabPane label="群公告" name="notices">
-          <div v-if="canManage" class="notice-editor">
-            <ElInput
-              v-model="noticeContent"
-              type="textarea"
-              :rows="3"
-              :maxlength="runtime.group.noticeMaxLen"
-              placeholder="输入群公告"
-              data-testid="notice-input"
-            />
-            <ElButton type="primary" data-testid="publish-notice" @click="publishNotice">发布公告</ElButton>
-          </div>
-          <div class="notice-list" data-testid="notice-list">
-            <div v-for="notice in groupStore.notices" :key="notice.noticeId" class="notice-item">
-              <div>{{ notice.content }}</div>
-              <small>{{ new Date(notice.createdAt).toLocaleString() }}</small>
-            </div>
-            <div v-if="groupStore.notices.length === 0" class="empty-hint">暂无公告</div>
-          </div>
+          <GroupNoticePanel
+            :group-id="props.groupId ?? 0"
+            :can-manage="canManage"
+            prefix="notice"
+            list-test-id="notice-list"
+            input-test-id="notice-input"
+            publish-test-id="publish-notice"
+          />
         </ElTabPane>
       </ElTabs>
       <ElDialog v-model="inviteVisible" title="邀请成员" width="360px">

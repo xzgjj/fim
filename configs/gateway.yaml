@@ -30,8 +30,13 @@ ConversationRPC:
 
 GroupRPC:
   Endpoints:
-    - 127.0.0.1:9093
+    - 127.0.0.1:9097
   Timeout: 2s
+
+FileRPC:
+  Endpoints:
+    - 127.0.0.1:9096
+  Timeout: 5s
 
 GatewayRPC:
   ListenOn: 127.0.0.1:9094
@@ -48,6 +53,7 @@ Kafka:
     - im.event.user
     - im.event.group
     - im.event.presence
+    - im.event.file
   DLQTopic: im.event.dlq
   Consumer:
     Group: gateway-push
@@ -95,6 +101,29 @@ RateLimit:
   WSHandshake:
     Limit: 20 # M2 实测握手 p95 2.55ms；保留 20/min 防票据滥用
     Window: 1m
+  UploadUser:
+    Limit: 30 # [dev 占位，E3 实测回填] 单用户上传频率护栏
+    Window: 1m
+
+# 文件上传与富媒体校验（spec4-1 / spec4-2）；数值为开发占位，需实测回填
+File:
+  MaxSize: 52428800 # 50MiB [需实测回填]
+  ChunkSize: 65536
+  UploadTimeout: 120s
+
+Voice:
+  MaxDuration: 60 # 秒 [需实测回填]
+
+# 通话信令（spec4-2 1.6）；turnSecret 仅经 FIM_CALL_TURN_SECRET 注入
+Call:
+  RingTimeout: 30s
+  StateTTL: 60s
+  MaxDuration: 3600s
+  SweepInterval: 5s
+  TurnCredentialTTL: 10m
+  TurnURLs:
+    - stun:127.0.0.1:3478
+    - turn:127.0.0.1:3478
 
 WS:
   InstanceID: gateway-1

@@ -26,6 +26,24 @@ type Config struct {
 	UserRPC  RPCConfig
 	JWT      JWTConfig
 	Auth     AuthOptions
+	Kafka    KafkaConfig
+	Outbox   OutboxOptions
+}
+
+// KafkaConfig holds brokers and DLQ topic for auth outbox events.
+type KafkaConfig struct {
+	Brokers  []string
+	DLQTopic string
+}
+
+// OutboxOptions controls the auth outbox relayer and backlog alerts.
+type OutboxOptions struct {
+	RelayInterval time.Duration
+	RelayBatch    int
+	MaxRetry      int
+	Retention     time.Duration
+	AlertPending  int64
+	AlertOldest   time.Duration
 }
 
 // Shared config fragments.
@@ -80,6 +98,7 @@ func (c *Config) ApplyEnv(lookup func(string) string) {
 	configx.Env(lookup, "FIM_REDIS_PASSWORD", &c.Redis.Password)
 	configx.Env(lookup, "FIM_AUTH_JWT_PRIVATE_KEY", &c.JWT.PrivateKeyPath)
 	configx.EnvList(lookup, "FIM_USER_RPC_ENDPOINTS", &c.UserRPC.Endpoints)
+	configx.EnvList(lookup, "FIM_KAFKA_BROKERS", &c.Kafka.Brokers)
 	configx.Env(lookup, "FIM_LOG_LEVEL", &c.Log.Level)
 }
 
@@ -147,6 +166,27 @@ func (c *Config) checkAuth() []string {
 	}
 	if c.Auth.Producer == "" {
 		problems = append(problems, "auth.producer is required")
+	}
+	problems = append(problems, c.checkOutbox()...)
+	return problems
+}
+
+func (c *Config) checkOutbox() []string {
+	var problems []string
+	if len(c.Kafka.Brokers) == 0 {
+		problems = append(problems, "kafka brokers are required (FIM_KAFKA_BROKERS)")
+	}
+	if strings.TrimSpace(c.Kafka.DLQTopic) == "" {
+		problems = append(problems, "kafka.dlqTopic is required")
+	}
+	if c.Outbox.RelayInterval <= 0 || c.Outbox.RelayBatch <= 0 || c.Outbox.MaxRetry <= 0 {
+		problems = append(problems, "outbox relay interval/batch/maxRetry must be positive")
+	}
+	if c.Outbox.Retention <= 0 {
+		problems = append(problems, "outbox retention must be positive")
+	}
+	if c.Outbox.AlertPending <= 0 || c.Outbox.AlertOldest <= 0 {
+		problems = append(problems, "outbox alertPending and alertOldest must be positive")
 	}
 	return problems
 }

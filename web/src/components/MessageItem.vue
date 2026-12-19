@@ -1,39 +1,209 @@
 <script setup lang="ts">
-import { ElButton } from "element-plus";
-import { computed } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 
-import { runtime } from "@/config/runtime";
-import type { LocalMessage } from "@/types";
-import { MSG_STATUS_RECALLED, MSG_TYPE_SYSTEM, MSG_TYPE_TEXT } from "@/types";
+import BaseIcon from "@/components/BaseIcon.vue";
+import MessageCallRecord from "@/components/chat/MessageCallRecord.vue";
+import MessageFile from "@/components/chat/MessageFile.vue";
+import MessageImage from "@/components/chat/MessageImage.vue";
+import MessageVideo from "@/components/chat/MessageVideo.vue";
+import MessageVoice from "@/components/chat/MessageVoice.vue";
+import UserAvatar from "@/components/UserAvatar.vue";
+import type { CallRecordContent, LocalMessage } from "@/types";
+import {
+  MSG_STATUS_RECALLED,
+  MSG_TYPE_CALL_RECORD,
+  MSG_TYPE_FILE,
+  MSG_TYPE_IMAGE,
+  MSG_TYPE_RECALL,
+  MSG_TYPE_SYSTEM,
+  MSG_TYPE_TEXT,
+  MSG_TYPE_VIDEO,
+  MSG_TYPE_VOICE
+} from "@/types";
 import { formatMessageTime } from "@/utils/time";
+import { messagePreview } from "@/utils/format";
+import { linkifyText } from "@/utils/linkify";
+import type { ChatUserBrief } from "@/types/social";
 
 const props = defineProps<{
   message: LocalMessage;
   selfId: number;
   peerReadSeq: number;
+  quotedMessage?: LocalMessage;
+  selfUser?: ChatUserBrief;
+  peerUser?: ChatUserBrief;
+  sender?: ChatUserBrief;
+  showSenderName?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "retry", clientMsgId: string): void;
   (e: "recall", messageId: number): void;
+  (e: "cancel-upload", clientMsgId: string): void;
+  (e: "reply", messageId: number): void;
+  (e: "favorite", messageId: number): void;
+  (e: "forward", messageId: number): void;
 }>();
 
 const isSelf = computed(() => props.message.senderId === props.selfId);
 
+const avatarUser = computed<ChatUserBrief>(() => {
+  if (isSelf.value) return props.selfUser ?? { userId: props.selfId, nickname: "我" };
+  if (props.sender) return props.sender;
+  if (props.peerUser) return props.peerUser;
+  return { userId: props.message.senderId, nickname: `用户 ${props.message.senderId}` };
+});
+const avatarName = computed(
+  () => avatarUser.value.nickname || avatarUser.value.account || `用户 ${avatarUser.value.userId}`
+);
+
+function contentRecord(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === "object") return raw as Record<string, unknown>;
+  if (typeof raw === "string") {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") return parsed as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+const content = computed(() => contentRecord(props.message.content));
+
 const text = computed(() => {
-  const content = props.message.content as { text?: unknown } | undefined;
-  if (content && typeof content.text === "string") return content.text;
+  if (typeof content.value.text === "string") return content.value.text;
   return typeof props.message.content === "string" ? props.message.content : "";
 });
 
+function numberField(key: string): number {
+  const value = content.value[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function stringField(key: string): string {
+  const value = content.value[key];
+  return typeof value === "string" ? value : "";
+}
+
+const fileId = computed(() => numberField("fileId"));
+const posterFileId = computed(() => numberField("posterFileId") || undefined);
+const callRecord = computed<CallRecordContent>(() => ({
+  callId: stringField("callId"),
+  media: content.value.media === "video" ? "video" : "audio",
+  duration: numberField("duration"),
+  status: numberField("status")
+}));
+
 const isRecalled = computed(() => props.message.status === MSG_STATUS_RECALLED);
 const isSystem = computed(() => props.message.msgType === MSG_TYPE_SYSTEM);
+const isRecallTip = computed(() => props.message.msgType === MSG_TYPE_RECALL);
+const recallTipText = computed(() => {
+  const operatorId = numberField("operatorId");
+  if (operatorId === props.selfId) return "你撤回了一条消息";
+  return `${avatarName.value}撤回了一条消息`;
+});
 const isText = computed(() => props.message.msgType === MSG_TYPE_TEXT);
 const read = computed(() => isSelf.value && props.peerReadSeq >= props.message.seq && props.message.seq > 0);
 const timeLabel = computed(() => formatMessageTime(props.message.createdAt));
 const canRecall = computed(
-  () => isSelf.value && !isRecalled.value && !props.message.sending && !props.message.failed && props.message.id > 0
+  () =>
+    isSelf.value &&
+    !isRecalled.value &&
+    !props.message.sending &&
+    !props.message.uploading &&
+    !props.message.failed &&
+    props.message.id > 0
 );
+const uploadProgress = computed(() => Math.min(100, Math.max(0, props.message.uploadProgress ?? 0)));
+const quotedPreview = computed(() =>
+  props.quotedMessage ? messagePreview(props.quotedMessage.msgType, props.quotedMessage.content) : ""
+);
+const canReply = computed(
+  () => !isRecalled.value && !props.message.uploading && !props.message.sending && !props.message.failed && props.message.id > 0
+);
+const canFavorite = computed(
+  () => !isRecalled.value && !props.message.uploading && !props.message.sending && !props.message.failed && props.message.id > 0
+);
+const canForward = computed(
+  () =>
+    canReply.value &&
+    props.message.msgType >= MSG_TYPE_TEXT &&
+    props.message.msgType <= MSG_TYPE_VIDEO
+);
+const textSegments = computed(() => linkifyText(text.value));
+const hasActions = computed(() => canReply.value || canFavorite.value || canForward.value || canRecall.value);
+
+const menuOpen = ref(false);
+const menuX = ref(0);
+const menuY = ref(0);
+const menuRef = ref<HTMLElement | null>(null);
+
+function closeMenu(): void {
+  menuOpen.value = false;
+}
+
+function onContextMenu(event: MouseEvent): void {
+  event.preventDefault();
+  if (!hasActions.value) return;
+  const width = 148;
+  const height = 184;
+  menuX.value = Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8));
+  menuY.value = Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8));
+  menuOpen.value = true;
+}
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  const target = event.target;
+  if (target instanceof Node && menuRef.value?.contains(target)) return;
+  closeMenu();
+}
+
+function onDocumentKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") closeMenu();
+}
+
+function removeMenuListeners(): void {
+  document.removeEventListener("pointerdown", onDocumentPointerDown, true);
+  document.removeEventListener("keydown", onDocumentKeydown);
+  window.removeEventListener("resize", closeMenu);
+  window.removeEventListener("scroll", closeMenu, true);
+}
+
+watch(menuOpen, (open) => {
+  removeMenuListeners();
+  if (!open) return;
+  document.addEventListener("pointerdown", onDocumentPointerDown, true);
+  document.addEventListener("keydown", onDocumentKeydown);
+  window.addEventListener("resize", closeMenu);
+  window.addEventListener("scroll", closeMenu, true);
+});
+
+onBeforeUnmount(() => {
+  removeMenuListeners();
+  menuOpen.value = false;
+});
+
+function emitReply(): void {
+  closeMenu();
+  emit("reply", props.message.id);
+}
+
+function emitForward(): void {
+  closeMenu();
+  emit("forward", props.message.id);
+}
+
+function emitFavorite(): void {
+  closeMenu();
+  emit("favorite", props.message.id);
+}
+
+function emitRecall(): void {
+  closeMenu();
+  emit("recall", props.message.id);
+}
 </script>
 
 <template>
@@ -43,21 +213,115 @@ const canRecall = computed(
   <div v-else-if="isSystem" class="message-row" data-testid="message-system">
     <div class="system-tip">{{ text }}</div>
   </div>
-  <div v-else :class="['message-row', { self: isSelf }]" data-testid="message-row">
-    <div class="message-meta">
-      <span v-if="timeLabel">{{ timeLabel }}</span>
-      <span v-if="message.sending" data-testid="message-sending">发送中…</span>
-      <span v-else-if="read" data-testid="message-read">已读</span>
+  <div v-else-if="isRecallTip" class="message-row" data-testid="message-recall-tip">
+    <div class="system-tip">{{ recallTipText }}</div>
+  </div>
+  <div v-else :class="['message-row', { self: isSelf }]" data-testid="message-row" @contextmenu="onContextMenu">
+    <UserAvatar
+      class="message-avatar"
+      :user-id="avatarUser.userId"
+      :avatar-file-id="avatarUser.avatarFileId"
+      :name="avatarName"
+      :size="36"
+    />
+    <div class="message-content">
+      <div v-if="!isSelf && showSenderName" class="message-sender-name">{{ avatarName }}</div>
+      <div v-if="quotedPreview" class="message-quote" data-testid="message-quote">
+        <BaseIcon name="reply" :size="12" />
+        引用：{{ quotedPreview }}
+      </div>
+      <div class="message-bubble-line">
+        <div v-if="message.uploading" class="message-bubble upload-bubble" data-testid="upload-bubble">
+          <span class="upload-name">{{ message.uploadName || "上传中" }}</span>
+          <span class="upload-percent" data-testid="upload-progress">{{ uploadProgress }}%</span>
+          <progress :value="uploadProgress" max="100" />
+          <button
+            type="button"
+            class="upload-cancel"
+            data-testid="upload-cancel"
+            @click="emit('cancel-upload', message.clientMsgId ?? '')"
+          >
+            取消上传
+          </button>
+        </div>
+        <div v-else-if="isText" class="message-bubble" data-testid="message-text"><template v-for="(segment, index) in textSegments" :key="index"><a
+              v-if="segment.type === 'link'"
+              class="message-link"
+              :href="segment.href"
+              target="_blank"
+              rel="noopener noreferrer"
+            >{{ segment.text }}</a><template v-else>{{ segment.text }}</template></template></div>
+        <div v-else-if="message.msgType === MSG_TYPE_IMAGE" class="message-bubble media-bubble" data-testid="message-image-bubble">
+          <MessageImage :file-id="fileId" :width="numberField('width') || undefined" :height="numberField('height') || undefined" />
+        </div>
+        <div v-else-if="message.msgType === MSG_TYPE_FILE" class="message-bubble media-bubble" data-testid="message-file-bubble">
+          <MessageFile :file-id="fileId" :name="stringField('name')" :size="numberField('size') || undefined" />
+        </div>
+        <div v-else-if="message.msgType === MSG_TYPE_VOICE" class="message-bubble media-bubble" data-testid="message-voice-bubble">
+          <MessageVoice :file-id="fileId" :duration="numberField('duration')" />
+        </div>
+        <div v-else-if="message.msgType === MSG_TYPE_VIDEO" class="message-bubble media-bubble" data-testid="message-video-bubble">
+          <MessageVideo
+            :file-id="fileId"
+            :poster-file-id="posterFileId"
+            :duration="numberField('duration')"
+            :width="numberField('width') || undefined"
+            :height="numberField('height') || undefined"
+          />
+        </div>
+        <div v-else-if="message.msgType === MSG_TYPE_CALL_RECORD" class="message-bubble" data-testid="message-call-bubble">
+          <MessageCallRecord :content="callRecord" />
+        </div>
+        <div v-else class="message-bubble unsupported-bubble" data-testid="message-other">
+          <BaseIcon name="file" :size="15" />
+          该消息类型暂不支持查看，请升级客户端
+        </div>
+      </div>
+      <div class="message-meta">
+        <span v-if="timeLabel" class="message-time">{{ timeLabel }}</span>
+        <span v-if="message.uploading" data-testid="message-uploading">上传中…</span>
+        <span v-else-if="message.sending" data-testid="message-sending">发送中…</span>
+        <span v-else-if="read" data-testid="message-read">已读</span>
+        <button
+          v-if="message.failed"
+          class="message-failed"
+          data-testid="retry-message"
+          @click="emit('retry', message.clientMsgId ?? '')"
+        >
+          发送失败，可重试
+        </button>
+      </div>
     </div>
-    <div v-if="isText" class="message-bubble" data-testid="message-text">{{ text }}</div>
-    <div v-else class="message-bubble" data-testid="message-other">[暂不支持的消息类型]</div>
-    <div v-if="message.failed" class="message-meta">
-      <button class="message-failed" data-testid="retry-message" @click="emit('retry', message.clientMsgId ?? '')">
-        发送失败，可重试
-      </button>
-    </div>
-    <div v-if="canRecall" class="message-meta">
-      <ElButton link size="small" data-testid="recall-message" @click="emit('recall', message.id)">撤回</ElButton>
-    </div>
+    <Teleport to="body">
+      <div
+        v-if="menuOpen"
+        ref="menuRef"
+        class="message-context-menu"
+        role="menu"
+        data-testid="message-context-menu"
+        :style="{ left: `${menuX}px`, top: `${menuY}px` }"
+        @contextmenu.prevent
+      >
+        <button v-if="canReply" type="button" role="menuitem" class="message-context-menu-item" data-testid="reply-message" @click="emitReply">
+          回复
+        </button>
+        <button v-if="canForward" type="button" role="menuitem" class="message-context-menu-item" data-testid="forward-message" @click="emitForward">
+          转发
+        </button>
+        <button v-if="canFavorite" type="button" role="menuitem" class="message-context-menu-item" data-testid="favorite-message" @click="emitFavorite">
+          收藏
+        </button>
+        <button
+          v-if="canRecall"
+          type="button"
+          role="menuitem"
+          class="message-context-menu-item danger"
+          data-testid="recall-message"
+          @click="emitRecall"
+        >
+          撤回
+        </button>
+      </div>
+    </Teleport>
   </div>
 </template>

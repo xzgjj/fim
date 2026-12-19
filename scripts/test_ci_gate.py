@@ -1,6 +1,105 @@
+import re
 import unittest
 
 import ci
+
+
+class SqlBaselineValidationTests(unittest.TestCase):
+    def test_render_redirects_schemas_without_touching_business_names(self):
+        prefix = "fim_verify_ci_test_"
+        scripts = ci.render_sql_baseline(prefix)
+        self.assertEqual(
+            [name for name, _ in scripts],
+            list(ci.SQL_BASELINE_FILES),
+        )
+        joined = "\n".join(sql for _, sql in scripts)
+        self.assertNotIn("USE fim_auth;", joined)
+        self.assertIn(f"USE {prefix}auth;", joined)
+        self.assertIn("CREATE TABLE IF NOT EXISTS", joined)
+
+    def test_outbox_next_retry_at_is_nullable_in_baselines_and_migration(self):
+        pattern = re.compile(r"next_retry_at\s+DATETIME\(3\)\s+NULL\s+DEFAULT\s+NULL")
+        for name in (
+            "10_auth.sql",
+            "20_user.sql",
+            "30_conversation.sql",
+            "40_group.sql",
+            "50_file.sql",
+        ):
+            text = (ci.ROOT / "deploy" / "sql" / name).read_text(encoding="utf-8")
+            self.assertRegex(text, pattern, name)
+        migration = (
+            ci.ROOT / "deploy" / "sql" / "migrations" / "005_outbox_next_retry_nullable.sql"
+        ).read_text(encoding="utf-8")
+        self.assertIn("MODIFY next_retry_at DATETIME(3) NULL DEFAULT NULL", migration)
+
+    def test_message_archive_plan_exists_in_baseline_and_migration(self):
+        baseline = (ci.ROOT / "deploy" / "sql" / "30_conversation.sql").read_text(encoding="utf-8")
+        migration = (
+            ci.ROOT / "deploy" / "sql" / "migrations" / "006_message_archive.sql"
+        ).read_text(encoding="utf-8")
+        for text in (baseline, migration):
+            for needle in (
+                "CREATE TABLE IF NOT EXISTS message_archive",
+                "file_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS",
+                "poster_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS",
+                "UNIQUE KEY uk_archive_conv_seq (conversation_id, seq)",
+                "archived_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)",
+            ):
+                self.assertIn(needle, text)
+        self.assertIn("归档触发与执行方案", migration)
+
+    def test_user_favorite_exists_in_baseline_and_migration(self):
+        baseline = (ci.ROOT / "deploy" / "sql" / "30_conversation.sql").read_text(encoding="utf-8")
+        migration = (
+            ci.ROOT / "deploy" / "sql" / "migrations" / "007_user_favorite.sql"
+        ).read_text(encoding="utf-8")
+        for text in (baseline, migration):
+            for needle in (
+                "CREATE TABLE IF NOT EXISTS user_favorite",
+                "UNIQUE KEY uk_user_message (user_id, message_id)",
+                "KEY idx_user_created (user_id, created_at)",
+                "content JSON NOT NULL",
+            ):
+                self.assertIn(needle, text)
+        self.assertIn("USE fim_conversation;", migration)
+
+    def test_expected_tables_follow_use_statements(self):
+        scripts = [
+            ("a.sql", "USE fim_verify_auth;\nCREATE TABLE IF NOT EXISTS t1 (id INT);"),
+            ("b.sql", "USE fim_verify_user;\nCREATE TABLE IF NOT EXISTS `user` (id INT);\nCREATE TABLE t2 (id INT);"),
+        ]
+        self.assertEqual(
+            ci.expected_baseline_tables(scripts),
+            ["fim_verify_auth.t1", "fim_verify_user.t2", "fim_verify_user.user"],
+        )
+
+
+class DeployLeastPrivilegeTests(unittest.TestCase):
+    def test_db_accounts_grants_are_per_service_and_drop_legacy_users(self):
+        text = (ci.ROOT / "deploy" / "wsl" / "db_accounts.sh").read_text(encoding="utf-8")
+        self.assertIn(
+            "SELECT, INSERT, UPDATE, DELETE ON fim_${svc}.* TO 'fim_${svc}'", text
+        )
+        self.assertIn("accounts=(auth user conversation group file log system)", text)
+        self.assertNotIn("GRANT ALL PRIVILEGES ON fim_auth.* TO 'fim_auth'", text)
+        self.assertIn("DROP USER IF EXISTS 'fim_test'@'%'", text)
+        self.assertIn("DROP USER IF EXISTS 'fim'@'127.0.0.1'", text)
+        self.assertIn("DROP USER IF EXISTS 'root'@'127.0.0.1'", text)
+        self.assertIn("'fim_migrator'", text)
+
+
+class TrackedDocsTests(unittest.TestCase):
+    def test_docs_gate_uses_versioned_markdown_only(self):
+        files = ci.tracked_doc_files()
+        self.assertIn((ci.ROOT / "docs" / "testing.md").resolve(), {p.resolve() for p in files})
+        self.assertTrue(all(p.suffix.lower() in {".md", ".markdown"} for p in files))
+        # Local ignored review attachments living under docs/ must not enter CI budgets.
+        tracked = {
+            p.resolve()
+            for p in files
+        }
+        self.assertFalse(any("数据库审查" in str(p) for p in tracked))
 
 
 class SelfApprovalTests(unittest.TestCase):

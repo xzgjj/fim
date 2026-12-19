@@ -1,7 +1,7 @@
 # FIM 群组服务配置（开发默认值；数值待压测/评审回填）
 Name: fim-group
 NodeID: 4 # Snowflake 节点号，多实例部署必须唯一
-ListenOn: 127.0.0.1:9093
+ListenOn: 127.0.0.1:9097
 Timeout: 3000
 
 Etcd:
@@ -45,3 +45,7 @@ Outbox:
   RelayInterval: 500ms
   RelayBatch: 50
   MaxRetry: 5
+  Retention: 168h # 终态 outbox 保留期（7 天），CI/迁移可调
+
+Admin:
+  Token: "fim-dev-admin-token" # dev 占位，生产通过 FIM_ADMIN_TOKEN 注入

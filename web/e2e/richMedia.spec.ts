@@ -1,0 +1,193 @@
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+
+import { loginAs, messageAction, selectConversation, sendMessage } from "./helpers";
+import { MockBackend } from "./mockBackend";
+
+async function installMediaStubs(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.createImageBitmap = async () => ({ width: 80, height: 60, close: () => undefined });
+    class FakeMediaRecorder {
+      static isTypeSupported = () => true;
+      state = "inactive";
+      mimeType: string;
+      ondataavailable: ((event: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      constructor(_stream: MediaStream, options?: { mimeType?: string }) {
+        this.mimeType = options?.mimeType ?? "audio/webm";
+      }
+      start(): void {
+        this.state = "recording";
+      }
+      stop(): void {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob([new Uint8Array([1, 2, 3])], { type: this.mimeType }) });
+        this.onstop?.();
+      }
+    }
+    class FakeRTCPeerConnection {
+      iceConnectionState = "connected";
+      connectionState = "connected";
+      localDescription: unknown = null;
+      remoteDescription: unknown = null;
+      ontrack: ((event: unknown) => void) | null = null;
+      onicecandidate: ((event: unknown) => void) | null = null;
+      oniceconnectionstatechange: (() => void) | null = null;
+      onconnectionstatechange: (() => void) | null = null;
+      addTrack(): unknown {
+        return {};
+      }
+      async createOffer(): Promise<unknown> {
+        return { type: "offer", sdp: "mock-offer-sdp" };
+      }
+      async createAnswer(): Promise<unknown> {
+        return { type: "answer", sdp: "mock-answer-sdp" };
+      }
+      async setLocalDescription(description: unknown): Promise<void> {
+        this.localDescription = description;
+      }
+      async setRemoteDescription(description: unknown): Promise<void> {
+        this.remoteDescription = description;
+      }
+      close(): void {
+        this.iceConnectionState = "closed";
+      }
+    }
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { getUserMedia: async () => new MediaStream() }
+    });
+    w.MediaRecorder = FakeMediaRecorder;
+    w.RTCPeerConnection = FakeRTCPeerConnection;
+  });
+}
+
+
+async function createLoggedPages(
+  browser: import("@playwright/test").Browser
+): Promise<{ backend: MockBackend; alice: Page; bob: Page; close: () => Promise<void> }> {
+  const backend = new MockBackend();
+  const aliceContext = await browser.newContext();
+  await installMediaStubs(aliceContext);
+  await backend.install(aliceContext);
+  const alice = await aliceContext.newPage();
+  await loginAs(alice, "alice");
+  const bobContext = await browser.newContext();
+  await installMediaStubs(bobContext);
+  await backend.install(bobContext);
+  const bob = await bobContext.newPage();
+  await loginAs(bob, "bob");
+  await selectConversation(alice, "Bob");
+  await selectConversation(bob, "Alice");
+  return {
+    backend,
+    alice,
+    bob,
+    close: async () => {
+      await aliceContext.close();
+      await bobContext.close();
+    }
+  };
+}
+
+test("富媒体出口链路：图片、文件、语音与引用回复", async ({ browser }) => {
+  const { alice, bob, close } = await createLoggedPages(browser);
+  try {
+    await alice
+      .getByTestId("composer-image-input")
+      .setInputFiles({ name: "pic.png", mimeType: "image/png", buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) });
+    await expect(alice.getByTestId("message-image")).toBeVisible();
+    await expect(bob.getByTestId("message-image")).toBeVisible();
+    await expect(bob.getByTestId("image-thumb")).toBeVisible();
+
+    await alice
+      .getByTestId("composer-file-input")
+      .setInputFiles({ name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("hello file") });
+    await expect(alice.getByTestId("message-file")).toContainText("note.txt");
+    await expect(bob.getByTestId("message-file")).toContainText("note.txt");
+
+    await alice.getByTestId("composer-voice").click();
+    await expect(alice.getByTestId("voice-dialog")).toBeVisible();
+    await expect(alice.getByTestId("voice-stop")).toBeVisible();
+    await alice.getByTestId("voice-stop").click();
+    await expect(alice.getByTestId("voice-preview")).toBeVisible();
+    await alice.getByTestId("voice-send").click();
+    await expect(alice.getByTestId("message-voice")).toBeVisible();
+    await expect(bob.getByTestId("message-voice")).toBeVisible();
+    await expect(alice.getByTestId("voice-dialog")).toBeHidden();
+
+    await sendMessage(alice, "原始消息");
+    const row = alice.getByTestId("message-row").filter({ hasText: "原始消息" });
+    await expect(row).toBeVisible();
+    await messageAction(row, "reply-message");
+    await expect(alice.getByTestId("composer-reply")).toContainText("原始消息");
+    await sendMessage(alice, "引用回复内容");
+    await expect(alice.getByTestId("message-quote")).toContainText("原始消息");
+    const replyRow = bob.getByTestId("message-row").filter({ hasText: "引用回复内容" });
+    await expect(replyRow).toBeVisible();
+    await expect(replyRow.getByTestId("message-quote")).toContainText("原始消息");
+  } finally {
+    await close();
+  }
+});
+
+test("一对一视频通话出口链路：来电接听、静音切换、挂断与通话记录", async ({ browser }) => {
+  const { alice, bob, close } = await createLoggedPages(browser);
+  try {
+    await alice.getByTestId("call-video-button").click();
+    await expect(alice.getByTestId("call-overlay")).toBeVisible();
+    await expect(alice.getByTestId("call-overlay").getByTestId("call-status")).toContainText("正在等待对方接受邀请");
+    // 拨号阶段只显示等待卡片，不接受方接听前不展示任何本地/远端画面。
+    await expect(alice.getByTestId("call-waiting")).toBeVisible();
+    await expect(alice.getByTestId("local-video")).toBeHidden();
+    await expect(alice.getByTestId("remote-video")).toBeHidden();
+
+    const incoming = bob.getByTestId("incoming-call-dialog");
+    await expect(incoming).toBeVisible();
+    await expect(bob.getByTestId("incoming-caller")).toContainText("Alice");
+    await expect(bob.getByTestId("incoming-media")).toContainText("视频通话");
+    await bob.getByTestId("incoming-accept").click();
+
+    await expect(bob.getByTestId("call-overlay")).toBeVisible();
+    await expect(alice.getByTestId("call-overlay").getByTestId("call-status")).toContainText("通话中");
+    await expect(bob.getByTestId("call-overlay").getByTestId("call-status")).toContainText("通话中");
+    await expect(alice.getByTestId("remote-video")).toBeVisible();
+
+    await alice.getByTestId("call-toggle-mute").click();
+    await expect(alice.getByTestId("call-toggle-mute")).toContainText("取消静音");
+
+    await alice.getByTestId("call-hangup").click();
+    await expect(alice.getByTestId("call-overlay")).toBeHidden();
+    await expect(bob.getByTestId("call-overlay").getByTestId("call-status")).toContainText("对方已挂断");
+    await bob.getByTestId("call-dismiss").click();
+    await expect(bob.getByTestId("call-overlay")).toBeHidden();
+
+    for (const page of [alice, bob]) {
+      const record = page.getByTestId("message-call-record");
+      await expect(record).toBeVisible();
+      await expect(record).toContainText("视频通话");
+      await expect(record).toContainText("已结束");
+    }
+  } finally {
+    await close();
+  }
+});
+
+test("输入区视频按钮直接发起通话，不再弹出本地文件选择", async ({ browser }) => {
+  const { alice, close } = await createLoggedPages(browser);
+  try {
+    let fileChooserOpened = false;
+    alice.on("filechooser", () => {
+      fileChooserOpened = true;
+    });
+    await alice.getByTestId("composer-video").click();
+    await expect(alice.getByTestId("call-overlay")).toBeVisible();
+    await expect(alice.getByTestId("call-waiting")).toBeVisible();
+    await expect(alice.getByTestId("call-status")).toContainText("正在等待对方接受邀请");
+    expect(fileChooserOpened).toBe(false);
+    await alice.getByTestId("call-hangup").click();
+    await expect(alice.getByTestId("call-overlay")).toBeHidden();
+  } finally {
+    await close();
+  }
+});

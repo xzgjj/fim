@@ -2,10 +2,13 @@ package conversation_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,10 +22,12 @@ import (
 // and restores it when fn fails.
 type memStore struct {
 	mu      sync.Mutex
+	inTx    atomic.Bool
 	convs   map[uint64]*model.Conversation
 	members map[string]*model.ConversationMember
 	msgs    map[uint64]*model.Message
 	events  []outbox.Event
+	favs    map[uint64]*model.Favorite
 }
 
 func newMemStore() *memStore {
@@ -30,6 +35,7 @@ func newMemStore() *memStore {
 		convs:   map[uint64]*model.Conversation{},
 		members: map[string]*model.ConversationMember{},
 		msgs:    map[uint64]*model.Message{},
+		favs:    map[uint64]*model.Favorite{},
 	}
 }
 
@@ -67,6 +73,8 @@ func (s *memStore) clone() *memStore {
 func (s *memStore) Transaction(ctx context.Context, fn func(tx model.Store) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.inTx.Store(true)
+	defer s.inTx.Store(false)
 	next := s.clone()
 	if err := fn(next); err != nil {
 		return err
@@ -139,17 +147,22 @@ func (s *memStore) DisbandGroupConversation(_ context.Context, groupID uint64, n
 }
 
 func (s *memStore) UpsertMemberActive(_ context.Context, convID, userID uint64, now time.Time) error {
+	tail := now
+	if c, ok := s.convs[convID]; ok && !c.LastMessageAt.IsZero() {
+		tail = c.LastMessageAt
+	}
 	key := memberKey2(convID, userID)
 	if m, ok := s.members[key]; ok {
 		if m.Status != model.MemberActive {
 			m.Status = model.MemberActive
+			m.LastMessageAt = tail
 			m.UpdatedAt = now
 		}
 		return nil
 	}
 	s.members[key] = &model.ConversationMember{
 		ID: uint64(now.UnixNano()) + userID, ConversationID: convID, UserID: userID,
-		Status: model.MemberActive, JoinedAt: now, UpdatedAt: now,
+		Status: model.MemberActive, LastMessageAt: tail, JoinedAt: now, UpdatedAt: now,
 	}
 	return nil
 }
@@ -260,7 +273,7 @@ func (s *memStore) InsertMessage(_ context.Context, m *model.Message) error {
 		if other.ConversationID == m.ConversationID && other.Seq == m.Seq {
 			return model.ErrDuplicate
 		}
-		if other.SenderID == m.SenderID && other.ClientMsgID == m.ClientMsgID && m.ClientMsgID != "" {
+		if other.ConversationID == m.ConversationID && other.SenderID == m.SenderID && other.ClientMsgID == m.ClientMsgID && m.ClientMsgID != "" {
 			return model.ErrDuplicate
 		}
 	}
@@ -284,9 +297,9 @@ func (s *memStore) LockMessage(ctx context.Context, id uint64) (*model.Message, 
 	return s.GetMessage(ctx, id)
 }
 
-func (s *memStore) FindByClientMsgID(_ context.Context, senderID uint64, clientMsgID string) (*model.Message, error) {
+func (s *memStore) FindByClientMsgID(_ context.Context, conversationID, senderID uint64, clientMsgID string) (*model.Message, error) {
 	for _, m := range s.msgs {
-		if m.SenderID == senderID && m.ClientMsgID == clientMsgID {
+		if m.ConversationID == conversationID && m.SenderID == senderID && m.ClientMsgID == clientMsgID {
 			cp := *m
 			cp.Content = append([]byte(nil), m.Content...)
 			return &cp, nil
@@ -302,6 +315,7 @@ func (s *memStore) MarkMessageRecalled(_ context.Context, id uint64, at time.Tim
 	}
 	t := at
 	m.Status, m.RecalledAt, m.UpdatedAt = model.MessageRecalled, &t, at
+	m.Content = []byte(model.RecalledContentJSON)
 	return nil
 }
 
@@ -442,12 +456,16 @@ func (g *fakeGroups) CheckSendPermission(_ context.Context, _, _ int64) error {
 }
 
 type fakeLeaver struct {
-	calls int
-	err   error
+	calls   int
+	err     error
+	onLeave func()
 }
 
 func (l *fakeLeaver) LeaveGroup(_ context.Context, _, _ int64) error {
 	l.calls++
+	if l.onLeave != nil {
+		l.onLeave()
+	}
 	return l.err
 }
 
@@ -489,6 +507,54 @@ type testClock struct{ t time.Time }
 
 func (c *testClock) Now() time.Time { return c.t }
 
+// IsFileReferenced mirrors the MySQL JSON content lookup (unit tests only).
+func (s *memStore) IsFileReferenced(_ context.Context, fileID int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.msgs {
+		if messageRefsFile(m.Content, fileID) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// CanAccessFile allows users with an active membership in a conversation that
+// contains a message referencing fileID.
+func (s *memStore) CanAccessFile(_ context.Context, userID, fileID int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range s.msgs {
+		if !messageRefsFile(m.Content, fileID) {
+			continue
+		}
+		conv, ok := s.convs[m.ConversationID]
+		if !ok || conv.Status != model.ConversationNormal {
+			continue
+		}
+		if mem, ok := s.members[memberKey2(m.ConversationID, uint64(userID))]; ok && mem.Status == model.MemberActive {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func messageRefsFile(content []byte, fileID int64) bool {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(content, &obj) != nil {
+		return false
+	}
+	for _, key := range []string{"fileId", "posterFileId"} {
+		if raw, ok := obj[key]; ok {
+			var id int64
+			if json.Unmarshal(raw, &id) == nil && id == fileID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func newService(t *testing.T, mod func(*logic.Options)) (*logic.Service, *memStore, *fakeCache, *testClock) {
 	t.Helper()
 	st := newMemStore()
@@ -507,4 +573,85 @@ func newService(t *testing.T, mod func(*logic.Options)) (*logic.Service, *memSto
 		t.Fatalf("new service: %v", err)
 	}
 	return svc, st, cache, clock
+}
+
+// ListChatFiles 返回该用户可读的富媒体消息（内存实现，供单测使用）。
+func (s *memStore) ListChatFiles(_ context.Context, userID, conversationID int64, keyword string, beforeID uint64, limit int) ([]model.Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []model.Message
+	for _, m := range s.msgs {
+		if m.MsgType < model.MsgTypeImage || m.MsgType > model.MsgTypeVideo || m.Status != model.MessageNormal {
+			continue
+		}
+		if conversationID > 0 && m.ConversationID != uint64(conversationID) {
+			continue
+		}
+		if beforeID > 0 && m.ID >= beforeID {
+			continue
+		}
+		mem, ok := s.members[memberKey2(m.ConversationID, uint64(userID))]
+		if !ok || mem.Status != model.MemberActive {
+			continue
+		}
+		if keyword != "" {
+			var body struct {
+				Name string `json:"name"`
+			}
+			if json.Unmarshal(m.Content, &body) != nil || !strings.Contains(body.Name, keyword) {
+				continue
+			}
+		}
+		out = append(out, *m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// InsertFavorite 幂等收藏。
+func (s *memStore) InsertFavorite(_ context.Context, fav *model.Favorite) (*model.Favorite, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.favs {
+		if existing.UserID == fav.UserID && existing.MessageID == fav.MessageID {
+			return existing, nil
+		}
+	}
+	cp := *fav
+	cp.Content = append([]byte(nil), fav.Content...)
+	s.favs[fav.ID] = &cp
+	return &cp, nil
+}
+
+// ListFavorites 倒序分页。
+func (s *memStore) ListFavorites(_ context.Context, userID uint64, beforeID uint64, limit int) ([]model.Favorite, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []model.Favorite
+	for _, f := range s.favs {
+		if f.UserID != userID || (beforeID > 0 && f.ID >= beforeID) {
+			continue
+		}
+		out = append(out, *f)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// DeleteFavorite 删除自己的收藏。
+func (s *memStore) DeleteFavorite(_ context.Context, userID, favoriteID uint64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fav, ok := s.favs[favoriteID]
+	if !ok || fav.UserID != userID {
+		return false, nil
+	}
+	delete(s.favs, favoriteID)
+	return true, nil
 }

@@ -70,8 +70,6 @@ func (s *Service) GetUser(ctx context.Context, req *userpb.GetUserReq) (*userpb.
 	return &userpb.GetUserResp{User: toDTO(u)}, nil
 }
 
-// ListFriendIDs is implemented in social.go once friend tables exist (spec3-1).
-
 // UpdateUser applies optional profile fields and returns the updated profile.
 func (s *Service) UpdateUser(ctx context.Context, req *userpb.UpdateUserReq) (*userpb.UpdateUserResp, error) {
 	if req == nil || req.UserID <= 0 {

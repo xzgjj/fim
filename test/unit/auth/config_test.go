@@ -64,3 +64,38 @@ func TestAuthConfigLoadsAndChecks(t *testing.T) {
 		t.Fatal("empty user rpc endpoints must fail")
 	}
 }
+
+func TestAuthConfigOutboxValidation(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "configs", "auth.yaml")
+	cfg, err := authcfg.Load(path)
+	if err != nil {
+		t.Fatalf("load auth.yaml: %v", err)
+	}
+	env := map[string]string{
+		"FIM_DB_DSN":               "fim:secret@tcp(127.0.0.1:3306)/fim_auth?charset=utf8mb4&parseTime=True",
+		"FIM_AUTH_JWT_PRIVATE_KEY": "/etc/fim/keys/jwt_private.pem",
+		"FIM_USER_RPC_ENDPOINTS":   "127.0.0.1:9091",
+	}
+	cfg.ApplyEnv(func(k string) string { return env[k] })
+	if err := cfg.Check(); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+	cases := []struct {
+		name   string
+		mutate func(*authcfg.Config)
+	}{
+		{"empty brokers", func(c *authcfg.Config) { c.Kafka.Brokers = nil }},
+		{"empty dlq", func(c *authcfg.Config) { c.Kafka.DLQTopic = "" }},
+		{"zero alert oldest", func(c *authcfg.Config) { c.Outbox.AlertOldest = 0 }},
+		{"zero alert pending", func(c *authcfg.Config) { c.Outbox.AlertPending = 0 }},
+		{"zero relay batch", func(c *authcfg.Config) { c.Outbox.RelayBatch = 0 }},
+		{"zero retention", func(c *authcfg.Config) { c.Outbox.Retention = 0 }},
+	}
+	for _, tc := range cases {
+		bad := cfg
+		tc.mutate(&bad)
+		if err := bad.Check(); err == nil {
+			t.Fatalf("%s must fail", tc.name)
+		}
+	}
+}

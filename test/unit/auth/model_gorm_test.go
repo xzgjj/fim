@@ -4,6 +4,7 @@ import (
 	"sync"
 	"testing"
 
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm/schema"
 
 	"fim/app/auth/rpc/model"
@@ -35,5 +36,19 @@ func TestGormModelsDeclareMySQLColumnTypes(t *testing.T) {
 	deviceField := sessSchema.FieldsByDBName["device_id"]
 	if deviceField == nil || deviceField.DataType != schema.String && deviceField.DataType != "varchar(64)" {
 		t.Fatalf("device_id=%+v want size 64", deviceField)
+	}
+}
+
+func TestIsActiveDeviceConflict(t *testing.T) {
+	dup := &mysqldriver.MySQLError{Number: 1062, Message: "Duplicate entry '1-u1-1' for key 'auth_session.uk_active_device'"}
+	if !model.IsActiveDeviceConflict(dup) {
+		t.Fatal("uk_active_device duplicate must map to active conflict")
+	}
+	other := &mysqldriver.MySQLError{Number: 1062, Message: "Duplicate entry 'x' for key 'uk_account'"}
+	if model.IsActiveDeviceConflict(other) {
+		t.Fatal("unrelated duplicate must not map to active conflict")
+	}
+	if model.IsActiveDeviceConflict(&mysqldriver.MySQLError{Number: 1213, Message: "deadlock"}) {
+		t.Fatal("deadlock must not map to active conflict")
 	}
 }

@@ -19,7 +19,16 @@ export const Cmd = {
   friendAccept: "friend.accept",
   friendDelete: "friend.delete",
   groupNotify: "group.notify",
-  typing: "typing"
+  typing: "typing",
+  callInvite: "call.invite",
+  callAccept: "call.accept",
+  callAnswer: "call.answer",
+  callReject: "call.reject",
+  callCandidate: "call.candidate",
+  callHangup: "call.hangup",
+  callTimeout: "call.timeout",
+  callBusy: "call.busy",
+  callOffline: "call.offline"
 } as const;
 
 export type CmdName = (typeof Cmd)[keyof typeof Cmd];

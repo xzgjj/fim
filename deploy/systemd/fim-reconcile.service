@@ -1,0 +1,10 @@
+[Unit]
+Description=FIM periodic cross-schema database reconciliation
+After=network-online.target fim-mysql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@FIM_ROOT@
+EnvironmentFile=-@FIM_ETC@/reconcile.env
+ExecStart=@FIM_ROOT@/build/bin/fim reconcile --fix --json

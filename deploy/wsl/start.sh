@@ -27,6 +27,10 @@ fi
 
 if [[ -n "${ONLY}" ]]; then
   log "starting ${ONLY}"
+  if [[ "${ONLY}" == "fim-reconcile" ]]; then
+    systemctl start fim-reconcile.timer
+    exit 0
+  fi
   systemctl start "${ONLY}.service"
   exit 0
 fi
@@ -36,5 +40,6 @@ while read -r unit; do
   systemctl start "${unit}.service"
 done < <(start_order "${GROUP}")
 
+systemctl start fim-reconcile.timer 2>/dev/null || true
 log "group=${GROUP} started. Check: bash deploy/wsl/status.sh --group ${GROUP}"
 log "For full group: bash deploy/sql/kafka-topics.sh after Kafka is healthy"

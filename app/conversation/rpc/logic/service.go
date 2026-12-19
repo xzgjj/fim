@@ -250,6 +250,7 @@ func millisPtr(t *time.Time) int64 {
 func convSummary(c *model.Conversation) imdto.ConversationSummary {
 	return imdto.ConversationSummary{
 		ID:            int64(c.ID),
+		GroupID:       int64(c.GroupID),
 		LastSeq:       c.LastSeq,
 		LastMessageID: int64(c.LastMessageID),
 		LastMessageAt: millis(c.LastMessageAt),

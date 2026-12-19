@@ -60,6 +60,7 @@ type ConversationDTO struct {
 // message.created / message.recalled events.
 type ConversationSummary struct {
 	ID            int64 `json:"id"`
+	GroupID       int64 `json:"groupId"`
 	LastSeq       int64 `json:"lastSeq"`
 	LastMessageID int64 `json:"lastMessageId"`
 	LastMessageAt int64 `json:"lastMessageAt"`

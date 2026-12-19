@@ -37,6 +37,11 @@ type Router struct {
 	Logger    *slog.Logger
 }
 
+// Online reports whether the user has at least one registered connection.
+func (r *Router) Online(ctx context.Context, userID int64) bool {
+	return len(r.resolve(ctx, userID, "")) > 0
+}
+
 // Deliver routes frame to one device (deviceID non-empty) or every device.
 // Remote delivery failures are returned so the consumer can retry; local
 // failures mean the connection disappeared or was closed as a slow consumer,

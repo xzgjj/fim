@@ -22,7 +22,7 @@ func newLargeHarness(t *testing.T, userCount int) *harness {
 	h := &harness{store: st, users: users, conv: conv, now: time.Unix(1700000000, 0)}
 	h.seq = 100
 	svc, err := logic.New(logic.Options{
-		Store: st, Users: users, Conv: conv,
+		Store: st, Users: users, Conv: conv, AdminToken: "test-admin-token",
 		IDs: func() int64 { h.seq++; return h.seq },
 		Now: func() time.Time { return h.now },
 		Limits: logic.Limits{

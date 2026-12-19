@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 
 import { runtime } from "../src/config/runtime";
-import { exactText, loginAs, selectConversation, sendMessage } from "./helpers";
+import { exactText, loginAs, messageAction, selectConversation, sendMessage } from "./helpers";
 import { MockBackend } from "./mockBackend";
 
 async function openUser(browser: Browser, backend: MockBackend, account: string) {
@@ -44,13 +44,13 @@ test("dual browser: realtime delivery, read receipt, recall, pin, dedupe and XSS
   await expect(exactText(alice.page, "hi alice")).toHaveCount(1);
 
   // Bob recalls his own latest message; Alice sees the system tip and conversation preview.
-  await (await rowFor(bob.page, "hi alice")).getByTestId("recall-message").click();
+  await messageAction(await rowFor(bob.page, "hi alice"), "recall-message");
   await expect(alice.page.getByTestId("message-recalled")).toContainText("消息已撤回");
   await expect(alice.page.locator(".conversation-preview")).toContainText("[消息已撤回]");
 
   // Pin state syncs across both browsers.
   await alice.page.getByTestId("pin-button").click();
-  await expect(alice.page.getByTestId("pin-button")).toHaveText("取消置顶");
+  await expect(alice.page.getByTestId("pin-button")).toHaveAttribute("aria-label", "取消置顶");
   await expect(bob.page.getByTestId("conversation-item")).toContainText("置顶");
 
   // Duplicate push delivery is deduped by messageId.

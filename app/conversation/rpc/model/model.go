@@ -10,6 +10,10 @@ import (
 	"fim/pkg/outbox"
 )
 
+// RecalledContentJSON is the placeholder persisted in message.content after a
+// recall so the original body is not retained in plaintext.
+const RecalledContentJSON = "{}"
+
 // Conversation types (conversation.type).
 const (
 	TypeSingle int8 = 1
@@ -29,12 +33,19 @@ const (
 	MemberLeft   int8 = 1
 )
 
-// Message status values (message.status) and msg_type (M2 text + recall tip).
+// Message status values (message.status) and msg_type (M2 text + recall tip,
+// spec4-1 rich media 2..5, spec4-2 call record 8).
 const (
-	MessageNormal   int8 = 0
-	MessageRecalled int8 = 1
-	MsgTypeText     int8 = 1
-	MsgTypeRecall   int8 = 6
+	MessageNormal     int8 = 0
+	MessageRecalled   int8 = 1
+	MsgTypeText       int8 = 1
+	MsgTypeImage      int8 = 2
+	MsgTypeFile       int8 = 3
+	MsgTypeVoice      int8 = 4
+	MsgTypeVideo      int8 = 5
+	MsgTypeRecall     int8 = 6
+	MsgTypeSystem     int8 = 7
+	MsgTypeCallRecord int8 = 8
 )
 
 // ErrNotFound is returned when a requested row does not exist.
@@ -65,6 +76,7 @@ type ConversationMember struct {
 	ReadSeq        int64      `gorm:"column:read_seq"`
 	Pinned         int8       `gorm:"column:pinned"`
 	PinnedAt       *time.Time `gorm:"column:pinned_at;type:datetime(3)"`
+	LastMessageAt  time.Time  `gorm:"column:last_message_at;type:datetime(3)"`
 	Status         int8       `gorm:"column:status"`
 	JoinedAt       time.Time  `gorm:"column:joined_at;type:datetime(3)"`
 	UpdatedAt      time.Time  `gorm:"column:updated_at;type:datetime(3)"`
@@ -76,17 +88,19 @@ func (ConversationMember) TableName() string { return "conversation_member" }
 // Message maps the message table.
 type Message struct {
 	ID             uint64     `gorm:"primaryKey;column:id"`
-	ConversationID uint64     `gorm:"column:conversation_id;uniqueIndex:uk_conv_seq;index:idx_conv_seq,priority:1"`
+	ConversationID uint64     `gorm:"column:conversation_id;uniqueIndex:uk_conv_seq;uniqueIndex:uk_conv_sender_client,priority:1"`
 	Seq            int64      `gorm:"column:seq;uniqueIndex:uk_conv_seq;index:idx_conv_seq,priority:2"`
-	SenderID       uint64     `gorm:"column:sender_id;uniqueIndex:uk_sender_client"`
+	SenderID       uint64     `gorm:"column:sender_id;uniqueIndex:uk_conv_sender_client,priority:2"`
 	MsgType        int8       `gorm:"column:msg_type"`
 	Content        []byte     `gorm:"column:content;type:json"`
-	ClientMsgID    string     `gorm:"column:client_msg_id;size:64;uniqueIndex:uk_sender_client"`
+	ClientMsgID    string     `gorm:"column:client_msg_id;size:64;uniqueIndex:uk_conv_sender_client,priority:3"`
 	ReplyToID      uint64     `gorm:"column:reply_to_id"`
 	Status         int8       `gorm:"column:status"`
 	CreatedAt      time.Time  `gorm:"column:created_at;type:datetime(3)"`
 	UpdatedAt      time.Time  `gorm:"column:updated_at;type:datetime(3)"`
 	RecalledAt     *time.Time `gorm:"column:recalled_at;type:datetime(3)"`
+	FileRefID      *uint64    `gorm:"column:file_ref_id;type:bigint unsigned GENERATED ALWAYS AS (CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.fileId')) AS UNSIGNED)) STORED;->;index:idx_file_ref"`
+	PosterRefID    *uint64    `gorm:"column:poster_ref_id;type:bigint unsigned GENERATED ALWAYS AS (CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.posterFileId')) AS UNSIGNED)) STORED;->;index:idx_poster_ref"`
 }
 
 // TableName pins the table name.
@@ -99,6 +113,22 @@ type ConversationRow struct {
 	Pinned   int8       `gorm:"column:pinned"`
 	PinnedAt *time.Time `gorm:"column:pinned_at"`
 }
+
+// Favorite is a user-scoped snapshot of one message (spec4-7 收藏).
+// 保存快照而不是只存 message_id，消息撤回或清理后收藏内容仍然可读。
+type Favorite struct {
+	ID             uint64    `gorm:"primaryKey;column:id"`
+	UserID         uint64    `gorm:"column:user_id;uniqueIndex:uk_user_message"`
+	MessageID      uint64    `gorm:"column:message_id;uniqueIndex:uk_user_message"`
+	ConversationID uint64    `gorm:"column:conversation_id"`
+	SenderID       uint64    `gorm:"column:sender_id"`
+	MsgType        int8      `gorm:"column:msg_type"`
+	Content        []byte    `gorm:"column:content;type:json"`
+	CreatedAt      time.Time `gorm:"column:created_at;type:datetime(3)"`
+}
+
+// TableName pins the table name.
+func (Favorite) TableName() string { return "user_favorite" }
 
 // Store is the persistence port; Transaction hands the same port bound to a
 // database transaction to fn, so all writes commit or roll back together.
@@ -122,10 +152,24 @@ type Store interface {
 	InsertMessage(ctx context.Context, m *Message) error
 	GetMessage(ctx context.Context, id uint64) (*Message, error)
 	LockMessage(ctx context.Context, id uint64) (*Message, error)
-	FindByClientMsgID(ctx context.Context, senderID uint64, clientMsgID string) (*Message, error)
+	FindByClientMsgID(ctx context.Context, conversationID, senderID uint64, clientMsgID string) (*Message, error)
 	MarkMessageRecalled(ctx context.Context, id uint64, at time.Time) error
 	ListMessagesBefore(ctx context.Context, convID uint64, beforeSeq int64, limit int) ([]Message, error)
 	ListMessagesAfter(ctx context.Context, convID uint64, afterSeq int64, limit int) ([]Message, error)
 	ListConversationRows(ctx context.Context, userID uint64, offset, limit int) ([]ConversationRow, error)
 	EnqueueOutbox(ctx context.Context, ev outbox.Event) error
+	// CanAccessFile reports whether fileID is referenced by a message in an
+	// active conversation the user belongs to (spec4-1 F-06).
+	CanAccessFile(ctx context.Context, userID, fileID int64) (bool, error)
+	// IsFileReferenced reports whether any message content references fileID.
+	IsFileReferenced(ctx context.Context, fileID int64) (bool, error)
+	// ListChatFiles pages rich-media messages (msg_type 2..5) the user can read
+	// (spec4-7 聊天文件)。conversationID<=0 表示跨会话；keyword 匹配文件名。
+	ListChatFiles(ctx context.Context, userID, conversationID int64, keyword string, beforeID uint64, limit int) ([]Message, error)
+	// InsertFavorite 幂等写入收藏：同一用户对同一消息只保留一条。
+	InsertFavorite(ctx context.Context, fav *Favorite) (*Favorite, error)
+	// ListFavorites 按 id 倒序分页返回用户收藏。
+	ListFavorites(ctx context.Context, userID uint64, beforeID uint64, limit int) ([]Favorite, error)
+	// DeleteFavorite 删除用户自己的收藏，返回是否命中。
+	DeleteFavorite(ctx context.Context, userID, favoriteID uint64) (bool, error)
 }

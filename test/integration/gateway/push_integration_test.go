@@ -75,6 +75,21 @@ func (c *intConvClient) DeleteConversation(context.Context, *convpb.DeleteConver
 func (c *intConvClient) GetMessage(context.Context, *convpb.GetMessageReq) (*convpb.GetMessageResp, error) {
 	return &convpb.GetMessageResp{}, nil
 }
+func (c *intConvClient) AppendCallRecord(_ context.Context, req *convpb.AppendCallRecordReq) (*convpb.AppendCallRecordResp, error) {
+	return &convpb.AppendCallRecordResp{MessageID: 1, Seq: 1, ConversationID: 5}, nil
+}
+func (c *intConvClient) ListChatFiles(context.Context, *convpb.ListChatFilesReq) (*convpb.ListChatFilesResp, error) {
+	return &convpb.ListChatFilesResp{}, nil
+}
+func (c *intConvClient) AddFavorite(context.Context, *convpb.AddFavoriteReq) (*convpb.AddFavoriteResp, error) {
+	return &convpb.AddFavoriteResp{}, nil
+}
+func (c *intConvClient) ListFavorites(context.Context, *convpb.ListFavoritesReq) (*convpb.ListFavoritesResp, error) {
+	return &convpb.ListFavoritesResp{}, nil
+}
+func (c *intConvClient) DeleteFavorite(context.Context, *convpb.DeleteFavoriteReq) (*convpb.DeleteFavoriteResp, error) {
+	return &convpb.DeleteFavoriteResp{}, nil
+}
 
 type intProducer struct {
 	mu   sync.Mutex

@@ -233,6 +233,7 @@ func TestIntegrationReplyRecallAndRead(t *testing.T) {
 	mustNoErr(t, err, "GetMessage original")
 	mustTrue(t, orig.Status == model.MessageRecalled, "original status=%d", orig.Status)
 	mustTrue(t, orig.RecalledAt != nil, "original recalled_at missing")
+	mustTrue(t, string(orig.Content) == model.RecalledContentJSON, "recalled content=%q want placeholder", string(orig.Content))
 	conv, err := fx.store.GetConversation(ctx, uint64(conv1))
 	mustNoErr(t, err, "GetConversation tail")
 	mustTrue(t, conv.LastSeq == 6, "tail seq=%d want 6", conv.LastSeq)

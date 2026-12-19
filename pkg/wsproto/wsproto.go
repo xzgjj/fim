@@ -47,6 +47,10 @@ const (
 	CmdCallReject     = "call.reject"
 	CmdCallCand       = "call.candidate"
 	CmdCallHangup     = "call.hangup"
+	CmdCallAnswer     = "call.answer"
+	CmdCallTimeout    = "call.timeout"
+	CmdCallBusy       = "call.busy"
+	CmdCallOffline    = "call.offline"
 )
 
 var knownCmds = map[string]struct{}{
@@ -58,6 +62,7 @@ var knownCmds = map[string]struct{}{
 	CmdFriendApply: {}, CmdFriendAccept: {}, CmdFriendDelete: {}, CmdGroupNotify: {},
 	CmdCallInvite: {}, CmdCallAccept: {}, CmdCallReject: {},
 	CmdCallCand: {}, CmdCallHangup: {},
+	CmdCallAnswer: {}, CmdCallTimeout: {}, CmdCallBusy: {}, CmdCallOffline: {},
 }
 
 // IsKnownCmd reports whether cmd is registered in the frozen protocol.

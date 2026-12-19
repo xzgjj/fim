@@ -183,6 +183,24 @@ func (c *Client) PublishNotice(ctx context.Context, req *pb.PublishNoticeReq) (*
 	return resp, nil
 }
 
+// UpdateNotice replaces an existing notice's content.
+func (c *Client) UpdateNotice(ctx context.Context, req *pb.UpdateNoticeReq) (*pb.UpdateNoticeResp, error) {
+	resp := &pb.UpdateNoticeResp{}
+	if err := call(c, ctx, pb.MethodUpdateNotice, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// DeleteNotice removes one notice.
+func (c *Client) DeleteNotice(ctx context.Context, req *pb.DeleteNoticeReq) (*pb.DeleteNoticeResp, error) {
+	resp := &pb.DeleteNoticeResp{}
+	if err := call(c, ctx, pb.MethodDeleteNotice, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
 // ListNotices lists group notices.
 func (c *Client) ListNotices(ctx context.Context, req *pb.ListNoticesReq) (*pb.ListNoticesResp, error) {
 	resp := &pb.ListNoticesResp{}
