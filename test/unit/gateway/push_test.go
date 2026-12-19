@@ -171,6 +171,38 @@ func TestTranslatorMessageCreatedFanout(t *testing.T) {
 	}
 }
 
+func TestTranslatorConversationFallbackMembers(t *testing.T) {
+	ctx := context.Background()
+	var calls []int64
+	tr := &push.Translator{GroupMembers: func(_ context.Context, _, convID int64) ([]int64, error) {
+		calls = append(calls, convID)
+		return []int64{11, 12, 13}, nil
+	}}
+	recall := mustEnvelope(t, "e2", "message.recalled", push.RecallPayload{
+		ConversationID: 5, MessageID: 8, OperatorID: 1, RecalledAt: 99, Seq: 8,
+	})
+	acts, err := tr.Translate(ctx, push.TopicConversation, &recall)
+	mustNoErr(t, err, "recall fallback")
+	mustTrue(t, len(acts) == 6, "recall fallback actions=%d", len(acts))
+	read := mustEnvelope(t, "e3", "conv.read", push.ReadPayload{ConversationID: 5, UserID: 2, ReadSeq: 7})
+	acts, err = tr.Translate(ctx, push.TopicConversation, &read)
+	mustNoErr(t, err, "read fallback")
+	mustTrue(t, len(acts) == 3 && len(calls) == 2, "read fallback actions=%d calls=%v", len(acts), calls)
+
+	empty := &push.Translator{GroupMembers: func(context.Context, int64, int64) ([]int64, error) {
+		return nil, nil
+	}}
+	acts, err = empty.Translate(ctx, push.TopicConversation, &read)
+	mustNoErr(t, err, "read actor fallback")
+	mustTrue(t, len(acts) == 1 && acts[0].UserID == 2, "read actor fallback=%+v", acts)
+	boom := &push.Translator{GroupMembers: func(context.Context, int64, int64) ([]int64, error) {
+		return nil, errors.New("members down")
+	}}
+	if _, err := boom.Translate(ctx, push.TopicConversation, &read); err == nil {
+		t.Fatal("member resolver failure should propagate")
+	}
+}
+
 func TestTranslatorConversationEvents(t *testing.T) {
 	ctx := context.Background()
 	tr := &push.Translator{}

@@ -56,9 +56,11 @@ func (s *Service) MarkRead(ctx context.Context, req *pb.MarkReadReq) (*pb.MarkRe
 
 func (s *Service) markReadInTx(ctx context.Context, tx model.Store, req *pb.MarkReadReq) (*pb.MarkReadResp, error) {
 	convID, uid := uint64(req.ConversationID), uint64(req.UserID)
-	conv, err := tx.LockConversation(ctx, convID)
+	// Read receipts do not allocate seq, so keep the hot conversation row out of
+	// the lock chain. A slightly stale last_seq only clamps conservatively.
+	conv, err := tx.GetConversation(ctx, convID)
 	if err != nil {
-		return nil, s.storeErr("lock conversation", err, errno.ConversationNotFound)
+		return nil, s.storeErr("get conversation", err, errno.ConversationNotFound)
 	}
 	if conv.Status != model.ConversationNormal {
 		return nil, errno.New(errno.ConversationNotFound, "会话已解散")
@@ -77,7 +79,7 @@ func (s *Service) markReadInTx(ctx context.Context, tx model.Store, req *pb.Mark
 			return nil, s.storeErr("list members", err, 0)
 		}
 		payload := ReadEventPayload{
-			ConversationID: int64(convID), MemberIDs: toInt64IDs(members),
+			ConversationID: int64(convID), MemberIDs: fanoutMemberIDs(members),
 			UserID: int64(uid), ReadSeq: effective, LastSeq: conv.LastSeq,
 		}
 		if err := s.enqueue(ctx, tx, TopicIMEvent, "conv.read", strconv.FormatInt(int64(convID), 10), payload); err != nil {
@@ -117,8 +119,10 @@ func (s *Service) PinConversation(ctx context.Context, req *pb.PinConversationRe
 }
 
 func (s *Service) pinInTx(ctx context.Context, tx model.Store, convID, uid uint64, pinned bool) (*pb.PinConversationResp, error) {
-	if _, err := tx.LockConversation(ctx, convID); err != nil {
-		return nil, s.storeErr("lock conversation", err, errno.ConversationNotFound)
+	// Pin state is member-scoped and never changes seq; avoid the conversation
+	// row lock so pin bursts do not serialize with sends.
+	if _, err := tx.GetConversation(ctx, convID); err != nil {
+		return nil, s.storeErr("get conversation", err, errno.ConversationNotFound)
 	}
 	if err := checkMember(ctx, tx, convID, uid); err != nil {
 		return nil, s.storeErr("check member", err, 0)
@@ -133,13 +137,9 @@ func (s *Service) pinInTx(ctx context.Context, tx model.Store, convID, uid uint6
 	if err != nil {
 		return nil, s.storeErr("update pin", err, errno.NotConversationMember)
 	}
-	members, err := tx.ActiveMemberIDs(ctx, convID)
-	if err != nil {
-		return nil, s.storeErr("list members", err, 0)
-	}
+	// Pin only affects the caller; other members must not receive conv.pin.
 	payload := PinEventPayload{
-		ConversationID: int64(convID), MemberIDs: toInt64IDs(members),
-		UserID: int64(uid), Pinned: pinned, PinnedAt: millisPtr(m.PinnedAt),
+		ConversationID: int64(convID), UserID: int64(uid), Pinned: pinned, PinnedAt: millisPtr(m.PinnedAt),
 	}
 	if err := s.enqueue(ctx, tx, TopicIMEvent, "conv.pin", strconv.FormatInt(int64(convID), 10), payload); err != nil {
 		return nil, s.storeErr("enqueue pin", err, 0)
@@ -186,14 +186,11 @@ func (s *Service) DeleteConversation(ctx context.Context, req *pb.DeleteConversa
 }
 
 func (s *Service) deleteSingleInTx(ctx context.Context, tx model.Store, conv *model.Conversation, uid uint64) error {
-	members, err := tx.ActiveMemberIDs(ctx, conv.ID)
-	if err != nil {
-		return s.storeErr("list members", err, 0)
-	}
 	if _, err := tx.SetMemberStatus(ctx, conv.ID, uid, model.MemberLeft, s.o.Now()); err != nil {
 		return s.storeErr("set member status", err, errno.NotConversationMember)
 	}
-	payload := DeletedEventPayload{ConversationID: int64(conv.ID), MemberIDs: toInt64IDs(members), UserID: int64(uid)}
+	// Deleting a single chat hides it for the caller only.
+	payload := DeletedEventPayload{ConversationID: int64(conv.ID), UserID: int64(uid)}
 	if err := s.enqueue(ctx, tx, TopicIMEvent, "conv.deleted", strconv.FormatInt(int64(conv.ID), 10), payload); err != nil {
 		return s.storeErr("enqueue delete", err, 0)
 	}
