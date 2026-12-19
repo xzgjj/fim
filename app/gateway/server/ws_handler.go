@@ -21,6 +21,11 @@ type wsRecallReq struct {
 	MessageID int64 `json:"messageId"`
 }
 
+type wsEditReq struct {
+	MessageID int64           `json:"messageId"`
+	Content   json.RawMessage `json:"content"`
+}
+
 type wsReadReq struct {
 	ConversationID int64 `json:"conversationId"`
 	ReadSeq        int64 `json:"readSeq"`
@@ -44,12 +49,20 @@ func (a *App) HandleFrame(ctx context.Context, userID int64, deviceID string, f 
 		return a.wsMsgSend(ctx, userID, deviceID, f)
 	case wsproto.CmdMsgRecall:
 		return a.wsMsgRecall(ctx, userID, f)
+	case wsproto.CmdMsgEdit:
+		return a.wsMsgEdit(ctx, userID, f)
 	case wsproto.CmdMsgRead:
 		return a.wsMsgRead(ctx, userID, f)
 	case wsproto.CmdMsgSync:
 		return a.wsMsgSync(ctx, userID, f)
 	case wsproto.CmdConvPin:
 		return a.wsConvPin(ctx, userID, f)
+	case wsproto.CmdCallInvite, wsproto.CmdCallAccept, wsproto.CmdCallReject,
+		wsproto.CmdCallCand, wsproto.CmdCallHangup:
+		if a.call == nil {
+			return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InternalError, "通话服务未接入"))}
+		}
+		return a.call.HandleFrame(ctx, userID, deviceID, f)
 	default:
 		msg := "能力未开放"
 		if !wsproto.IsKnownCmd(f.Cmd) {
@@ -67,9 +80,13 @@ func (a *App) wsMsgSend(ctx context.Context, userID int64, deviceID string, f *w
 	if a.conv == nil {
 		return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InternalError, "会话服务未接入"))}
 	}
+	content, gerr := a.guardContent(ctx, userID, req.MsgType, req.Content)
+	if gerr != nil {
+		return [][]byte{wsErrFrame(f.ReqID, gerr)}
+	}
 	resp, err := a.conv.SendMessage(ctx, &convpb.SendMessageReq{
 		ConversationID: req.ConversationID, SenderID: userID, DeviceID: deviceID,
-		ClientMsgID: req.ClientMsgID, MsgType: req.MsgType, Content: req.Content, ReplyToID: req.ReplyToID,
+		ClientMsgID: req.ClientMsgID, MsgType: req.MsgType, Content: content, ReplyToID: req.ReplyToID,
 	})
 	if err != nil {
 		return [][]byte{wsErrFrame(f.ReqID, err)}
@@ -96,6 +113,27 @@ func (a *App) wsMsgRecall(ctx context.Context, userID int64, f *wsproto.Frame) [
 	frame := encodeWS(wsproto.CmdMsgRecall, f.ReqID, map[string]any{
 		"conversationId": resp.ConversationID, "messageId": resp.MessageID,
 		"operatorId": resp.OperatorID, "recalledAt": resp.RecalledAt,
+	})
+	return [][]byte{frame}
+}
+
+func (a *App) wsMsgEdit(ctx context.Context, userID int64, f *wsproto.Frame) [][]byte {
+	var req wsEditReq
+	if !decodeData(f, &req) {
+		return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InvalidParam, "请求数据无效"))}
+	}
+	if a.conv == nil {
+		return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InternalError, "会话服务未接入"))}
+	}
+	resp, err := a.conv.EditMessage(ctx, &convpb.EditMessageReq{
+		UserID: userID, MessageID: req.MessageID, Content: req.Content,
+	})
+	if err != nil {
+		return [][]byte{wsErrFrame(f.ReqID, err)}
+	}
+	frame := encodeWS(wsproto.CmdMsgEdit, f.ReqID, map[string]any{
+		"conversationId": resp.ConversationID, "messageId": resp.MessageID,
+		"operatorId": resp.OperatorID, "editedAt": resp.EditedAt, "message": resp.Message,
 	})
 	return [][]byte{frame}
 }

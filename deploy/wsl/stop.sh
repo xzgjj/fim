@@ -17,10 +17,16 @@ done
 
 if [[ -n "${ONLY}" ]]; then
   log "stopping ${ONLY}"
+  if [[ "${ONLY}" == "fim-reconcile" ]]; then
+    systemctl stop fim-reconcile.timer || true
+    systemctl stop fim-reconcile.service || true
+    exit 0
+  fi
   systemctl stop "${ONLY}.service"
   exit 0
 fi
 
+systemctl stop fim-reconcile.timer 2>/dev/null || true
 while read -r unit; do
   log "stopping ${unit}"
   systemctl stop "${unit}.service" || true

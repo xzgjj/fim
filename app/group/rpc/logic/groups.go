@@ -171,7 +171,7 @@ func (s *Service) loadUsers(ctx context.Context, ids []int64) (map[int64]UserInf
 			if errors.As(err, &biz) && biz != nil {
 				return nil, biz
 			}
-			return nil, errno.New(errno.InternalError, "")
+			return nil, s.logErr("GetUsers", err)
 		}
 		for _, u := range rows {
 			out[u.UserID] = u
@@ -197,7 +197,7 @@ func (s *Service) checkNotBlocked(ctx context.Context, operator int64, targets [
 	for _, uid := range targets {
 		blocked, err := s.o.Users.IsBlocked(ctx, operator, uid)
 		if err != nil {
-			return errno.New(errno.InternalError, "")
+			return s.logErr("IsBlocked", err)
 		}
 		if blocked {
 			return errno.New(errno.BlockedRelation, "")

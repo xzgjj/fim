@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS group_member (
   updated_at DATETIME(3) NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uk_group_user (group_id, user_id),
-  KEY idx_user_status (user_id, status)
+  KEY idx_user_status (user_id, status),
+  KEY idx_group_role_joined (group_id, role, joined_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 入群申请：active_key 仅在 status=0 时为 "group:user"，终态置 NULL
@@ -67,19 +68,21 @@ CREATE TABLE IF NOT EXISTS group_notice (
   KEY idx_group_created (group_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 统一事务性 outbox（五库同构，见 spec4-5）
 CREATE TABLE IF NOT EXISTS outbox_event (
-  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  event_id VARCHAR(36) NOT NULL,
-  topic VARCHAR(128) NOT NULL,
-  msg_key VARCHAR(128) NOT NULL DEFAULT '',
-  payload JSON NOT NULL,
-  status TINYINT NOT NULL DEFAULT 0 COMMENT '0=pending 1=published 2=failed 3=dlq_sent',
-  retry_count INT NOT NULL DEFAULT 0,
-  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  published_at DATETIME(3) NULL DEFAULT NULL,
-  next_retry_at DATETIME(3) NULL DEFAULT NULL COMMENT '下次可重试时间',
-  locked_until DATETIME(3) NULL DEFAULT NULL COMMENT '认领租约到期时间'
+  id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  event_id      VARCHAR(36)     NOT NULL,
+  topic         VARCHAR(128)    NOT NULL,
+  msg_key       VARCHAR(128)    NOT NULL DEFAULT '',
+  payload       JSON            NOT NULL,
+  status        TINYINT         NOT NULL DEFAULT 0 COMMENT '0=pending 1=published 2=failed 3=dlq_sent',
+  retry_count   INT             NOT NULL DEFAULT 0,
+  created_at    DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  published_at  DATETIME(3)     NULL DEFAULT NULL,
+  next_retry_at DATETIME(3)     NULL DEFAULT NULL COMMENT '下次可重试时间',
+  locked_until  DATETIME(3)     NULL DEFAULT NULL COMMENT '认领租约到期时间',
   PRIMARY KEY (id),
   UNIQUE KEY uk_event_id (event_id),
-  KEY idx_status_created (status, created_at)
+  KEY idx_claim (status, next_retry_at, id),
+  KEY idx_published (published_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

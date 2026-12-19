@@ -3,11 +3,14 @@ package model
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
+	"fim/pkg/dbtx"
 	"fim/pkg/outbox"
 )
 
@@ -75,13 +78,41 @@ func (s *GormStore) AccountByUserID(ctx context.Context, userID uint64) (*Accoun
 }
 
 // CreateSessionWithEvent inserts the session and its outbox event atomically.
+// It first locks the active sessions of the same user+device, so a second
+// login on one device is rejected with ErrSessionActive even when concurrent.
 func (s *GormStore) CreateSessionWithEvent(ctx context.Context, sess *Session, ev outbox.Event) error {
-	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(sess).Error; err != nil {
-			return err
-		}
-		return outbox.Enqueue(tx, ev)
+	return translate(dbtx.Retry(ctx, dbtx.DefaultAttempts, func() error {
+		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var active []Session
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Select("id").
+				Where("user_id = ? AND device_id = ? AND status = ? AND expires_at > ?",
+					sess.UserID, sess.DeviceID, SessionStatusActive, sess.CreatedAt).
+				Limit(1).
+				Find(&active).Error
+			if err != nil {
+				return err
+			}
+			if len(active) > 0 {
+				return ErrSessionActive
+			}
+			if err := tx.Create(sess).Error; err != nil {
+				if IsActiveDeviceConflict(err) {
+					return ErrSessionActive
+				}
+				return err
+			}
+			return outbox.Enqueue(tx, ev)
+		})
 	}))
+}
+
+// IsActiveDeviceConflict reports whether err is the MySQL duplicate-key error
+// raised by the active-session unique constraint uk_active_device.
+func IsActiveDeviceConflict(err error) bool {
+	var mysqlErr *mysqldriver.MySQLError
+	return errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 &&
+		strings.Contains(mysqlErr.Message, "uk_active_device")
 }
 
 // RotateSession swaps the refresh hash only when the presented old hash is still
@@ -235,6 +266,32 @@ func (s *GormStore) DeleteAccounts(ctx context.Context, ids []uint64) error {
 		return nil
 	}
 	return translate(s.db.WithContext(ctx).Where("id IN ?", ids).Delete(&Account{}).Error)
+}
+
+// CleanupSessions deletes expired rows and terminal (logout/revoked) rows in
+// bounded batches; both statements are index-friendly.
+func (s *GormStore) CleanupSessions(ctx context.Context, now time.Time, limit int) (int64, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	db := s.db.WithContext(ctx)
+	res := db.Exec("DELETE FROM auth_session WHERE expires_at <= ? ORDER BY expires_at LIMIT ?", now, limit)
+	if res.Error != nil {
+		return 0, translate(res.Error)
+	}
+	total := res.RowsAffected
+	rest := limit - int(total)
+	if rest <= 0 {
+		return total, nil
+	}
+	res = db.Exec(
+		"DELETE FROM auth_session WHERE status <> ? AND expires_at > ? ORDER BY status, expires_at LIMIT ?",
+		SessionStatusActive, now, rest,
+	)
+	if res.Error != nil {
+		return total, translate(res.Error)
+	}
+	return total + res.RowsAffected, nil
 }
 
 func scopeDevice(deviceID string) func(*gorm.DB) *gorm.DB {

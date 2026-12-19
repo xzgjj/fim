@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	filepb "fim/app/file/rpc/pb"
 	"fim/app/gateway/response"
 	grouppb "fim/app/group/rpc/pb"
 	"fim/pkg/errno"
@@ -197,47 +198,42 @@ func (a *App) handleListGroupMembers(w http.ResponseWriter, r *http.Request) {
 	response.Write(w, r, map[string]any{"items": resp.Items, "hasMore": resp.HasMore}, nil)
 }
 
+//nolint:dupl // REST handlers intentionally share the decode-call-write shape.
 func (a *App) handleInviteMembers(w http.ResponseWriter, r *http.Request) {
-	a.handleGroupBodyAction(w, r, "invite")
-}
-
-func (a *App) handleApplyJoinGroup(w http.ResponseWriter, r *http.Request) {
-	a.handleGroupBodyAction(w, r, "apply")
-}
-
-// handleGroupBodyAction runs the shared path-param, body decode, RPC error and
-// response envelope pipeline for group handlers that take a JSON body.
-func (a *App) handleGroupBodyAction(w http.ResponseWriter, r *http.Request, action string) {
 	uid, gid, ok := a.groupPathCaller(w, r)
 	if !ok {
 		return
 	}
-	switch action {
-	case "invite":
-		var body inviteMembersReq
-		if !decodeBody(w, r, &body) {
-			return
-		}
-		resp, rpcErr := a.group.InviteMembers(r.Context(), &grouppb.InviteMembersReq{
-			OperatorID: uid, GroupID: gid, UserIDs: body.UserIDs,
-		})
-		if a.rpcFailed(w, r, "group.InviteMembers", rpcErr) {
-			return
-		}
-		response.Write(w, r, map[string]any{"added": resp.Added}, nil)
-	case "apply":
-		var body applyJoinReq
-		if !decodeBody(w, r, &body) {
-			return
-		}
-		resp, rpcErr := a.group.ApplyJoin(r.Context(), &grouppb.ApplyJoinReq{
-			UserID: uid, GroupID: gid, Message: body.Message,
-		})
-		if a.rpcFailed(w, r, "group.ApplyJoin", rpcErr) {
-			return
-		}
-		response.Write(w, r, map[string]any{"requestId": resp.RequestID}, nil)
+	var body inviteMembersReq
+	if !decodeBody(w, r, &body) {
+		return
 	}
+	resp, rpcErr := a.group.InviteMembers(r.Context(), &grouppb.InviteMembersReq{
+		OperatorID: uid, GroupID: gid, UserIDs: body.UserIDs,
+	})
+	if a.rpcFailed(w, r, "group.InviteMembers", rpcErr) {
+		return
+	}
+	response.Write(w, r, map[string]any{"added": resp.Added}, nil)
+}
+
+//nolint:dupl // REST handlers intentionally share the decode-call-write shape.
+func (a *App) handleApplyJoinGroup(w http.ResponseWriter, r *http.Request) {
+	uid, gid, ok := a.groupPathCaller(w, r)
+	if !ok {
+		return
+	}
+	var body applyJoinReq
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	resp, rpcErr := a.group.ApplyJoin(r.Context(), &grouppb.ApplyJoinReq{
+		UserID: uid, GroupID: gid, Message: body.Message,
+	})
+	if a.rpcFailed(w, r, "group.ApplyJoin", rpcErr) {
+		return
+	}
+	response.Write(w, r, map[string]any{"requestId": resp.RequestID}, nil)
 }
 
 func (a *App) handleListJoinRequests(w http.ResponseWriter, r *http.Request) {
@@ -393,6 +389,7 @@ func (a *App) handleMuteAll(w http.ResponseWriter, r *http.Request) {
 	response.Write(w, r, map[string]any{}, nil)
 }
 
+//nolint:dupl // REST handlers intentionally share the decode-call-write shape.
 func (a *App) handlePublishNotice(w http.ResponseWriter, r *http.Request) {
 	uid, gid, ok := a.groupPathCaller(w, r)
 	if !ok {
@@ -409,6 +406,47 @@ func (a *App) handlePublishNotice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.Write(w, r, map[string]any{"notice": resp.Notice}, nil)
+}
+
+func (a *App) handleUpdateNotice(w http.ResponseWriter, r *http.Request) {
+	uid, gid, ok := a.groupPathCaller(w, r)
+	if !ok {
+		return
+	}
+	noticeID, err := pathID(r, "noticeId")
+	if err != nil {
+		response.Write(w, r, nil, err)
+		return
+	}
+	var body publishNoticeReq
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	resp, rpcErr := a.group.UpdateNotice(r.Context(), &grouppb.UpdateNoticeReq{
+		OperatorID: uid, GroupID: gid, NoticeID: noticeID, Content: body.Content,
+	})
+	if a.rpcFailed(w, r, "group.UpdateNotice", rpcErr) {
+		return
+	}
+	response.Write(w, r, map[string]any{"notice": resp.Notice}, nil)
+}
+
+func (a *App) handleDeleteNotice(w http.ResponseWriter, r *http.Request) {
+	uid, gid, ok := a.groupPathCaller(w, r)
+	if !ok {
+		return
+	}
+	noticeID, err := pathID(r, "noticeId")
+	if err != nil {
+		response.Write(w, r, nil, err)
+		return
+	}
+	if _, rpcErr := a.group.DeleteNotice(r.Context(), &grouppb.DeleteNoticeReq{
+		OperatorID: uid, GroupID: gid, NoticeID: noticeID,
+	}); a.rpcFailed(w, r, "group.DeleteNotice", rpcErr) {
+		return
+	}
+	response.Write(w, r, map[string]any{}, nil)
 }
 
 func (a *App) handleListGroupNotices(w http.ResponseWriter, r *http.Request) {
@@ -441,4 +479,39 @@ func (a *App) handleDisbandGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.Write(w, r, map[string]any{}, nil)
+}
+
+// handleGetGroupAvatar 返回群头像的短期签名地址。
+// 只有群成员可以取：先按调用者身份读群（顺带完成成员校验），再用头像文件的
+// 上传者身份向文件服务换取签名 URL，避免为非消息引用文件开口子。
+func (a *App) handleGetGroupAvatar(w http.ResponseWriter, r *http.Request) {
+	uid, gid, ok := a.groupPathCaller(w, r)
+	if !ok {
+		return
+	}
+	group, rpcErr := a.group.GetGroup(r.Context(), &grouppb.GetGroupReq{ViewerID: uid, GroupID: gid})
+	if a.rpcFailed(w, r, "group.GetGroup", rpcErr) {
+		return
+	}
+	if group.Group == nil || group.Group.AvatarFileID <= 0 {
+		response.Write(w, r, avatarView{}, nil)
+		return
+	}
+	if a.file == nil {
+		response.Write(w, r, nil, errno.New(errno.InternalError, "文件服务未接入"))
+		return
+	}
+	meta, metaErr := a.file.GetFileMeta(r.Context(), &filepb.GetFileMetaReq{FileID: group.Group.AvatarFileID})
+	if a.rpcFailed(w, r, "file.GetFileMeta", metaErr) {
+		return
+	}
+	if meta.Meta == nil || meta.Meta.Category != 1 || meta.Meta.UploaderID <= 0 {
+		response.Write(w, r, nil, errno.New(errno.FileNotFound, ""))
+		return
+	}
+	file, fileErr := a.file.GetFile(r.Context(), &filepb.GetFileReq{UserID: meta.Meta.UploaderID, FileID: group.Group.AvatarFileID})
+	if a.rpcFailed(w, r, "file.GetFile", fileErr) {
+		return
+	}
+	response.Write(w, r, avatarView{FileID: file.FileID, URL: file.URL, ExpiresAt: file.ExpiresAt}, nil)
 }

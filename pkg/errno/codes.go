@@ -26,12 +26,18 @@ const (
 	AlreadyFriends        Code = 30006
 	FriendRequestNotFound Code = 30007
 	BlockedRelation       Code = 30008
+	// SessionAlreadyActive rejects a second login of the same account on the
+	// same device while its session is still active.
+	SessionAlreadyActive Code = 30009
 
 	ConversationNotFound  Code = 40001
 	NotConversationMember Code = 40002
 	MessageNotFound       Code = 40003
 	RecallExpired         Code = 40004
 	NotGroupConversation  Code = 40005
+	FavoriteNotFound      Code = 40006
+	EditExpired           Code = 40007
+	EditNotAllowed        Code = 40008
 
 	GroupNotFound         Code = 50001
 	NotGroupMember        Code = 50002
@@ -43,6 +49,8 @@ const (
 	OwnerCannotLeave      Code = 50008
 	CannotOperateOwner    Code = 50009
 	JoinRequestNotFound   Code = 50010
+	NoticeLimitExceeded   Code = 50011
+	NoticeNotFound        Code = 50012
 
 	FileTooLarge       Code = 60001
 	FileTypeNotAllowed Code = 60002
@@ -79,11 +87,15 @@ var definitions = []Meta{
 	{AlreadyFriends, "AlreadyFriends", "已是好友"},
 	{FriendRequestNotFound, "FriendRequestNotFound", "申请不存在或已处理"},
 	{BlockedRelation, "BlockedRelation", "已拉黑或被拉黑，无法操作"},
+	{SessionAlreadyActive, "SessionAlreadyActive", "该账号已在本设备登录，请先退出登录"},
 	{ConversationNotFound, "ConversationNotFound", "会话不存在"},
 	{NotConversationMember, "NotConversationMember", "非会话成员"},
 	{MessageNotFound, "MessageNotFound", "消息不存在"},
-	{RecallExpired, "RecallExpired", "超过撤回时间窗口或非本人消息"},
+	{RecallExpired, "RecallExpired", "超过24小时不可撤回"},
 	{NotGroupConversation, "NotGroupConversation", "非群会话，不支持该操作"},
+	{FavoriteNotFound, "FavoriteNotFound", "收藏不存在或已删除"},
+	{EditExpired, "EditExpired", "超过24小时不可编辑"},
+	{EditNotAllowed, "EditNotAllowed", "该消息不支持编辑"},
 	{GroupNotFound, "GroupNotFound", "群不存在"},
 	{NotGroupMember, "NotGroupMember", "非群成员"},
 	{GroupDisbanded, "GroupDisbanded", "群已解散或已封禁"},
@@ -94,6 +106,8 @@ var definitions = []Meta{
 	{OwnerCannotLeave, "OwnerCannotLeave", "群主不能直接退群"},
 	{CannotOperateOwner, "CannotOperateOwner", "不能操作群主"},
 	{JoinRequestNotFound, "JoinRequestNotFound", "入群申请不存在或已处理"},
+	{NoticeLimitExceeded, "NoticeLimitExceeded", "群公告最多保留 2 条，请编辑或删除旧公告"},
+	{NoticeNotFound, "NoticeNotFound", "群公告不存在或已删除"},
 	{FileTooLarge, "FileTooLarge", "文件超过大小限制"},
 	{FileTypeNotAllowed, "FileTypeNotAllowed", "文件类型不允许"},
 	{FileNotFound, "FileNotFound", "文件不存在或无访问权限"},

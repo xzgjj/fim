@@ -10,10 +10,11 @@ import (
 )
 
 // AdminSetGroupStatus bans (2) or restores (0) a group (spec5-2).
-// Admin RPCs are internal-only: caller identity/role is enforced by the
-// gateway admin endpoint and network policy, not stored on this request
-// (review P2-9, documented in docs/cli.md / README).
 func (s *Service) AdminSetGroupStatus(ctx context.Context, req *groupb.AdminSetGroupStatusReq) (*groupb.AdminSetGroupStatusResp, error) {
+	ident, err := s.admin.Authorize(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if req == nil || req.GroupID <= 0 || (req.Status != int32(model.GroupActive) && req.Status != int32(model.GroupBanned)) {
 		return nil, errno.New(errno.InvalidParam, "")
 	}
@@ -22,7 +23,7 @@ func (s *Service) AdminSetGroupStatus(ctx context.Context, req *groupb.AdminSetG
 		return nil, errno.New(errno.InvalidParam, "封禁原因过长")
 	}
 	var dto *groupb.GroupDTO
-	err := s.o.Store.Transaction(ctx, func(tx model.Store) error {
+	err = s.o.Store.Transaction(ctx, func(tx model.Store) error {
 		info, err := tx.LockGroup(ctx, uint64(req.GroupID))
 		if err != nil {
 			return s.logErr("AdminSetGroupStatus lock", err)
@@ -38,9 +39,9 @@ func (s *Service) AdminSetGroupStatus(ctx context.Context, req *groupb.AdminSetG
 		info.BanReason = reason
 		dto = s.groupDTO(info, 0, 0)
 		if newStatus == model.GroupBanned {
-			return s.emit(ctx, tx, EventBanned, info, map[string]any{"reason": reason}, nil)
+			return s.emit(ctx, tx, EventBanned, info, map[string]any{"reason": reason, "operatorId": ident.ActorID}, nil)
 		}
-		return s.emit(ctx, tx, EventUnbanned, info, map[string]any{"operatorId": int64(0)}, nil)
+		return s.emit(ctx, tx, EventUnbanned, info, map[string]any{"operatorId": ident.ActorID}, nil)
 	})
 	if err != nil {
 		return nil, s.logErr("AdminSetGroupStatus", err)
@@ -50,6 +51,9 @@ func (s *Service) AdminSetGroupStatus(ctx context.Context, req *groupb.AdminSetG
 
 // AdminListGroups lists groups with keyword/status filters.
 func (s *Service) AdminListGroups(ctx context.Context, req *groupb.AdminListGroupsReq) (*groupb.AdminListGroupsResp, error) {
+	if _, err := s.admin.Authorize(ctx); err != nil {
+		return nil, err
+	}
 	if req == nil {
 		return nil, errno.New(errno.InvalidParam, "")
 	}

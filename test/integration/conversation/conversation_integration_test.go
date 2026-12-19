@@ -202,6 +202,51 @@ func TestIntegrationHistoryAndSync(t *testing.T) {
 	mustCode(t, err, errno.InvalidParam)
 }
 
+func TestIntegrationMessageEdit(t *testing.T) {
+	fx := newServiceFixture(t, nil)
+	ctx := context.Background()
+	conv1 := createSingle(t, fx.svc, 1, 2)
+	sent := seedMessages(t, fx, conv1, 2)
+
+	convBefore, err := fx.store.GetConversation(ctx, uint64(conv1))
+	mustNoErr(t, err, "GetConversation before edit")
+	edited, err := fx.svc.EditMessage(ctx, &convpb.EditMessageReq{
+		UserID: 1, MessageID: sent[0].MessageID, Content: textBody(t, "edited"),
+	})
+	mustNoErr(t, err, "EditMessage")
+	mustTrue(t, edited.Message != nil && edited.EditedAt != 0 && string(edited.Message.Content) == `{"text":"edited"}`,
+		"edit resp=%+v", edited)
+
+	stored, err := fx.store.GetMessage(ctx, uint64(sent[0].MessageID))
+	mustNoErr(t, err, "GetMessage edited")
+	// MySQL JSON columns return canonical text with spaces, so compare semantically.
+	var storedBody struct {
+		Text string `json:"text"`
+	}
+	mustNoErr(t, json.Unmarshal(stored.Content, &storedBody), "decode stored edited content")
+	mustTrue(t, stored.EditedAt != nil && storedBody.Text == "edited", "stored=%+v", stored)
+	fetched, err := fx.svc.GetMessage(ctx, &convpb.GetMessageReq{UserID: 2, MessageID: sent[0].MessageID})
+	mustNoErr(t, err, "GetMessage DTO")
+	mustTrue(t, fetched.Message.EditedAt == edited.EditedAt, "DTO editedAt=%d want %d", fetched.Message.EditedAt, edited.EditedAt)
+
+	convAfter, err := fx.store.GetConversation(ctx, uint64(conv1))
+	mustNoErr(t, err, "GetConversation after edit")
+	mustTrue(t, convAfter.LastSeq == convBefore.LastSeq && convAfter.LastMessageID == convBefore.LastMessageID,
+		"edit changed tail: before=%+v after=%+v", convBefore, convAfter)
+	mustTrue(t, countOutbox(t, fx, logic.TopicIMEvent, conv1) == 1, "edit outbox count")
+
+	_, err = fx.svc.EditMessage(ctx, &convpb.EditMessageReq{
+		UserID: 2, MessageID: sent[0].MessageID, Content: textBody(t, "hijack"),
+	})
+	mustCode(t, err, errno.EditNotAllowed)
+
+	fx.clock.advance(3 * time.Minute)
+	_, err = fx.svc.EditMessage(ctx, &convpb.EditMessageReq{
+		UserID: 1, MessageID: sent[1].MessageID, Content: textBody(t, "late"),
+	})
+	mustCode(t, err, errno.EditExpired)
+}
+
 func TestIntegrationReplyRecallAndRead(t *testing.T) {
 	fx := newServiceFixture(t, nil)
 	ctx := context.Background()
@@ -233,6 +278,7 @@ func TestIntegrationReplyRecallAndRead(t *testing.T) {
 	mustNoErr(t, err, "GetMessage original")
 	mustTrue(t, orig.Status == model.MessageRecalled, "original status=%d", orig.Status)
 	mustTrue(t, orig.RecalledAt != nil, "original recalled_at missing")
+	mustTrue(t, string(orig.Content) == model.RecalledContentJSON, "recalled content=%q want placeholder", string(orig.Content))
 	conv, err := fx.store.GetConversation(ctx, uint64(conv1))
 	mustNoErr(t, err, "GetConversation tail")
 	mustTrue(t, conv.LastSeq == 6, "tail seq=%d want 6", conv.LastSeq)

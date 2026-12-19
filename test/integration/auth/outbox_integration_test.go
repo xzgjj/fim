@@ -63,15 +63,11 @@ func TestOutboxRelayFailureAndCancel(t *testing.T) {
 	}
 	bad := &outboxSender{fail: true}
 	clock := time.Now()
-	badRelayer := &outbox.Relayer{
-		DB: db, Sender: bad, BatchSize: 10, MaxRetry: 2,
-		Now: func() time.Time { return clock },
-	}
+	badRelayer := &outbox.Relayer{DB: db, Sender: bad, BatchSize: 10, MaxRetry: 2, Now: func() time.Time { return clock }}
 	for i := 0; i < 2; i++ {
 		if n, err := badRelayer.RelayOnce(ctx); err != nil || n != 0 {
 			t.Fatalf("failing relay %d n=%d err=%v", i, n, err)
 		}
-		// Advance past the retry backoff so the exhausted row becomes failed.
 		clock = clock.Add(time.Hour)
 	}
 	var failed int64

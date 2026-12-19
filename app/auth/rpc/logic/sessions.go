@@ -5,11 +5,115 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
+	"strings"
+	"time"
 
 	"fim/app/auth/rpc/model"
 	authpb "fim/app/auth/rpc/pb"
 	"fim/pkg/errno"
 )
+
+// browserFingerprint reduces a UA or friendly device label to an OS/browser
+// family so the same physical browser does not accumulate one row per origin
+// or browser version. Custom device names are kept distinct by normalizeDeviceKey.
+func browserFingerprint(lowerUA string) string {
+	osName := "other"
+	switch {
+	case strings.Contains(lowerUA, "windows"):
+		osName = "windows"
+	case strings.Contains(lowerUA, "android"):
+		osName = "android"
+	case strings.Contains(lowerUA, "iphone") || strings.Contains(lowerUA, "ipad"):
+		osName = "ios"
+	case strings.Contains(lowerUA, "mac os x") || strings.Contains(lowerUA, "macintosh"):
+		osName = "macos"
+	case strings.Contains(lowerUA, "linux"):
+		osName = "linux"
+	}
+	browser := "browser"
+	switch {
+	case strings.Contains(lowerUA, "edg/"):
+		browser = "edge"
+	case strings.Contains(lowerUA, "firefox/"):
+		browser = "firefox"
+	case strings.Contains(lowerUA, "chrome/") || strings.Contains(lowerUA, "crios/"):
+		browser = "chrome"
+	case strings.Contains(lowerUA, "safari/"):
+		browser = "safari"
+	}
+	return osName + ":" + browser
+}
+
+// browserFamilyOf recognizes both raw user agents and the frontend's stable
+// "Windows · Chrome" labels, returning the same OS/browser key for both.
+func browserFamilyOf(name string) (string, bool) {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	if strings.Contains(lower, "mozilla/") {
+		return browserFingerprint(lower), true
+	}
+	fields := strings.Fields(strings.ReplaceAll(lower, "·", " "))
+	if len(fields) < 2 {
+		return "", false
+	}
+	osKeys := map[string]string{"windows": "windows", "android": "android", "ios": "ios", "macos": "macos", "linux": "linux", "web": "other"}
+	browserKeys := map[string]string{"edge": "edge", "firefox": "firefox", "chrome": "chrome", "safari": "safari", "browser": "browser"}
+	osName, osOK := osKeys[fields[0]]
+	browser, browserOK := browserKeys[fields[1]]
+	if !osOK || !browserOK {
+		return "", false
+	}
+	return osName + ":" + browser, true
+}
+
+func normalizeDeviceKey(deviceID, deviceName string) string {
+	name := strings.TrimSpace(deviceName)
+	if name == "" {
+		return "id:" + deviceID
+	}
+	if family, ok := browserFamilyOf(name); ok {
+		return "ua:" + family
+	}
+	return "name:" + strings.Join(strings.Fields(strings.ToLower(name)), " ")
+}
+
+func displayDeviceName(deviceName string) string {
+	trimmed := strings.TrimSpace(deviceName)
+	family, ok := browserFamilyOf(trimmed)
+	if !ok {
+		return trimmed
+	}
+	parts := strings.SplitN(family, ":", 2)
+	osLabels := map[string]string{"windows": "Windows", "android": "Android", "ios": "iOS", "macos": "macOS", "linux": "Linux", "other": "Web"}
+	browserLabels := map[string]string{"edge": "Edge", "firefox": "Firefox", "chrome": "Chrome", "safari": "Safari", "browser": "Browser"}
+	return osLabels[parts[0]] + " · " + browserLabels[parts[1]]
+}
+
+// supersedeDuplicateSessions keeps one active record per user + device family:
+// logging in from another origin/version of the same browser revokes older rows.
+func (s *Service) supersedeDuplicateSessions(ctx context.Context, userID uint64, deviceID, deviceName string, now time.Time) error {
+	active, err := s.opts.Store.ListActiveSessions(ctx, userID, now)
+	if err != nil {
+		return err
+	}
+	targetKey := normalizeDeviceKey(deviceID, deviceName)
+	for i := range active {
+		sess := active[i]
+		if sess.DeviceID == deviceID || normalizeDeviceKey(sess.DeviceID, sess.DeviceName) != targetKey {
+			continue
+		}
+		ev := s.newEvent(ctx, EventTypeSessionRevoked, userKey(userID), map[string]any{
+			"userId": userID, "deviceId": sess.DeviceID, "reason": "dedupe",
+		})
+		ids, err := s.opts.Store.RevokeSessionsWithEvent(ctx, userID, sess.DeviceID, now, ev)
+		if err != nil {
+			return err
+		}
+		if err := s.deleteSessions(ctx, ids); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // Logout marks the caller's device session as logged out, writes user.logout
 // and deletes the Redis session markers. It is idempotent for the device.
@@ -32,21 +136,60 @@ func (s *Service) Logout(ctx context.Context, req *authpb.LogoutReq) (*authpb.Lo
 	return &authpb.LogoutResp{}, nil
 }
 
-// ListSessions lists active, unexpired sessions of the user.
+// ListSessions lists active, unexpired sessions of the user, collapsing
+// duplicate records of the same device family and keeping the current session
+// (or the most recently active one) as the representative.
 func (s *Service) ListSessions(ctx context.Context, req *authpb.ListSessionsReq) (*authpb.ListSessionsResp, error) {
 	if req == nil || req.UserID <= 0 {
 		return nil, errno.New(errno.InvalidParam, "")
 	}
-	sessions, err := s.opts.Store.ListActiveSessions(ctx, uint64(req.UserID), s.now())
+	now := s.now()
+	sessions, err := s.opts.Store.ListActiveSessions(ctx, uint64(req.UserID), now)
 	if err != nil {
 		return nil, err
 	}
-	items := make([]authpb.SessionItem, 0, len(sessions))
+	type sessionGroup struct {
+		keep  model.Session
+		extra []model.Session
+	}
+	order := make([]string, 0, len(sessions))
+	groups := make(map[string]*sessionGroup, len(sessions))
 	for i := range sessions {
 		sess := sessions[i]
+		key := normalizeDeviceKey(sess.DeviceID, sess.DeviceName)
+		group, ok := groups[key]
+		if !ok {
+			groups[key] = &sessionGroup{keep: sess}
+			order = append(order, key)
+			continue
+		}
+		if sess.DeviceID == req.CurrentDeviceID && group.keep.DeviceID != req.CurrentDeviceID {
+			group.extra = append(group.extra, group.keep)
+			group.keep = sess
+			continue
+		}
+		group.extra = append(group.extra, sess)
+	}
+	items := make([]authpb.SessionItem, 0, len(order))
+	for _, key := range order {
+		group := groups[key]
+		for _, dup := range group.extra {
+			ev := s.newEvent(ctx, EventTypeSessionRevoked, userKey(uint64(req.UserID)), map[string]any{
+				"userId": req.UserID, "deviceId": dup.DeviceID, "reason": "dedupe",
+			})
+			ids, revokeErr := s.opts.Store.RevokeSessionsWithEvent(ctx, uint64(req.UserID), dup.DeviceID, now, ev)
+			if revokeErr != nil {
+				s.opts.Logger.Warn("session dedupe revoke failed", slog.Any("error", revokeErr))
+				continue
+			}
+			if delErr := s.deleteSessions(ctx, ids); delErr != nil {
+				s.opts.Logger.Warn("session dedupe cache delete failed", slog.Any("error", delErr))
+			}
+		}
+		sess := group.keep
 		items = append(items, authpb.SessionItem{
 			DeviceID:     sess.DeviceID,
-			DeviceName:   sess.DeviceName,
+			DeviceName:   displayDeviceName(sess.DeviceName),
 			IP:           sess.IP,
 			LastActiveAt: sess.LastActiveAt.UnixMilli(),
 			Current:      sess.DeviceID == req.CurrentDeviceID,

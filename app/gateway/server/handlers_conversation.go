@@ -185,18 +185,29 @@ func (a *App) handleSendMessageREST(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
+	content, gerr := a.guardContent(r.Context(), c.userID, req.MsgType, req.Content)
+	if gerr != nil {
+		response.Write(w, r, nil, gerr)
+		return
+	}
 	ack, rpcErr := a.conv.SendMessage(r.Context(), &convpb.SendMessageReq{
 		ConversationID: convID, SenderID: c.userID, DeviceID: c.deviceID,
-		ClientMsgID: req.ClientMsgID, MsgType: req.MsgType, Content: req.Content, ReplyToID: req.ReplyToID,
+		ClientMsgID: req.ClientMsgID, MsgType: req.MsgType, Content: content, ReplyToID: req.ReplyToID,
 	})
 	if a.rpcFailed(w, r, "conversation.SendMessage", rpcErr) {
 		return
 	}
+	a.respondSendAck(w, r, c.userID, ack)
+}
+
+// respondSendAck writes the sent message, re-reading it when an RPC ack only
+// carries MessageID. Shared by normal send and single-message forward.
+func (a *App) respondSendAck(w http.ResponseWriter, r *http.Request, callerUserID int64, ack *convpb.SendMessageResp) {
 	if ack.Message != nil {
 		response.Write(w, r, ack.Message, nil)
 		return
 	}
-	msgResp, rpcErr := a.conv.GetMessage(r.Context(), &convpb.GetMessageReq{UserID: c.userID, MessageID: ack.MessageID})
+	msgResp, rpcErr := a.conv.GetMessage(r.Context(), &convpb.GetMessageReq{UserID: callerUserID, MessageID: ack.MessageID})
 	if a.rpcFailed(w, r, "conversation.GetMessage", rpcErr) {
 		return
 	}
@@ -267,6 +278,36 @@ func (a *App) handleRecallMessageREST(w http.ResponseWriter, r *http.Request) {
 	response.Write(w, r, map[string]int64{"messageId": resp.MessageID, "recalledAt": resp.RecalledAt}, nil)
 }
 
+type editMessageReq struct {
+	Content json.RawMessage `json:"content"`
+}
+
+func (a *App) handleEditMessageREST(w http.ResponseWriter, r *http.Request) {
+	c, msgID, ok := a.convCallerID(w, r)
+	if !ok {
+		return
+	}
+	var req editMessageReq
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	resp, rpcErr := a.conv.EditMessage(r.Context(), &convpb.EditMessageReq{
+		UserID: c.userID, MessageID: msgID, Content: req.Content,
+	})
+	if a.rpcFailed(w, r, "conversation.EditMessage", rpcErr) {
+		return
+	}
+	if resp.Message != nil {
+		response.Write(w, r, resp.Message, nil)
+		return
+	}
+	msgResp, rpcErr := a.conv.GetMessage(r.Context(), &convpb.GetMessageReq{UserID: c.userID, MessageID: msgID})
+	if a.rpcFailed(w, r, "conversation.GetMessage", rpcErr) {
+		return
+	}
+	response.Write(w, r, msgResp.Message, nil)
+}
+
 func (a *App) handleGetMessageREST(w http.ResponseWriter, r *http.Request) {
 	c, msgID, ok := a.convCallerID(w, r)
 	if !ok {
@@ -288,6 +329,12 @@ func (a *App) handleGetPresence(w http.ResponseWriter, r *http.Request) {
 	targetID, err := pathID(r, "id")
 	if err != nil {
 		response.Write(w, r, nil, err)
+		return
+	}
+	if targetID != caller.UserID {
+		// Other users' online status is hidden by product policy: never query
+		// presence or expose online / lastActiveAt to peers.
+		response.Write(w, r, PresenceState{UserID: targetID, Hidden: true}, nil)
 		return
 	}
 	if a.presence == nil {

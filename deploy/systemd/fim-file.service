@@ -1,0 +1,18 @@
+[Unit]
+Description=FIM File gRPC Service
+After=network-online.target fim-mysql.service fim-redis.service fim-etcd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/mnt/d/go_project/fim
+Environment=FIM_CONFIG=/etc/fim/file.yaml
+EnvironmentFile=-/etc/fim/file.env
+ExecStart=/mnt/d/go_project/fim/build/bin/fim-file
+Restart=on-failure
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

@@ -99,7 +99,7 @@ func TestSendMessageSuccessAndIdempotent(t *testing.T) {
 	require(t, st.convs[10].LastSeq == 1 && st.convs[10].LastMessageID == uint64(resp.MessageID), "tail not updated: %+v", st.convs[10])
 	require(t, len(st.events) == 1 && st.events[0].Topic == logic.TopicIMMessage && st.events[0].EventType == "message.created", "outbox event missing: %+v", st.events)
 	payload, ok := st.events[0].Payload.(logic.MessageEventPayload)
-	require(t, ok && payload.Message.Seq == 1 && len(payload.MemberIDs) == 2 && payload.Conversation.LastSeq == 1, "bad payload: %#v", st.events[0].Payload)
+	require(t, ok && payload.Message.Seq == 1 && len(payload.MemberIDs) == 2 && payload.Conversation.LastSeq == 1 && payload.Conversation.GroupID == 0, "bad payload: %#v", st.events[0].Payload)
 	require(t, len(cache.deleted) == 1 && cache.deleted[0] == 10, "cache not invalidated: %v", cache.deleted)
 	dup, err := svc.SendMessage(ctx, req)
 	noErr(t, err, "duplicate send")
@@ -157,6 +157,13 @@ func TestSendMessageBlockedAndGroupPermissions(t *testing.T) {
 	if err := svcGroupSend(svc, 20, 1, "g3"); err != nil {
 		t.Fatalf("group send should succeed: %v", err)
 	}
+	var groupPayload logic.MessageEventPayload
+	for _, ev := range st.events {
+		if p, ok := ev.Payload.(logic.MessageEventPayload); ok && p.ConversationID == 20 {
+			groupPayload = p
+		}
+	}
+	require(t, groupPayload.Conversation.ID == 20 && groupPayload.Conversation.GroupID == 77, "group event must carry groupId: %+v", groupPayload.Conversation)
 	if groups.calls != 4 {
 		t.Fatalf("group permission calls=%d want 4", groups.calls)
 	}
@@ -270,6 +277,7 @@ func TestRecallMessage(t *testing.T) {
 	require(t, resp.MessageID == sent.MessageID && resp.ConversationID == 10 && resp.OperatorID == 1 && resp.RecalledAt != 0, "unexpected recall resp %+v", resp)
 	orig, _ := st.GetMessage(ctx, uint64(sent.MessageID))
 	require(t, orig.Status == model.MessageRecalled && orig.RecalledAt != nil, "original not marked recalled: %+v", orig)
+	require(t, string(orig.Content) == model.RecalledContentJSON, "recalled content=%q want placeholder", string(orig.Content))
 	tip, err := svc.GetMessage(ctx, &convpb.GetMessageReq{UserID: 2, MessageID: int64(st.convs[10].LastMessageID)})
 	noErr(t, err, "tip missing")
 	require(t, tip.Message.MsgType == 6 && tip.Message.Seq == 2, "bad tip: %+v", tip.Message)
@@ -279,13 +287,43 @@ func TestRecallMessage(t *testing.T) {
 	again, err := svc.RecallMessage(ctx, &convpb.RecallMessageReq{UserID: 1, MessageID: sent.MessageID})
 	require(t, err == nil && again.RecalledAt == resp.RecalledAt, "idempotent recall resp=%+v err=%v", again, err)
 	require(t, len(st.msgs) == tipsBefore, "idempotent recall inserted extra message")
+	st.convs[10].Status = model.ConversationDissolved
+	afterDissolve, err := svc.RecallMessage(ctx, &convpb.RecallMessageReq{UserID: 1, MessageID: sent.MessageID})
+	require(t, err == nil && afterDissolve.RecalledAt == resp.RecalledAt, "dissolved idempotent recall resp=%+v err=%v", afterDissolve, err)
+	wantCode(t, recallErr(svc, 2, sent.MessageID), errno.RecallExpired)
+}
+
+func TestRecallWindow24HoursAndExpiredMessage(t *testing.T) {
+	svc, st, _, clock := newService(t, func(o *logic.Options) {
+		o.Limits.RecallWindow = 24 * time.Hour
+	})
+	seedSingle(st, 10, 1, 2, 0, clock.Now())
+	first, err := svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 10, SenderID: 1, ClientMsgID: "r24-1", MsgType: 1, Content: textContent("first")})
+	noErr(t, err, "send first")
+	clock.t = clock.t.Add(24 * time.Hour)
+	if _, err := svc.RecallMessage(ctx, &convpb.RecallMessageReq{UserID: 1, MessageID: first.MessageID}); err != nil {
+		t.Fatalf("recall exactly at 24h should succeed: %v", err)
+	}
+
+	second, err := svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 10, SenderID: 1, ClientMsgID: "r24-2", MsgType: 1, Content: textContent("second")})
+	noErr(t, err, "send second")
+	clock.t = clock.t.Add(24*time.Hour + time.Millisecond)
+	expired := recallErr(svc, 1, second.MessageID)
+	wantCode(t, expired, errno.RecallExpired)
+	if got := errno.FromError(expired).Msg; got != "超过24小时不可撤回" {
+		t.Fatalf("expired recall message=%q want 超过24小时不可撤回", got)
+	}
+	orig, _ := st.GetMessage(ctx, uint64(second.MessageID))
+	if orig.Status != model.MessageNormal {
+		t.Fatalf("expired recall must keep message normal, status=%d", orig.Status)
+	}
 }
 
 func TestMarkReadClampAndMonotonic(t *testing.T) {
 	svc, st, _, clock := newService(t, nil)
 	seedSingle(st, 10, 1, 2, 5, clock.Now())
 	st.members[memberKey2(10, 1)].ReadSeq = 1
-	seedSingle(st, 11, 1, 3, 0, clock.Now())
+	seedSingle(st, 11, 1, 2, 0, clock.Now())
 
 	resp, err := svc.MarkRead(ctx, &convpb.MarkReadReq{UserID: 1, ConversationID: 10, ReadSeq: 99})
 	if err != nil || resp.ReadSeq != 5 {
@@ -450,4 +488,25 @@ func TestListConversationsCreateSingleAndPeer(t *testing.T) {
 	svcBlocked, _, _, _ := newService(t, func(o *logic.Options) { o.Blocks = blockedBlocks })
 	_, err = svcBlocked.CreateSingleConversation(ctx, &convpb.CreateSingleConversationReq{UserID: 5, PeerUserID: 1})
 	wantCode(t, err, errno.BlockedRelation)
+}
+
+func TestClientMsgIDScopedToConversationAndTrimmed(t *testing.T) {
+	svc, st, _, clock := newService(t, nil)
+	seedSingle(st, 10, 1, 2, 0, clock.Now())
+	seedSingle(st, 11, 1, 2, 0, clock.Now())
+	r1, err := svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 10, SenderID: 1, ClientMsgID: "same", MsgType: 1, Content: textContent("a")})
+	noErr(t, err, "send conv 10")
+	r2, err := svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 11, SenderID: 1, ClientMsgID: "same", MsgType: 1, Content: textContent("b")})
+	noErr(t, err, "same clientMsgId in another conversation must not collide")
+	ckTrue(t, r2.MessageID != r1.MessageID, "cross-conversation reused message id: %d", r1.MessageID)
+	replay, err := svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 10, SenderID: 1, ClientMsgID: "same", MsgType: 1, Content: textContent("a")})
+	noErr(t, err, "replay in same conversation")
+	ckTrue(t, replay.MessageID == r1.MessageID, "replay id=%d want %d", replay.MessageID, r1.MessageID)
+	_, err = svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 10, SenderID: 1, ClientMsgID: "   ", MsgType: 1, Content: textContent("x")})
+	wantCode(t, err, errno.InvalidParam)
+	trimmed, err := svc.SendMessage(ctx, &convpb.SendMessageReq{ConversationID: 10, SenderID: 1, ClientMsgID: " t1 ", MsgType: 1, Content: textContent("x")})
+	noErr(t, err, "send trimmed id")
+	msg, err := st.FindByClientMsgID(ctx, 10, 1, "t1")
+	noErr(t, err, "find trimmed id")
+	ckTrue(t, msg.ID == uint64(trimmed.MessageID), "trimmed stored id=%d want %d", msg.ID, trimmed.MessageID)
 }

@@ -36,7 +36,8 @@ func (s *Service) CreateGroupConversation(ctx context.Context, req *pb.CreateGro
 	now := s.o.Now()
 	conv := &model.Conversation{
 		ID: uint64(s.o.IDs()), Type: model.TypeGroup, UniqueKey: groupUniqueKey(req.GroupID),
-		GroupID: uint64(req.GroupID), Status: model.ConversationNormal, CreatedAt: now, UpdatedAt: now,
+		GroupID: uint64(req.GroupID), LastMessageAt: now,
+		Status: model.ConversationNormal, CreatedAt: now, UpdatedAt: now,
 	}
 	seen := make(map[int64]bool, len(req.MemberIDs))
 	members := make([]*model.ConversationMember, 0, len(req.MemberIDs))
@@ -47,7 +48,7 @@ func (s *Service) CreateGroupConversation(ctx context.Context, req *pb.CreateGro
 		seen[uid] = true
 		members = append(members, &model.ConversationMember{
 			ID: uint64(s.o.IDs()), UserID: uint64(uid), Status: model.MemberActive,
-			JoinedAt: now, UpdatedAt: now,
+			LastMessageAt: now, JoinedAt: now, UpdatedAt: now,
 		})
 	}
 	if len(members) == 0 {

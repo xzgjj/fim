@@ -2,6 +2,12 @@ import { http } from "./http";
 import type { PresenceState, UserDTO } from "@/types";
 import type { PublicUserDTO } from "@/types/social";
 
+export interface AvatarAccess {
+  fileId: number;
+  url: string;
+  expiresAt: number;
+}
+
 export interface UpdateMePayload {
   nickname?: string;
   signature?: string;
@@ -26,5 +32,8 @@ export const userApi = {
   },
   presence(userId: number): Promise<PresenceState> {
     return http.get<PresenceState>(`/users/${userId}/presence`);
+  },
+  avatar(userId: number): Promise<AvatarAccess> {
+    return http.get<AvatarAccess>(`/users/${userId}/avatar`);
   }
 };

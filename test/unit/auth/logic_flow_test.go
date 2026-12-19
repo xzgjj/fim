@@ -54,6 +54,11 @@ func TestLoginDependencyFailures(t *testing.T) {
 	if _, err := h.svc.Register(t.Context(), &authpb.RegisterReq{Account: "alice_01", Password: "pass1234", Nickname: "a"}); err != nil {
 		t.Fatal(err)
 	}
+	h.store.SetError("ListActiveSessions", fakes.ErrBoom)
+	if _, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "d"}); errcode(err) != 80001 {
+		t.Fatalf("session list error code=%d", errcode(err))
+	}
+	h.store.SetError("ListActiveSessions", nil)
 	h.store.SetError("CreateSessionWithEvent", fakes.ErrBoom)
 	if _, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "d"}); errcode(err) != 80001 {
 		t.Fatalf("session create error code=%d", errcode(err))
@@ -64,6 +69,34 @@ func TestLoginDependencyFailures(t *testing.T) {
 	resp, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "d"})
 	if err != nil || resp.User != nil || resp.AccessToken == "" {
 		t.Fatalf("cache/profile failure must not fail login: resp=%+v err=%v", resp, err)
+	}
+}
+
+func TestLoginRejectsDuplicateOnSameDevice(t *testing.T) {
+	h := newHarness(t)
+	reg, _ := h.registerAndLogin(t, "alice_01", "dev-a")
+	// 同账号同设备第二次登录必须被拒绝（30009），且不产生新会话。
+	if _, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "dev-a"}); errcode(err) != 30009 {
+		t.Fatalf("duplicate device login code=%d want 30009", errcode(err))
+	}
+	if active, _ := h.store.ListActiveSessions(t.Context(), uint64(reg.UserID), *h.now); len(active) != 1 {
+		t.Fatalf("active sessions=%d want 1", len(active))
+	}
+	// 另一台设备允许同时在线（多端登录）。
+	if _, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "dev-b"}); err != nil {
+		t.Fatalf("second device login: %v", err)
+	}
+	// 退出登录后本设备可再次登录。
+	if _, err := h.svc.Logout(t.Context(), &authpb.LogoutReq{UserID: reg.UserID, DeviceID: "dev-a"}); err != nil {
+		t.Fatalf("logout: %v", err)
+	}
+	if _, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "dev-a"}); err != nil {
+		t.Fatalf("re-login after logout: %v", err)
+	}
+	// 会话过期后同设备也允许重新登录。
+	*h.now = h.now.Add(25 * time.Hour)
+	if _, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "dev-a"}); err != nil {
+		t.Fatalf("re-login after expiry: %v", err)
 	}
 }
 
@@ -185,6 +218,78 @@ func TestListSessions(t *testing.T) {
 	}
 	if _, err := h.svc.ListSessions(t.Context(), &authpb.ListSessionsReq{}); errcode(err) != 10001 {
 		t.Fatalf("list invalid code=%d", errcode(err))
+	}
+}
+
+func TestLoginSupersedesSameBrowserFamilySession(t *testing.T) {
+	h := newHarness(t)
+	ua := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36"
+	if _, err := h.svc.Register(t.Context(), &authpb.RegisterReq{Account: "alice_01", Password: "pass1234", Nickname: "A"}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "dev-old", DeviceName: ua})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 新版前端发送稳定标签“Windows · Chrome”，必须与历史原始 UA 归为同一设备族。
+	current, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "dev-new", DeviceName: "Windows · Chrome"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	active, _ := h.store.ListActiveSessions(t.Context(), uint64(current.User.UserID), *h.now)
+	if len(active) != 1 || active[0].DeviceID != "dev-new" {
+		t.Fatalf("same browser family must keep one session: %+v", active)
+	}
+	if _, err := h.svc.Refresh(t.Context(), &authpb.RefreshReq{RefreshToken: old.RefreshToken, DeviceID: "dev-old"}); errcode(err) != 20002 {
+		t.Fatalf("superseded session refresh code=%d want 20002", errcode(err))
+	}
+	// A distinct custom device label remains an independent multi-device session.
+	if _, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "dev-pad", DeviceName: "pad"}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := h.svc.ListSessions(t.Context(), &authpb.ListSessionsReq{UserID: current.User.UserID, CurrentDeviceID: "dev-new"})
+	if err != nil || len(list.Items) != 2 {
+		t.Fatalf("list=%+v err=%v", list, err)
+	}
+	for _, item := range list.Items {
+		if item.DeviceID == "dev-new" && (item.DeviceName != "Windows · Chrome" || !item.Current) {
+			t.Fatalf("browser session should use friendly label: %+v", item)
+		}
+	}
+}
+
+func TestListSessionsCollapsesLegacyDuplicates(t *testing.T) {
+	h := newHarness(t)
+	reg, _ := h.registerAndLogin(t, "alice_01", "dev-a")
+	ua := "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36"
+	now := *h.now
+	h.store.Sessions[9001] = &model.Session{
+		ID: 9001, UserID: uint64(reg.UserID), DeviceID: "legacy-a", DeviceName: ua,
+		Status: model.SessionStatusActive, ExpiresAt: now.Add(time.Hour), LastActiveAt: now, CreatedAt: now, UpdatedAt: now,
+	}
+	h.store.Sessions[9002] = &model.Session{
+		ID: 9002, UserID: uint64(reg.UserID), DeviceID: "legacy-b", DeviceName: "Windows · Chrome",
+		Status: model.SessionStatusActive, ExpiresAt: now.Add(time.Hour), LastActiveAt: now.Add(-time.Minute), CreatedAt: now, UpdatedAt: now,
+	}
+	list, err := h.svc.ListSessions(t.Context(), &authpb.ListSessionsReq{UserID: reg.UserID, CurrentDeviceID: "legacy-b"})
+	if err != nil || len(list.Items) != 2 {
+		t.Fatalf("list=%+v err=%v", list, err)
+	}
+	var legacy *authpb.SessionItem
+	for i := range list.Items {
+		if list.Items[i].DeviceID == "legacy-a" || list.Items[i].DeviceID == "legacy-b" {
+			legacy = &list.Items[i]
+		}
+	}
+	if legacy == nil || legacy.DeviceID != "legacy-b" || !legacy.Current || legacy.DeviceName != "Windows · Chrome" {
+		t.Fatalf("legacy duplicate should keep current session: %+v", legacy)
+	}
+	if _, ok := h.store.Sessions[9001]; !ok || h.store.Sessions[9001].Status != model.SessionStatusRevoked {
+		t.Fatalf("older duplicate should be revoked: %+v", h.store.Sessions[9001])
+	}
+	active, _ := h.store.ListActiveSessions(t.Context(), uint64(reg.UserID), now)
+	if len(active) != 2 { // dev-a (empty deviceName) + legacy-b
+		t.Fatalf("active sessions=%d want 2: %+v", len(active), active)
 	}
 }
 

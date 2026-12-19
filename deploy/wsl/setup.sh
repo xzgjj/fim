@@ -60,21 +60,27 @@ install_kafka_and_minio() {
   rm -rf "${tmp}"
 }
 
+render_unit_file() {
+  local unit="$1"
+  sed -e "s|@FIM_ROOT@|${REPO_ROOT}|g" -e "s|@FIM_ETC@|${ETC_DIR}|g" \
+    "${REPO_ROOT}/deploy/systemd/${unit}" > "/etc/systemd/system/${unit}"
+}
+
 render_systemd_units() {
   log "rendering systemd units into /etc/systemd/system"
   mkdir -p "${ETC_DIR}/keys"
-  local unit
+  local name
   local units
   if [[ "${GROUP}" == "core" ]]; then
-    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-gateway)
+    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-file fim-gateway)
   else
-    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-gateway fim-kafka fim-minio fim-coturn)
+    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-file fim-gateway fim-kafka fim-minio fim-coturn)
   fi
   for name in "${units[@]}"; do
-    unit="${REPO_ROOT}/deploy/systemd/${name}.service"
-    sed -e "s|@FIM_ROOT@|${REPO_ROOT}|g" -e "s|@FIM_ETC@|${ETC_DIR}|g" \
-      "${unit}" > "/etc/systemd/system/${name}.service"
+    render_unit_file "${name}.service"
   done
+  render_unit_file fim-reconcile.service
+  render_unit_file fim-reconcile.timer
   systemctl daemon-reload
 }
 
@@ -86,6 +92,7 @@ write_configs() {
   cp "${REPO_ROOT}/configs/user.yaml" "${ETC_DIR}/user.yaml"
   cp "${REPO_ROOT}/configs/conversation.yaml" "${ETC_DIR}/conversation.yaml"
   cp "${REPO_ROOT}/configs/group.yaml" "${ETC_DIR}/group.yaml"
+  cp "${REPO_ROOT}/configs/file.yaml" "${ETC_DIR}/file.yaml"
 
   # JWT RS256 keypair for WSL local environment
   if [[ ! -f "${ETC_DIR}/keys/jwt_private.pem" ]]; then
@@ -103,19 +110,46 @@ write_configs() {
   fi
 
   umask 077
+  local tls_suffix=""
+  if [[ "${FIM_DB_REQUIRE_TLS:-0}" == "1" ]]; then
+    tls_suffix="&tls=preferred"
+  fi
+  local auth_pw user_pw conv_pw group_pw file_pw admin_token
+  auth_pw="${FIM_AUTH_DB_PASSWORD:-${FIM_DB_PASSWORD}-auth}"
+  user_pw="${FIM_USER_DB_PASSWORD:-${FIM_DB_PASSWORD}-user}"
+  conv_pw="${FIM_CONVERSATION_DB_PASSWORD:-${FIM_DB_PASSWORD}-conversation}"
+  group_pw="${FIM_GROUP_DB_PASSWORD:-${FIM_DB_PASSWORD}-group}"
+  file_pw="${FIM_FILE_DB_PASSWORD:-${FIM_DB_PASSWORD}-file}"
+  admin_token="${FIM_ADMIN_TOKEN:-fim-admin-${FIM_DB_PASSWORD}}"
   cat > "${ETC_DIR}/auth.env" <<EOF
-FIM_DB_DSN=fim:${FIM_DB_PASSWORD}@tcp(127.0.0.1:3306)/fim_auth?charset=utf8mb4&parseTime=True&loc=Local
+FIM_DB_DSN=fim_auth:${auth_pw}@tcp(127.0.0.1:3306)/fim_auth?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
+FIM_KAFKA_BROKERS=127.0.0.1:9092
 EOF
   cat > "${ETC_DIR}/user.env" <<EOF
-FIM_DB_DSN=fim:${FIM_DB_PASSWORD}@tcp(127.0.0.1:3306)/fim_user?charset=utf8mb4&parseTime=True&loc=Local
+FIM_DB_DSN=fim_user:${user_pw}@tcp(127.0.0.1:3306)/fim_user?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
+FIM_ADMIN_TOKEN=${admin_token}
 EOF
   cat > "${ETC_DIR}/group.env" <<EOF
-FIM_GROUP_DB_DSN=fim:${FIM_DB_PASSWORD}@tcp(127.0.0.1:3306)/fim_group?charset=utf8mb4&parseTime=True&loc=Local
+FIM_GROUP_DB_DSN=fim_group:${group_pw}@tcp(127.0.0.1:3306)/fim_group?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
 FIM_KAFKA_BROKERS=127.0.0.1:9092
+FIM_ADMIN_TOKEN=${admin_token}
 EOF
   cat > "${ETC_DIR}/conversation.env" <<EOF
-FIM_DB_DSN=fim:${FIM_DB_PASSWORD}@tcp(127.0.0.1:3306)/fim_conversation?charset=utf8mb4&parseTime=True&loc=Local
+FIM_DB_DSN=fim_conversation:${conv_pw}@tcp(127.0.0.1:3306)/fim_conversation?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
 FIM_KAFKA_BROKERS=127.0.0.1:9092
+EOF
+  cat > "${ETC_DIR}/file.env" <<EOF
+FIM_FILE_DB_DSN=fim_file:${file_pw}@tcp(127.0.0.1:3306)/fim_file?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
+FIM_KAFKA_BROKERS=127.0.0.1:9092
+FIM_OSS_ENDPOINT=127.0.0.1:9000
+FIM_OSS_ACCESS_KEY=${MINIO_ROOT_USER}
+FIM_OSS_SECRET_KEY=${MINIO_ROOT_PASSWORD}
+EOF
+  cat > "${ETC_DIR}/reconcile.env" <<EOF
+FIM_CONVERSATION_DB_DSN=fim_conversation:${conv_pw}@tcp(127.0.0.1:3306)/fim_conversation?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
+FIM_GROUP_DB_DSN=fim_group:${group_pw}@tcp(127.0.0.1:3306)/fim_group?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
+FIM_USER_DB_DSN=fim_user:${user_pw}@tcp(127.0.0.1:3306)/fim_user?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
+FIM_FILE_DB_DSN=fim_file:${file_pw}@tcp(127.0.0.1:3306)/fim_file?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
 EOF
   if [[ "${GROUP}" == "full" ]]; then
     cat > "${ETC_DIR}/minio.env" <<EOF
@@ -124,6 +158,15 @@ MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD}
 EOF
   fi
   umask 022
+}
+
+apply_migrations() {
+  log "applying SQL migrations"
+  local file
+  for file in "${REPO_ROOT}"/deploy/sql/migrations/*.sql; do
+    [[ -f "${file}" ]] || continue
+    mysql < "${file}"
+  done
 }
 
 init_mysql() {
@@ -138,27 +181,10 @@ init_mysql() {
   mysql < "${REPO_ROOT}/deploy/sql/20_user.sql"
   mysql < "${REPO_ROOT}/deploy/sql/30_conversation.sql"
   mysql < "${REPO_ROOT}/deploy/sql/40_group.sql"
-  mysql <<EOF
-CREATE USER IF NOT EXISTS 'fim'@'127.0.0.1' IDENTIFIED BY '${FIM_DB_PASSWORD}';
-CREATE USER IF NOT EXISTS 'fim'@'localhost' IDENTIFIED BY '${FIM_DB_PASSWORD}';
-ALTER USER 'fim'@'127.0.0.1' IDENTIFIED BY '${FIM_DB_PASSWORD}';
-ALTER USER 'fim'@'localhost' IDENTIFIED BY '${FIM_DB_PASSWORD}';
-GRANT ALL PRIVILEGES ON fim_auth.* TO 'fim'@'127.0.0.1';
-GRANT ALL PRIVILEGES ON fim_user.* TO 'fim'@'127.0.0.1';
-GRANT ALL PRIVILEGES ON fim_conversation.* TO 'fim'@'127.0.0.1';
-GRANT ALL PRIVILEGES ON fim_group.* TO 'fim'@'127.0.0.1';
-GRANT ALL PRIVILEGES ON fim_file.* TO 'fim'@'127.0.0.1';
-GRANT ALL PRIVILEGES ON fim_log.* TO 'fim'@'127.0.0.1';
-GRANT ALL PRIVILEGES ON fim_system.* TO 'fim'@'127.0.0.1';
-GRANT ALL PRIVILEGES ON fim_auth.* TO 'fim'@'localhost';
-GRANT ALL PRIVILEGES ON fim_user.* TO 'fim'@'localhost';
-GRANT ALL PRIVILEGES ON fim_conversation.* TO 'fim'@'localhost';
-GRANT ALL PRIVILEGES ON fim_group.* TO 'fim'@'localhost';
-GRANT ALL PRIVILEGES ON fim_file.* TO 'fim'@'localhost';
-GRANT ALL PRIVILEGES ON fim_log.* TO 'fim'@'localhost';
-GRANT ALL PRIVILEGES ON fim_system.* TO 'fim'@'localhost';
-FLUSH PRIVILEGES;
-EOF
+  mysql < "${REPO_ROOT}/deploy/sql/50_file.sql"
+  mysql < "${REPO_ROOT}/deploy/sql/60_log_system.sql"
+  apply_migrations
+  FIM_DB_PASSWORD="${FIM_DB_PASSWORD}" bash "${REPO_ROOT}/deploy/wsl/db_accounts.sh"
 }
 
 init_kafka() {
@@ -174,7 +200,8 @@ init_kafka() {
 enable_units() {
   log "enabling FIM units"
   local units=(fim-mysql.service fim-redis.service fim-etcd.service \
-    fim-auth.service fim-user.service fim-group.service fim-conversation.service fim-gateway.service)
+    fim-auth.service fim-user.service fim-group.service fim-conversation.service fim-file.service fim-gateway.service \
+    fim-reconcile.timer)
   if [[ "${GROUP}" == "full" ]]; then
     units+=(fim-kafka.service fim-minio.service fim-coturn.service)
   fi

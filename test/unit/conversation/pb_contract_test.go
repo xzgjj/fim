@@ -25,6 +25,9 @@ func (dummyConvServer) SendMessage(context.Context, *convpb.SendMessageReq) (*co
 func (dummyConvServer) RecallMessage(context.Context, *convpb.RecallMessageReq) (*convpb.RecallMessageResp, error) {
 	return &convpb.RecallMessageResp{}, nil
 }
+func (dummyConvServer) EditMessage(context.Context, *convpb.EditMessageReq) (*convpb.EditMessageResp, error) {
+	return &convpb.EditMessageResp{}, nil
+}
 func (dummyConvServer) MarkRead(context.Context, *convpb.MarkReadReq) (*convpb.MarkReadResp, error) {
 	return &convpb.MarkReadResp{}, nil
 }
@@ -58,15 +61,36 @@ func (dummyConvServer) DisbandGroupConversation(context.Context, *convpb.Disband
 func (dummyConvServer) ListMemberIDs(context.Context, *convpb.ListMemberIDsReq) (*convpb.ListMemberIDsResp, error) {
 	return &convpb.ListMemberIDsResp{}, nil
 }
+func (dummyConvServer) AppendCallRecord(context.Context, *convpb.AppendCallRecordReq) (*convpb.AppendCallRecordResp, error) {
+	return &convpb.AppendCallRecordResp{}, nil
+}
+func (dummyConvServer) CanAccessFile(context.Context, *convpb.CanAccessFileReq) (*convpb.CanAccessFileResp, error) {
+	return &convpb.CanAccessFileResp{}, nil
+}
+func (dummyConvServer) IsFileReferenced(context.Context, *convpb.IsFileReferencedReq) (*convpb.IsFileReferencedResp, error) {
+	return &convpb.IsFileReferencedResp{}, nil
+}
+func (dummyConvServer) ListChatFiles(context.Context, *convpb.ListChatFilesReq) (*convpb.ListChatFilesResp, error) {
+	return &convpb.ListChatFilesResp{}, nil
+}
+func (dummyConvServer) AddFavorite(context.Context, *convpb.AddFavoriteReq) (*convpb.AddFavoriteResp, error) {
+	return &convpb.AddFavoriteResp{}, nil
+}
+func (dummyConvServer) ListFavorites(context.Context, *convpb.ListFavoritesReq) (*convpb.ListFavoritesResp, error) {
+	return &convpb.ListFavoritesResp{}, nil
+}
+func (dummyConvServer) DeleteFavorite(context.Context, *convpb.DeleteFavoriteReq) (*convpb.DeleteFavoriteResp, error) {
+	return &convpb.DeleteFavoriteResp{}, nil
+}
 
 func TestConversationServiceDescriptorAndRespBase(t *testing.T) {
 	reg := &convRegistrar{}
 	convpb.RegisterConversationServer(reg, dummyConvServer{})
-	if reg.desc == nil || reg.desc.ServiceName != "fim.conversation.Conversation" || len(reg.desc.Methods) != 13 {
+	if reg.desc == nil || reg.desc.ServiceName != "fim.conversation.Conversation" || len(reg.desc.Methods) != 21 {
 		t.Fatalf("unexpected conversation descriptor: %+v", reg.desc)
 	}
 	envs := []rpcx.Envelope{
-		&convpb.SendMessageResp{}, &convpb.RecallMessageResp{}, &convpb.MarkReadResp{},
+		&convpb.SendMessageResp{}, &convpb.RecallMessageResp{}, &convpb.EditMessageResp{}, &convpb.MarkReadResp{},
 		&convpb.SyncMessagesResp{}, &convpb.ListMessagesResp{}, &convpb.ListConversationsResp{},
 		&convpb.CreateSingleConversationResp{}, &convpb.PinConversationResp{},
 		&convpb.DeleteConversationResp{}, &convpb.GetMessageResp{},

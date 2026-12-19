@@ -1,0 +1,140 @@
+# FIM 文件服务配置（spec4-1）；所有数值为开发占位，生产值需按 E3 实测回填
+Name: fim-file
+NodeID: 6
+ListenOn: 127.0.0.1:9096
+Timeout: 5000
+
+Log:
+  Level: info
+  Format: json
+
+Etcd:
+  Hosts:
+    - 127.0.0.1:2379
+  Key: fim.file
+
+MySQL:
+  DataSource: "" # 经 FIM_FILE_DB_DSN 注入；库 fim_file（deploy/sql/50_file.sql）
+
+ConversationRPC: # 只用于 CanAccessFile / IsFileReferenced（spec4-1 F-06）
+  Endpoints:
+    - 127.0.0.1:9095
+  Timeout: 2s
+
+Kafka:
+  Brokers:
+    - 127.0.0.1:9092
+  DLQTopic: im.event.dlq
+
+OSS: # S3 兼容 MinIO，路径风格私有桶；凭据仅经 FIM_OSS_ACCESS_KEY / FIM_OSS_SECRET_KEY 注入
+  Endpoint: 127.0.0.1:9000
+  Region: us-east-1
+  UseSSL: false
+
+File:
+  Bucket: fim-private
+  MaxSize: 104857600 # 100MiB：文档、图片与语音
+  VideoMaxSize: 524288000 # 500MiB：视频
+  URLTTL: 5m # 下载签名有效期 [需实测回填]
+  ChunkSize: 65536 # 网关→文件服务流式分块大小
+  UploadTimeout: 10m
+  MimeWhitelist:
+    - image/jpeg
+    - image/png
+    - image/gif
+    - image/webp
+    - image/bmp
+    - image/avif
+    - image/heic
+    - image/heif
+    - image/tiff
+    - video/mp4
+    - video/webm
+    - video/quicktime
+    - video/x-matroska
+    - video/x-msvideo
+    - video/x-ms-wmv
+    - video/x-flv
+    - video/3gpp
+    - video/mpeg
+    - video/mp2t
+    - audio/mpeg
+    - audio/wav
+    - audio/ogg
+    - audio/opus
+    - audio/mp4
+    - audio/aac
+    - audio/webm
+    - application/pdf
+    - text/plain
+    - text/markdown
+    - text/csv
+    - text/html
+    - application/rtf
+    - application/vnd.microsoft.portable-executable
+    - application/vnd.rar
+    - application/x-7z-compressed
+    - application/zip
+    - application/msword
+    - application/vnd.ms-excel
+    - application/vnd.ms-powerpoint
+    - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+    - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+    - application/vnd.openxmlformats-officedocument.presentationml.presentation
+    - application/x-ole-storage
+  ExtWhitelist:
+    - jpg
+    - jpeg
+    - png
+    - gif
+    - webp
+    - bmp
+    - avif
+    - heic
+    - heif
+    - tif
+    - tiff
+    - mp4
+    - m4v
+    - mov
+    - webm
+    - mkv
+    - avi
+    - wmv
+    - flv
+    - 3gp
+    - mpg
+    - mpeg
+    - ts
+    - mp3
+    - wav
+    - ogg
+    - oga
+    - opus
+    - m4a
+    - aac
+    - pdf
+    - txt
+    - md
+    - csv
+    - rtf
+    - html
+    - exe
+    - rar
+    - 7z
+    - zip
+    - doc
+    - xls
+    - ppt
+    - docx
+    - xlsx
+    - pptx
+  Producer: file
+  CleanupInterval: 1m
+  CleanupBatch: 100
+
+Outbox:
+  RelayInterval: 500ms
+  RelayBatch: 50
+  MaxRetry: 5
+  Retention: 168h # 终态 outbox 保留期（7 天），CI/迁移可调

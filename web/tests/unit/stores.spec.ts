@@ -2,14 +2,16 @@ import { createPinia, setActivePinia } from "pinia";
 
 import { authApi } from "@/api/auth";
 import { conversationApi } from "@/api/conversation";
+import { fileApi } from "@/api/file";
 import { runtime } from "@/config/runtime";
-import type { RealtimeClient } from "@/realtime/RealtimeClient";
+import { RealtimeRequestError, type RealtimeClient } from "@/realtime/RealtimeClient";
 import { Cmd } from "@/realtime/frames";
 import { setRealtimeClient } from "@/realtime/instance";
 import { useAuthStore } from "@/stores/auth";
 import { useConversationStore } from "@/stores/conversation";
 import { useMessageStore } from "@/stores/message";
-import type { ConversationDTO, Frame, MessageDTO } from "@/types";
+import { usePreferencesStore } from "@/stores/preferences";
+import type { ConversationDTO, Frame, MessageDTO, UploadResult } from "@/types";
 import { ApiError, ErrorCode } from "@/utils/error";
 
 function setup() {
@@ -24,7 +26,8 @@ function setup() {
   });
   const conv = useConversationStore();
   const messages = useMessageStore();
-  return { auth, conv, messages };
+  const prefs = usePreferencesStore();
+  return { auth, conv, messages, prefs };
 }
 
 function stubRealtime() {
@@ -204,6 +207,41 @@ describe("conversation store", () => {
     conv.applyPresence({ userId: 2, online: true, lastActiveAt: 123 });
     expect(conv.presenceByUser[2]).toEqual({ userId: 2, online: true, lastActiveAt: 123 });
   });
+
+  it("keeps groupId and group projection when a conv.update patch omits or zeroes them", () => {
+    const { conv } = setup();
+    conv.upsertConversation({
+      id: 20,
+      type: 2,
+      groupId: 88,
+      group: { id: 88, name: "测试群", avatarFileId: 0, memberCount: 2 },
+      lastSeq: 1
+    });
+    conv.applyConversationUpdate({ id: 20, type: 2, groupId: 0, lastSeq: 2, lastMessageId: 99 });
+    const item = conv.list.find((c) => c.id === 20);
+    expect(item?.groupId).toBe(88);
+    expect(item?.group?.name).toBe("测试群");
+    expect(item?.type).toBe(2);
+    expect(item?.lastSeq).toBe(2);
+    conv.applyConversationUpdate({ id: 20, lastSeq: 3 });
+    expect(conv.list.find((c) => c.id === 20)?.groupId).toBe(88);
+  });
+
+  it("conversation.titleOf 实时反映备注，清除备注后恢复原名", () => {
+    const { conv, prefs } = setup();
+    prefs.bindAccount(1);
+    conv.upsertConversation({
+      id: 10,
+      type: 1,
+      peer: { userId: 2, account: "bob", nickname: "Bob", avatarFileId: 0 }
+    });
+    const item = conv.list[0]!;
+    expect(conv.titleOf(item)).toBe("Bob");
+    prefs.setRemarkForConversation(10, item, "老同学");
+    expect(conv.titleOf(item)).toBe("老同学");
+    prefs.setRemarkForConversation(10, item, "");
+    expect(conv.titleOf(item)).toBe("Bob");
+  });
 });
 
 describe("message store reliability", () => {
@@ -284,6 +322,118 @@ describe("message store reliability", () => {
     const local = messages.sortedMessages(10)[0]!;
     expect(local).toMatchObject({ id: 70, seq: 1, failed: false, sending: false });
     expect(messages.sortedMessages(10)).toHaveLength(1);
+  });
+
+  it("enqueues uploading bubbles immediately and sends only whitelisted media fields", async () => {
+    const { conv, messages } = setup();
+    conv.upsertConversation(convDto(10));
+    const rt = stubRealtime();
+    rt.request.mockImplementation(async (_cmd, payload) => ({
+      cmd: Cmd.msgAck,
+      ts: 1,
+      data: {
+        messageId: 80,
+        seq: 1,
+        createdAt: 2000,
+        clientMsgId: (payload as { clientMsgId: string }).clientMsgId
+      }
+    }));
+    let finishUpload!: (result: UploadResult) => void;
+    const uploadSpy = vi
+      .spyOn(fileApi, "upload")
+      .mockImplementationOnce(() => new Promise<UploadResult>((resolve) => (finishUpload = resolve)));
+    const input = {
+      msgType: 3 as const,
+      file: new Blob(["pdf"], { type: "application/pdf" }),
+      filename: "report.pdf",
+      category: 2 as const
+    };
+    const firstId = messages.enqueueMedia(10, input);
+    const secondId = messages.enqueueMedia(10, { ...input, filename: "second.pdf" });
+    expect(messages.sortedMessages(10)).toHaveLength(2);
+    expect(messages.sortedMessages(10).every((item) => item.uploading)).toBe(true);
+    expect(messages.sortedMessages(10).map((item) => item.uploadName)).toEqual(["report.pdf", "second.pdf"]);
+
+    const processing = messages.processMedia(10, firstId);
+    finishUpload({ fileId: 99, name: "report.pdf", size: 3, mime: "application/pdf", category: 2 });
+    await processing;
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    expect(rt.request).toHaveBeenCalledTimes(1);
+    const sendFrame = rt.request.mock.calls[0]!;
+    expect(sendFrame[0]).toBe(Cmd.msgSend);
+    expect((sendFrame[1] as { content: unknown }).content).toEqual({ fileId: 99 });
+    const sent = messages.sortedMessages(10).find((item) => item.clientMsgId === firstId)!;
+    expect(sent).toMatchObject({ uploading: false, failed: false, id: 80, seq: 1 });
+    expect(sent.content).toEqual({ fileId: 99, name: "report.pdf", size: 3, mime: "application/pdf" });
+    const pending = messages.sortedMessages(10).find((item) => item.clientMsgId === secondId)!;
+    expect(pending.uploading).toBe(true);
+
+    messages.cancelUpload(10, secondId);
+    expect(messages.sortedMessages(10).some((item) => item.clientMsgId === secondId)).toBe(false);
+  });
+
+  it("keeps a failed upload bubble and retries without reselecting the file", async () => {
+    const { conv, messages } = setup();
+    conv.upsertConversation(convDto(10));
+    const rt = stubRealtime();
+    rt.request.mockImplementation(async (_cmd, payload) => ({
+      cmd: Cmd.msgAck,
+      ts: 1,
+      data: { messageId: 90, seq: 1, createdAt: 2000, clientMsgId: (payload as { clientMsgId: string }).clientMsgId }
+    }));
+    const uploadSpy = vi
+      .spyOn(fileApi, "upload")
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce({ fileId: 101, name: "report.pdf", size: 3, mime: "application/pdf", category: 2 });
+    await messages.sendMedia(10, {
+      msgType: 3,
+      file: new Blob(["pdf"], { type: "application/pdf" }),
+      filename: "report.pdf",
+      category: 2
+    });
+    let bubble = messages.sortedMessages(10)[0]!;
+    expect(bubble).toMatchObject({
+      uploading: false,
+      sending: false,
+      failed: true,
+      uploadError: "上传失败，请重试",
+      uploadName: "report.pdf"
+    });
+    expect(messages.sortedMessages(10)).toHaveLength(1);
+
+    await messages.retryMessage(10, bubble.clientMsgId!);
+    expect(uploadSpy).toHaveBeenCalledTimes(2);
+    expect(rt.request).toHaveBeenCalledTimes(1);
+    bubble = messages.sortedMessages(10)[0]!;
+    expect(bubble).toMatchObject({ uploading: false, failed: false, uploadError: "" });
+    expect(bubble.content).toMatchObject({ fileId: 101, name: "report.pdf" });
+  });
+
+  it("cancels an in-flight upload and removes the uploading bubble", async () => {
+    const { conv, messages } = setup();
+    conv.upsertConversation(convDto(10));
+    stubRealtime();
+    let rejectUpload!: (err: Error) => void;
+    vi.spyOn(fileApi, "upload").mockImplementation(
+      () =>
+        new Promise<UploadResult>((_resolve, reject) => {
+          rejectUpload = reject;
+        })
+    );
+    const sending = messages.sendMedia(10, {
+      msgType: 3,
+      file: new Blob(["pdf"]),
+      filename: "report.pdf",
+      category: 2
+    });
+    const bubble = messages.sortedMessages(10)[0]!;
+    expect(bubble.uploading).toBe(true);
+    await Promise.resolve();
+    messages.cancelUpload(10, bubble.clientMsgId!);
+    expect(messages.sortedMessages(10)).toHaveLength(0);
+    rejectUpload(new Error("canceled"));
+    await sending;
+    expect(messages.sortedMessages(10)).toHaveLength(0);
   });
 
   it("detects seq holes, sends msg.sync and clears hole after backfill", async () => {
@@ -455,11 +605,69 @@ describe("message store reliability", () => {
     expect(messages.buckets[10]?.byId.get(1)?.status).toBe(1);
   });
 
+  it("shows the 24h recall rejection from WS without falling back to REST", async () => {
+    const { conv, messages } = setup();
+    conv.upsertConversation({ id: 10, type: 1, lastSeq: 1 });
+    messages.receiveMessage(10, msg(1, 1));
+    const rt = stubRealtime();
+    rt.request.mockRejectedValue(new RealtimeRequestError(ErrorCode.RECALL_EXPIRED, "超过24小时不可撤回"));
+    const rest = vi.spyOn(conversationApi, "recall").mockResolvedValue({ messageId: 1, recalledAt: 1 });
+    await expect(messages.recall(10, 1)).rejects.toThrow("超过24小时不可撤回");
+    expect(rest).not.toHaveBeenCalled();
+    expect(messages.buckets[10]?.byId.get(1)?.status).toBe(0);
+  });
+
   it("rejects empty and overlong text before optimistic insertion", async () => {
     const { conv, messages } = setup();
     conv.upsertConversation({ id: 10, type: 1, lastSeq: 0 });
     await expect(messages.sendText(10, "")).rejects.toThrow("消息不能为空");
     await expect(messages.sendText(10, "x".repeat(runtime.msg.textMaxLen + 1))).rejects.toThrow("消息内容过长");
     expect(messages.sortedMessages(10)).toHaveLength(0);
+  });
+
+  it("edits text via WS and refreshes message plus conversation preview", async () => {
+    const { conv, messages } = setup();
+    const original = msg(1, 1, { senderId: 1, content: { text: "before" } });
+    conv.upsertConversation({ id: 10, type: 1, lastSeq: 1, lastMessageId: 1, lastMessage: original });
+    messages.receiveMessage(10, original);
+    const rt = stubRealtime();
+    const edited = { ...original, content: { text: "after" }, editedAt: 1234 };
+    rt.request.mockResolvedValue({ cmd: Cmd.msgEdit, data: { message: edited } } as Frame);
+    await messages.editText(10, 1, "after");
+    expect(rt.request).toHaveBeenCalledWith(Cmd.msgEdit, { messageId: 1, content: { text: "after" } });
+    expect(messages.buckets[10]?.byId.get(1)?.content).toEqual({ text: "after" });
+    expect(messages.buckets[10]?.byId.get(1)?.editedAt).toBe(1234);
+    expect(conv.list[0]?.lastMessage?.content).toEqual({ text: "after" });
+    expect(conv.list[0]?.lastMessage?.editedAt).toBe(1234);
+  });
+
+  it("shows the 24h edit rejection from WS without falling back to REST", async () => {
+    const { conv, messages } = setup();
+    conv.upsertConversation({ id: 10, type: 1, lastSeq: 1 });
+    messages.receiveMessage(10, msg(1, 1, { senderId: 1, content: { text: "before" } }));
+    const rt = stubRealtime();
+    rt.request.mockRejectedValue(new RealtimeRequestError(ErrorCode.EDIT_EXPIRED, "超过24小时不可编辑"));
+    const rest = vi.spyOn(conversationApi, "editMessage");
+    await expect(messages.editText(10, 1, "late")).rejects.toThrow("超过24小时不可编辑");
+    expect(rest).not.toHaveBeenCalled();
+    expect(messages.buckets[10]?.byId.get(1)?.content).toEqual({ text: "before" });
+    expect(messages.buckets[10]?.byId.get(1)?.editedAt).toBeUndefined();
+  });
+
+  it("falls back to REST edit when WS edit fails and validates local input", async () => {
+    const { conv, messages } = setup();
+    conv.upsertConversation({ id: 10, type: 1, lastSeq: 1 });
+    const original = msg(1, 1, { senderId: 1, content: { text: "before" } });
+    messages.receiveMessage(10, original);
+    const rt = stubRealtime();
+    rt.request.mockRejectedValue(new Error("WS down"));
+    const rest = vi.spyOn(conversationApi, "editMessage").mockResolvedValue({
+      ...original, content: { text: "fallback" }, editedAt: 5678
+    });
+    await messages.editText(10, 1, "fallback");
+    expect(rest).toHaveBeenCalledWith(1, { text: "fallback" });
+    expect(messages.buckets[10]?.byId.get(1)?.editedAt).toBe(5678);
+    await expect(messages.editText(10, 1, "   ")).rejects.toThrow("消息不能为空");
+    await expect(messages.editText(10, 1, "x".repeat(runtime.msg.textMaxLen + 1))).rejects.toThrow("消息内容过长");
   });
 });

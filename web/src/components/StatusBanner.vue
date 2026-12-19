@@ -2,14 +2,15 @@
 import { computed } from "vue";
 
 import { useConnectionStore } from "@/stores/connection";
+import { t } from "@/i18n/locales";
 
 const connection = useConnectionStore();
 
 const extraMessage = computed(() => {
   if (connection.state === "kicked") {
-    return connection.kickedMessage || "你已被强制下线";
+    return connection.kickedMessage || t("你已被强制下线");
   }
-  if (connection.authLost) return "登录已失效，请重新登录";
+  if (connection.authLost) return t("登录已失效，请重新登录");
   return "";
 });
 </script>

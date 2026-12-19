@@ -285,6 +285,33 @@ func TestCleanupPending(t *testing.T) {
 	}
 }
 
+func TestCleanupSessions(t *testing.T) {
+	h := newHarness(t)
+	now := *h.now
+	h.store.Sessions[1] = &model.Session{ID: 1, UserID: 1, DeviceID: "expired", Status: model.SessionStatusActive, ExpiresAt: now.Add(-time.Minute), CreatedAt: now}
+	h.store.Sessions[2] = &model.Session{ID: 2, UserID: 1, DeviceID: "revoked", Status: model.SessionStatusRevoked, ExpiresAt: now.Add(time.Hour), CreatedAt: now}
+	h.store.Sessions[3] = &model.Session{ID: 3, UserID: 1, DeviceID: "logout", Status: model.SessionStatusLogout, ExpiresAt: now.Add(time.Hour), CreatedAt: now}
+	h.store.Sessions[4] = &model.Session{ID: 4, UserID: 1, DeviceID: "active", Status: model.SessionStatusActive, ExpiresAt: now.Add(time.Hour), CreatedAt: now}
+	n, err := h.svc.CleanupSessions(t.Context())
+	if err != nil || n != 3 {
+		t.Fatalf("CleanupSessions n=%d err=%v want 3", n, err)
+	}
+	if _, ok := h.store.Sessions[4]; !ok {
+		t.Fatal("active unexpired session deleted")
+	}
+	if _, ok := h.store.Sessions[1]; ok {
+		t.Fatal("expired session kept")
+	}
+	h.store.SetError("CleanupSessions", fakes.ErrBoom)
+	if _, err := h.svc.CleanupSessions(t.Context()); err == nil {
+		t.Fatal("CleanupSessions store error should propagate")
+	}
+	h.store.SetError("CleanupSessions", nil)
+	if n, err := h.svc.CleanupSessions(t.Context()); err != nil || n != 0 {
+		t.Fatalf("nothing to cleanup n=%d err=%v", n, err)
+	}
+}
+
 func errcode(err error) int {
 	return int(errno.CodeOf(err))
 }

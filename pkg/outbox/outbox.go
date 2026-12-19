@@ -66,11 +66,11 @@ type Row struct {
 	Topic       string     `gorm:"column:topic;size:128"`
 	MsgKey      string     `gorm:"column:msg_key;size:128"`
 	Payload     []byte     `gorm:"column:payload;type:json"`
-	Status      int8       `gorm:"column:status"`
+	Status      int8       `gorm:"column:status;index:idx_claim,priority:1;index:idx_published,priority:1"`
 	RetryCount  int        `gorm:"column:retry_count"`
 	CreatedAt   time.Time  `gorm:"column:created_at"`
-	PublishedAt *time.Time `gorm:"column:published_at"`
-	NextRetryAt *time.Time `gorm:"column:next_retry_at;type:datetime(3)"`
+	PublishedAt *time.Time `gorm:"column:published_at;index:idx_published,priority:2"`
+	NextRetryAt *time.Time `gorm:"column:next_retry_at;type:datetime(3);index:idx_claim,priority:2"`
 	LockedUntil *time.Time `gorm:"column:locked_until;type:datetime(3)"`
 }
 
@@ -104,14 +104,16 @@ func Enqueue(tx *gorm.DB, ev Event) error {
 	if err != nil {
 		return errno.New(errno.InternalError, "事件序列化失败")
 	}
+	retryAt := ev.OccurredAt
 	row := Row{
-		EventID:    ev.EventID,
-		Topic:      ev.Topic,
-		MsgKey:     ev.MsgKey,
-		Payload:    body,
-		Status:     StatusPending,
-		RetryCount: 0,
-		CreatedAt:  ev.OccurredAt,
+		EventID:     ev.EventID,
+		Topic:       ev.Topic,
+		MsgKey:      ev.MsgKey,
+		Payload:     body,
+		Status:      StatusPending,
+		RetryCount:  0,
+		CreatedAt:   ev.OccurredAt,
+		NextRetryAt: &retryAt,
 	}
 	if err := tx.Create(&row).Error; err != nil {
 		return err
@@ -167,9 +169,10 @@ func (r *Relayer) defaults() {
 }
 
 // RelayOnce claims a batch, publishes outside the transaction and records the
-// result. Send failures are recorded on the row (retry_count / next_retry_at)
-// and are not returned as errors; DLQ forwarding failures are returned because
-// a permanently failed event must not be silently dropped.
+// result. Send failures and deferred DLQ forwarding failures are recorded on
+// the row (status / retry_count / next_retry_at) and are not returned as
+// errors so one bad event cannot block the batch; monitor alerts surface the
+// failed backlog. Only failures to persist state are returned.
 func (r *Relayer) RelayOnce(ctx context.Context) (int, error) {
 	if r == nil || r.DB == nil || r.Sender == nil || r.BatchSize <= 0 {
 		return 0, ErrNotConfigured
@@ -199,9 +202,17 @@ func (r *Relayer) claim(ctx context.Context) ([]Row, error) {
 	var rows []Row
 	now := r.Now()
 	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		query, args := r.claimQuery(now)
-		if err := tx.Raw(query, args...).Scan(&rows).Error; err != nil {
+		pending, err := r.claimStatus(tx, StatusPending, now, r.BatchSize)
+		if err != nil {
 			return err
+		}
+		rows = pending
+		if r.DLQTopic != "" && len(rows) < r.BatchSize {
+			failed, err := r.claimStatus(tx, StatusFailed, now, r.BatchSize-len(rows))
+			if err != nil {
+				return err
+			}
+			rows = append(rows, failed...)
 		}
 		if len(rows) == 0 {
 			return nil
@@ -211,6 +222,9 @@ func (r *Relayer) claim(ctx context.Context) ([]Row, error) {
 			ids = append(ids, rows[i].ID)
 		}
 		leaseUntil := now.Add(r.Lease)
+		for i := range rows {
+			rows[i].LockedUntil = &leaseUntil
+		}
 		return tx.Model(&Row{}).Where("id IN ?", ids).Update("locked_until", leaseUntil).Error
 	})
 	if err != nil {
@@ -219,21 +233,25 @@ func (r *Relayer) claim(ctx context.Context) ([]Row, error) {
 	return rows, nil
 }
 
-func (r *Relayer) claimQuery(now time.Time) (string, []any) {
-	statuses := []int8{StatusPending}
-	if r.DLQTopic != "" {
-		statuses = append(statuses, StatusFailed)
+// claimStatus claims one lifecycle status ordered by next_retry_at/id so
+// idx_claim(status, next_retry_at, id) supplies the order without filesort.
+func (r *Relayer) claimStatus(tx *gorm.DB, status int8, now time.Time, limit int) ([]Row, error) {
+	query, args := r.claimQuery(status, now, limit)
+	var rows []Row
+	if err := tx.Raw(query, args...).Scan(&rows).Error; err != nil {
+		return nil, err
 	}
-	// Ordering by primary key avoids a filesort, which under FOR UPDATE would
-	// lock rows beyond LIMIT and starve concurrent relayers using SKIP LOCKED
-	// (regression: TestOutboxRelayConcurrentRelayersPublishOnce).
+	return rows, nil
+}
+
+func (r *Relayer) claimQuery(status int8, now time.Time, limit int) (string, []any) {
 	query := `SELECT * FROM outbox_event
-WHERE status IN ?
-  AND (next_retry_at IS NULL OR next_retry_at <= ?)
+WHERE status = ?
+  AND next_retry_at <= ?
   AND (locked_until IS NULL OR locked_until <= ?)
-ORDER BY id
+ORDER BY next_retry_at, id
 LIMIT ? FOR UPDATE SKIP LOCKED`
-	return query, []any{statuses, now, now, r.BatchSize}
+	return query, []any{status, now, now, limit}
 }
 
 func (r *Relayer) process(ctx context.Context, row *Row) (bool, error) {
@@ -275,15 +293,15 @@ func (r *Relayer) recordSendFailure(ctx context.Context, row *Row, sendErr error
 		if r.DLQTopic != "" {
 			if dlqErr := r.sendWithTimeout(ctx, r.DLQTopic, row); dlqErr == nil {
 				updates["status"] = StatusDLQSent
+				updates["published_at"] = now
 				updates["next_retry_at"] = nil
 			} else {
 				r.logError("outbox DLQ forward failed", row.ID, dlqErr)
 				r.logWarn("outbox publish failed", row.ID, sendErr)
-				res := r.DB.WithContext(ctx).Model(&Row{}).Where("id = ?", row.ID).Updates(updates)
-				if res.Error != nil {
+				if res := r.DB.WithContext(ctx).Model(&Row{}).Where("id = ?", row.ID).Updates(updates); res.Error != nil {
 					return errors.Join(res.Error, dlqErr)
 				}
-				return dlqErr
+				return nil
 			}
 		}
 	}
@@ -312,7 +330,10 @@ func (r *Relayer) retryDLQ(ctx context.Context, row *Row) error {
 	}
 	return r.DB.WithContext(ctx).Model(&Row{}).
 		Where("id = ? AND status = ?", row.ID, StatusFailed).
-		Updates(map[string]any{"status": StatusDLQSent, "locked_until": nil, "next_retry_at": nil}).Error
+		Updates(map[string]any{
+			"status": StatusDLQSent, "published_at": now,
+			"locked_until": nil, "next_retry_at": nil,
+		}).Error
 }
 
 func (r *Relayer) logWarn(msg string, id uint64, err error) {

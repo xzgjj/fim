@@ -22,6 +22,8 @@ const (
 	MethodMuteMember          = "/fim.group.Group/MuteMember"
 	MethodSetMuteAll          = "/fim.group.Group/SetMuteAll"
 	MethodPublishNotice       = "/fim.group.Group/PublishNotice"
+	MethodUpdateNotice        = "/fim.group.Group/UpdateNotice"
+	MethodDeleteNotice        = "/fim.group.Group/DeleteNotice"
 	MethodListNotices         = "/fim.group.Group/ListNotices"
 	MethodDisbandGroup        = "/fim.group.Group/DisbandGroup"
 	MethodCheckSendPermission = "/fim.group.Group/CheckSendPermission"
@@ -362,6 +364,38 @@ type PublishNoticeResp struct {
 
 // RespBase implements rpcx.Envelope.
 func (r *PublishNoticeResp) RespBase() *rpcx.Base { return &r.Base }
+
+// UpdateNoticeReq replaces the content of an existing group notice.
+type UpdateNoticeReq struct {
+	OperatorID int64  `json:"operatorId"`
+	GroupID    int64  `json:"groupId"`
+	NoticeID   int64  `json:"noticeId"`
+	Content    string `json:"content"`
+}
+
+// UpdateNoticeResp carries the updated notice.
+type UpdateNoticeResp struct {
+	rpcx.Base
+	Notice *GroupNoticeDTO `json:"notice,omitempty"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *UpdateNoticeResp) RespBase() *rpcx.Base { return &r.Base }
+
+// DeleteNoticeReq removes one group notice.
+type DeleteNoticeReq struct {
+	OperatorID int64 `json:"operatorId"`
+	GroupID    int64 `json:"groupId"`
+	NoticeID   int64 `json:"noticeId"`
+}
+
+// DeleteNoticeResp is empty on success.
+type DeleteNoticeResp struct {
+	rpcx.Base
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *DeleteNoticeResp) RespBase() *rpcx.Base { return &r.Base }
 
 // ListNoticesReq pages notices.
 type ListNoticesReq struct {

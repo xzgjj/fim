@@ -29,10 +29,29 @@ func (s *Service) RecallMessage(ctx context.Context, req *pb.RecallMessageReq) (
 	if req == nil || req.UserID <= 0 || req.MessageID <= 0 {
 		return nil, errno.New(errno.InvalidParam, "撤回参数无效")
 	}
+	// Resolve conversation outside the write transaction; all write locks then
+	// follow the global order conversation -> message.
+	hint, err := s.o.Store.GetMessage(ctx, uint64(req.MessageID))
+	if err != nil {
+		return nil, mapSendErr(s.storeErr("get message", err, errno.MessageNotFound))
+	}
+	// Idempotent recall is read-only and keeps working even after the
+	// conversation is dissolved, matching the previous behavior.
+	if hint.Status == model.MessageRecalled {
+		if hint.SenderID != uint64(req.UserID) {
+			return nil, errno.New(errno.RecallExpired, "仅本人消息可撤回")
+		}
+		return recallResp(hint, hint.ConversationID, recalledTime(hint)), nil
+	}
+	// Sender never changes, so reject non-owners before touching the hot
+	// conversation row.
+	if hint.SenderID != uint64(req.UserID) {
+		return nil, errno.New(errno.RecallExpired, "仅本人消息可撤回")
+	}
 	var resp *pb.RecallMessageResp
-	err := s.o.Store.Transaction(ctx, func(tx model.Store) error {
+	err = s.o.Store.Transaction(ctx, func(tx model.Store) error {
 		var txErr error
-		resp, txErr = s.recallInTx(ctx, tx, uint64(req.UserID), uint64(req.MessageID))
+		resp, txErr = s.recallInTx(ctx, tx, hint.ConversationID, uint64(req.UserID), uint64(req.MessageID))
 		return txErr
 	})
 	if err != nil {
@@ -43,27 +62,20 @@ func (s *Service) RecallMessage(ctx context.Context, req *pb.RecallMessageReq) (
 	return resp, nil
 }
 
-func (s *Service) recallInTx(ctx context.Context, tx model.Store, uid, msgID uint64) (*pb.RecallMessageResp, error) {
-	msg, err := tx.LockMessage(ctx, msgID)
+func (s *Service) recallInTx(ctx context.Context, tx model.Store, convID, uid, msgID uint64) (*pb.RecallMessageResp, error) {
+	conv, msg, err := s.lockConversationAndMessage(ctx, tx, convID, msgID)
 	if err != nil {
-		return nil, s.storeErr("lock message", err, errno.MessageNotFound)
+		return nil, err
 	}
 	if msg.SenderID != uid {
 		return nil, errno.New(errno.RecallExpired, "仅本人消息可撤回")
 	}
 	if msg.Status == model.MessageRecalled {
-		return recallResp(msg, msg.ConversationID, recalledTime(msg)), nil
+		return recallResp(msg, conv.ID, recalledTime(msg)), nil
 	}
 	now := s.o.Now()
 	if now.Sub(msg.CreatedAt) > s.o.Limits.RecallWindow {
-		return nil, errno.New(errno.RecallExpired, "")
-	}
-	conv, err := tx.LockConversation(ctx, msg.ConversationID)
-	if err != nil {
-		return nil, s.storeErr("lock conversation", err, errno.ConversationNotFound)
-	}
-	if conv.Status != model.ConversationNormal {
-		return nil, errno.New(errno.ConversationNotFound, "会话已解散")
+		return nil, errno.New(errno.RecallExpired, "超过24小时不可撤回")
 	}
 	if err := tx.MarkMessageRecalled(ctx, msg.ID, now); err != nil {
 		return nil, s.storeErr("mark recalled", err, 0)

@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"fim/pkg/dbtx"
 	"fim/pkg/outbox"
 )
 
@@ -121,9 +122,11 @@ func NewGormSocialStore(db *gorm.DB) *GormSocialStore { return &GormSocialStore{
 
 // Transaction runs fn inside one database transaction.
 func (s *GormSocialStore) Transaction(ctx context.Context, fn func(tx SocialStore) error) error {
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(&GormSocialStore{db: tx})
-	})
+	return translate(dbtx.Retry(ctx, dbtx.DefaultAttempts, func() error {
+		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return fn(&GormSocialStore{db: tx})
+		})
+	}))
 }
 
 // EnqueueOutbox inserts an outbox row in the current transaction.
@@ -201,18 +204,22 @@ func (s *GormSocialStore) UpdateRequestStatus(ctx context.Context, id uint64, st
 		Updates(map[string]any{"status": status, "handled_at": handledAt, "active_key": nil}).Error)
 }
 
-// InsertFriendPair writes both directions atomically, ignoring duplicates.
+// InsertFriendPair writes both directions atomically, keeping existing rows.
+// Rows are emitted in ascending (user_id, friend_id) order so concurrent
+// accepts between the same two users acquire unique-index locks consistently
+// and cannot deadlock on opposite write order.
 func (s *GormSocialStore) InsertFriendPair(ctx context.Context, a, b uint64, now time.Time) error {
-	rows := []UserFriend{{UserID: a, FriendID: b, CreatedAt: now}, {UserID: b, FriendID: a, CreatedAt: now}}
-	for i := range rows {
-		err := s.db.WithContext(ctx).Exec(
-			"INSERT IGNORE INTO user_friend (user_id, friend_id, alias, created_at) VALUES (?, ?, '', ?)",
-			rows[i].UserID, rows[i].FriendID, now).Error
-		if err != nil {
-			return translate(err)
-		}
+	first, second := a, b
+	if first > second {
+		first, second = second, first
 	}
-	return nil
+	err := dbtx.Retry(ctx, dbtx.DefaultAttempts, func() error {
+		return s.db.WithContext(ctx).Exec(
+			`INSERT INTO user_friend (user_id, friend_id, alias, created_at)
+VALUES (?, ?, '', ?), (?, ?, '', ?) ON DUPLICATE KEY UPDATE user_id = user_id`,
+			first, second, now, second, first, now).Error
+	})
+	return translate(err)
 }
 
 // IsFriend reports whether both (or at least one) direction rows exist. A
@@ -248,9 +255,11 @@ WHERE uf.user_id = ? AND u.status = 0 AND u.deleted_at IS NULL ORDER BY uf.frien
 
 // DeleteFriendPair removes both directions (idempotent).
 func (s *GormSocialStore) DeleteFriendPair(ctx context.Context, a, b uint64) error {
-	err := s.db.WithContext(ctx).Where(
-		"(user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)", a, b, b, a,
-	).Delete(&UserFriend{}).Error
+	err := dbtx.Retry(ctx, dbtx.DefaultAttempts, func() error {
+		return s.db.WithContext(ctx).Where(
+			"(user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)", a, b, b, a,
+		).Delete(&UserFriend{}).Error
+	})
 	return translate(err)
 }
 

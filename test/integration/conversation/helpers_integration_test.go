@@ -147,7 +147,7 @@ func newServiceFixture(t *testing.T, mod func(*logic.Options)) *serviceFixture {
 		Now:   clock.Now,
 		Limits: logic.Limits{
 			TextMaxLen: 20, HistoryPageSize: 2, HistoryPageMax: 3,
-			SyncMaxConvs: 2, SyncMaxPerConv: 2, RecallWindow: 2 * time.Minute, PageMaxSize: 2,
+			SyncMaxConvs: 2, SyncMaxPerConv: 2, RecallWindow: 2 * time.Minute, EditWindow: 2 * time.Minute, PageMaxSize: 2,
 		},
 		Producer: "conversation",
 	}

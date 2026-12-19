@@ -82,6 +82,8 @@ client.interceptors.response.use(
     return handleBusinessError(config, envelope);
   }) as unknown as (response: AxiosResponse) => AxiosResponse | Promise<AxiosResponse>,
   (error: AxiosError) => {
+    const maybe = error as { code?: string; name?: string } | undefined;
+    if (maybe?.code === "ERR_CANCELED" || maybe?.name === "CanceledError") return Promise.reject(error);
     return Promise.reject(new ApiError(ErrorCode.INTERNAL_ERROR, "网络错误，请稍后重试"));
   }
 );
@@ -96,6 +98,11 @@ interface RequestOptions {
   headers?: Record<string, string>;
 }
 
+export interface UploadOptions {
+  onProgress?: (percent: number) => void;
+  signal?: AbortSignal;
+}
+
 async function send<T>(method: string, url: string, data?: unknown, options?: RequestOptions): Promise<T> {
   const config: AxiosRequestConfig & { skipAuthRefresh?: boolean } = {
     method,
@@ -107,11 +114,64 @@ async function send<T>(method: string, url: string, data?: unknown, options?: Re
   return client.request(config as AxiosRequestConfig) as unknown as Promise<T>;
 }
 
+async function rawGet(url: string, options?: { signal?: AbortSignal }): Promise<Response> {
+  const run = (): Promise<Response> => {
+    const headers: Record<string, string> = {};
+    const token = hooks.getAccessToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const deviceId = hooks.getDeviceId();
+    if (deviceId) headers["X-Device-Id"] = deviceId;
+    return fetch(urlWithBase(url), { method: "GET", headers, signal: options?.signal });
+  };
+  let response = await run();
+  if (response.status === 401) {
+    const refreshed = await hooks.refresh();
+    if (refreshed) response = await run();
+    else hooks.onSessionExpired();
+  }
+  const contentType = response.headers.get("Content-Type") || "";
+  if (!response.ok || contentType.includes("application/json")) {
+    let envelope: ApiEnvelope<unknown> | undefined;
+    try {
+      envelope = (await response.clone().json()) as ApiEnvelope<unknown>;
+    } catch {
+      envelope = undefined;
+    }
+    if (envelope && typeof envelope.code === "number") {
+      if (envelope.code === ErrorCode.UNAUTHORIZED || envelope.code === ErrorCode.SESSION_REVOKED) {
+        hooks.onSessionExpired();
+      }
+      throw new ApiError(envelope.code, errorMessage(envelope.code, envelope.message));
+    }
+    throw new ApiError(ErrorCode.INTERNAL_ERROR, "网络错误，请稍后重试");
+  }
+  return response;
+}
+
 export const http = {
   get: <T>(url: string, options?: RequestOptions): Promise<T> => send<T>("GET", url, undefined, options),
+  /** Same-origin binary download; auth headers and error envelopes are handled like JSON requests. */
+  download: (url: string, options?: { signal?: AbortSignal }): Promise<Response> => rawGet(url, options),
   post: <T>(url: string, body?: unknown, options?: RequestOptions): Promise<T> =>
     send<T>("POST", url, body ?? {}, options),
   put: <T>(url: string, body?: unknown, options?: RequestOptions): Promise<T> =>
     send<T>("PUT", url, body ?? {}, options),
-  delete: <T>(url: string, options?: RequestOptions): Promise<T> => send<T>("DELETE", url, undefined, options)
+  delete: <T>(url: string, options?: RequestOptions): Promise<T> => send<T>("DELETE", url, undefined, options),
+  /** Multipart upload with progress and cancellation support (spec4-3 W-07). */
+  upload: <T>(url: string, form: FormData, options?: UploadOptions): Promise<T> => {
+    const config: AxiosRequestConfig = {
+      method: "POST",
+      url: urlWithBase(url),
+      data: form,
+      signal: options?.signal,
+      onUploadProgress: options?.onProgress
+        ? (event) => {
+            if (event.total && event.total > 0) {
+              options.onProgress?.(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+            }
+          }
+        : undefined
+    };
+    return client.request(config) as unknown as Promise<T>;
+  }
 };

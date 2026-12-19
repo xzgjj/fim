@@ -10,6 +10,7 @@ import (
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 
+	"fim/pkg/dbtx"
 	"fim/pkg/outbox"
 )
 
@@ -160,6 +161,10 @@ type Store interface {
 	ListJoinRequestsSent(ctx context.Context, userID uint64, status *int8, offset, limit int) ([]JoinRequestRow, error)
 
 	InsertNotice(ctx context.Context, n *GroupNotice) error
+	CountNotices(ctx context.Context, groupID uint64) (int64, error)
+	GetNotice(ctx context.Context, groupID, noticeID uint64) (*GroupNotice, error)
+	UpdateNotice(ctx context.Context, groupID, noticeID uint64, content string) error
+	DeleteNotice(ctx context.Context, groupID, noticeID uint64) error
 	ListNotices(ctx context.Context, groupID uint64, offset, limit int) ([]GroupNotice, error)
 }
 
@@ -173,8 +178,10 @@ func NewGormStore(db *gorm.DB) *GormStore { return &GormStore{db: db} }
 
 // Transaction runs fn inside one database transaction.
 func (s *GormStore) Transaction(ctx context.Context, fn func(tx Store) error) error {
-	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(&GormStore{db: tx})
+	return translate(dbtx.Retry(ctx, dbtx.DefaultAttempts, func() error {
+		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return fn(&GormStore{db: tx})
+		})
 	}))
 }
 
@@ -391,24 +398,29 @@ func (s *GormStore) UpdateJoinRequest(ctx context.Context, id uint64, status int
 }
 
 // ListJoinRequestsReceived lists pending/history requests for groups managed by managerID.
+//
+//nolint:dupl // Received/sent queries share the same projection and ordering.
 func (s *GormStore) ListJoinRequestsReceived(ctx context.Context, managerID uint64, status *int8, offset, limit int) ([]JoinRequestRow, error) {
 	q := s.db.WithContext(ctx).Table("group_join_request jr").
 		Select("jr.*, g.name AS group_name").
 		Joins("JOIN group_info g ON g.id = jr.group_id").
 		Joins("JOIN group_member gm ON gm.group_id = jr.group_id AND gm.user_id = ? AND gm.status = 0 AND gm.role IN (1, 2)", managerID)
-	return scanJoinRequests(q, status, offset, limit)
+	if status != nil {
+		q = q.Where("jr.status = ?", *status)
+	}
+	var rows []JoinRequestRow
+	err := q.Order("jr.created_at DESC, jr.id DESC").Limit(limit).Offset(offset).Scan(&rows).Error
+	return rows, translate(err)
 }
 
 // ListJoinRequestsSent lists requests created by userID.
+//
+//nolint:dupl // Received/sent queries share the same projection and ordering.
 func (s *GormStore) ListJoinRequestsSent(ctx context.Context, userID uint64, status *int8, offset, limit int) ([]JoinRequestRow, error) {
 	q := s.db.WithContext(ctx).Table("group_join_request jr").
 		Select("jr.*, g.name AS group_name").
 		Joins("JOIN group_info g ON g.id = jr.group_id").
 		Where("jr.user_id = ?", userID)
-	return scanJoinRequests(q, status, offset, limit)
-}
-
-func scanJoinRequests(q *gorm.DB, status *int8, offset, limit int) ([]JoinRequestRow, error) {
 	if status != nil {
 		q = q.Where("jr.status = ?", *status)
 	}
@@ -420,6 +432,43 @@ func scanJoinRequests(q *gorm.DB, status *int8, offset, limit int) ([]JoinReques
 // InsertNotice inserts a notice.
 func (s *GormStore) InsertNotice(ctx context.Context, n *GroupNotice) error {
 	return translate(s.db.WithContext(ctx).Create(n).Error)
+}
+
+// CountNotices returns how many notices a group currently holds.
+func (s *GormStore) CountNotices(ctx context.Context, groupID uint64) (int64, error) {
+	var count int64
+	err := s.db.WithContext(ctx).Model(&GroupNotice{}).Where("group_id = ?", groupID).Count(&count).Error
+	return count, translate(err)
+}
+
+// GetNotice loads one notice scoped to its group.
+func (s *GormStore) GetNotice(ctx context.Context, groupID, noticeID uint64) (*GroupNotice, error) {
+	var n GroupNotice
+	if err := s.db.WithContext(ctx).Where("id = ? AND group_id = ?", noticeID, groupID).First(&n).Error; err != nil {
+		return nil, translate(err)
+	}
+	return &n, nil
+}
+
+// UpdateNotice replaces notice content. Existence is checked by the caller
+// inside the same transaction; MySQL reports 0 affected rows for identical
+// content, so RowsAffected must not be treated as a missing row here.
+func (s *GormStore) UpdateNotice(ctx context.Context, groupID, noticeID uint64, content string) error {
+	res := s.db.WithContext(ctx).Model(&GroupNotice{}).Where("id = ? AND group_id = ?", noticeID, groupID).
+		Update("content", content)
+	return translate(res.Error)
+}
+
+// DeleteNotice removes one notice; missing rows map to ErrNotFound.
+func (s *GormStore) DeleteNotice(ctx context.Context, groupID, noticeID uint64) error {
+	res := s.db.WithContext(ctx).Where("id = ? AND group_id = ?", noticeID, groupID).Delete(&GroupNotice{})
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // ListNotices pages notices newest first.

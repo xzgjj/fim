@@ -36,6 +36,16 @@ export const useGroupStore = defineStore("group", {
     lastDisbandedGroupId: null as number | null
   }),
   getters: {
+    allGroups: (state): GroupDTO[] => {
+      const seen = new Set<number>();
+      const out: GroupDTO[] = [];
+      for (const g of [...state.mineCreated, ...state.mineJoined, ...(state.currentGroup ? [state.currentGroup] : [])]) {
+        if (seen.has(g.groupId)) continue;
+        seen.add(g.groupId);
+        out.push(g);
+      }
+      return out;
+    },
     myRoleInCurrent: (state): number => state.currentGroup?.myRole ?? 0,
     canManageCurrent: (state): boolean => {
       const role = state.currentGroup?.myRole ?? 0;
@@ -144,11 +154,23 @@ export const useGroupStore = defineStore("group", {
       await this.fetchGroup(groupId);
     },
     async fetchNotices(groupId: number): Promise<void> {
+      if (!(groupId > 0)) return;
       const page = await groupApi.notices(groupId, 1, runtime.page.maxSize);
       this.notices = page.items;
     },
     async publishNotice(groupId: number, content: string): Promise<void> {
+      if (!(groupId > 0)) return;
       await groupApi.publishNotice(groupId, content);
+      await this.fetchNotices(groupId);
+    },
+    async updateNotice(groupId: number, noticeId: number, content: string): Promise<void> {
+      if (!(groupId > 0) || !(noticeId > 0)) return;
+      await groupApi.updateNotice(groupId, noticeId, content);
+      await this.fetchNotices(groupId);
+    },
+    async deleteNotice(groupId: number, noticeId: number): Promise<void> {
+      if (!(groupId > 0) || !(noticeId > 0)) return;
+      await groupApi.deleteNotice(groupId, noticeId);
       await this.fetchNotices(groupId);
     },
     async refreshCurrentGroup(): Promise<void> {

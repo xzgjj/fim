@@ -32,6 +32,7 @@ const (
 	CmdMsgAck         = "msg.ack"
 	CmdMsgPush        = "msg.push"
 	CmdMsgRecall      = "msg.recall"
+	CmdMsgEdit        = "msg.edit"
 	CmdMsgRead        = "msg.read"
 	CmdMsgSync        = "msg.sync"
 	CmdConvPin        = "conv.pin"
@@ -47,17 +48,22 @@ const (
 	CmdCallReject     = "call.reject"
 	CmdCallCand       = "call.candidate"
 	CmdCallHangup     = "call.hangup"
+	CmdCallAnswer     = "call.answer"
+	CmdCallTimeout    = "call.timeout"
+	CmdCallBusy       = "call.busy"
+	CmdCallOffline    = "call.offline"
 )
 
 var knownCmds = map[string]struct{}{
 	CmdPing: {}, CmdPong: {}, CmdError: {}, CmdKick: {},
 	CmdServerReconnect: {}, CmdAuthExpired: {},
-	CmdMsgSend: {}, CmdMsgAck: {}, CmdMsgPush: {}, CmdMsgRecall: {},
+	CmdMsgSend: {}, CmdMsgAck: {}, CmdMsgPush: {}, CmdMsgRecall: {}, CmdMsgEdit: {},
 	CmdMsgRead: {}, CmdMsgSync: {}, CmdConvPin: {}, CmdConvUpdate: {},
 	CmdPresenceUpdate: {}, CmdTyping: {},
 	CmdFriendApply: {}, CmdFriendAccept: {}, CmdFriendDelete: {}, CmdGroupNotify: {},
 	CmdCallInvite: {}, CmdCallAccept: {}, CmdCallReject: {},
 	CmdCallCand: {}, CmdCallHangup: {},
+	CmdCallAnswer: {}, CmdCallTimeout: {}, CmdCallBusy: {}, CmdCallOffline: {},
 }
 
 // IsKnownCmd reports whether cmd is registered in the frozen protocol.

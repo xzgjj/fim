@@ -41,8 +41,8 @@ func TestFromErrorDoesNotLeakCause(t *testing.T) {
 
 func TestAllCodesRegisteredAndRoundTrip(t *testing.T) {
 	all := errno.All()
-	if len(all) != 37 {
-		t.Fatalf("registered codes=%d want 37 (must register the full table once)", len(all))
+	if len(all) != 43 {
+		t.Fatalf("registered codes=%d want 43 (must register the full table once)", len(all))
 	}
 	seen := map[errno.Code]bool{}
 	for _, meta := range all {

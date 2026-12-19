@@ -114,13 +114,21 @@ func (s *AuthStore) AccountByUserID(_ context.Context, userID uint64) (*model.Ac
 	return nil, model.ErrNotFound
 }
 
-// CreateSessionWithEvent stores a session copy and appends the event.
+// CreateSessionWithEvent stores a session copy and appends the event. It
+// mirrors the real store by rejecting a second active session of the same
+// user on the same device.
 func (s *AuthStore) CreateSessionWithEvent(_ context.Context, sess *model.Session, ev outbox.Event) error {
 	if err := s.fail("CreateSessionWithEvent"); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, existing := range s.Sessions {
+		if existing.UserID == sess.UserID && existing.DeviceID == sess.DeviceID &&
+			existing.Status == model.SessionStatusActive && existing.ExpiresAt.After(sess.CreatedAt) {
+			return model.ErrSessionActive
+		}
+	}
 	cp := *sess
 	s.Sessions[sess.ID] = &cp
 	s.Events = append(s.Events, ev)
@@ -320,6 +328,28 @@ func (s *AuthStore) DeleteAccounts(_ context.Context, ids []uint64) error {
 		delete(s.Accounts, id)
 	}
 	return nil
+}
+
+// CleanupSessions removes expired and terminal sessions in fake storage.
+func (s *AuthStore) CleanupSessions(_ context.Context, now time.Time, limit int) (int64, error) {
+	if err := s.fail("CleanupSessions"); err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var removed int64
+	for id, sess := range s.Sessions {
+		if int(removed) >= limit {
+			break
+		}
+		expired := !sess.ExpiresAt.After(now)
+		terminal := sess.Status != model.SessionStatusActive && sess.ExpiresAt.After(now)
+		if expired || terminal {
+			delete(s.Sessions, id)
+			removed++
+		}
+	}
+	return removed, nil
 }
 
 // MemoryCache is an in-memory logic.Cache test double.

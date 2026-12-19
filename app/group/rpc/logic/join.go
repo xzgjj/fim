@@ -154,8 +154,11 @@ func (s *Service) handleJoinTx(ctx context.Context, tx model.Store, req *groupb.
 }
 
 func (s *Service) acceptJoin(ctx context.Context, tx model.Store, info *model.GroupInfo, row *model.GroupJoinRequest, operatorID int64, now time.Time) error {
-	existing, err := tx.GetMember(ctx, info.ID, row.UserID)
-	if err != nil && !errors.Is(err, model.ErrNotFound) {
+	existing, err := tx.LockMember(ctx, info.ID, row.UserID)
+	if errors.Is(err, model.ErrNotFound) {
+		existing, err = nil, nil
+	}
+	if err != nil {
 		return err
 	}
 	added := false
@@ -163,14 +166,17 @@ func (s *Service) acceptJoin(ctx context.Context, tx model.Store, info *model.Gr
 		if int(info.MemberCount)+1 > s.o.Limits.MaxMember {
 			return errno.New(errno.GroupMemberFull, "群成员已达上限")
 		}
-		if err := s.upsertInvitedMember(ctx, tx, info.ID, int64(row.UserID), existing, now); err != nil {
-			return err
+		changed, uErr := s.upsertInvitedMember(ctx, tx, info.ID, int64(row.UserID), existing, now)
+		if uErr != nil {
+			return uErr
 		}
-		if err := tx.UpdateGroup(ctx, info.ID, map[string]any{"member_count": info.MemberCount + 1}, now); err != nil {
-			return err
+		added = changed
+		if added {
+			if err := tx.UpdateGroup(ctx, info.ID, map[string]any{"member_count": info.MemberCount + 1}, now); err != nil {
+				return err
+			}
+			info.MemberCount++
 		}
-		info.MemberCount++
-		added = true
 	}
 	if err := tx.UpdateJoinRequest(ctx, row.ID, model.JoinAccepted, uint64(operatorID), now); err != nil {
 		return err

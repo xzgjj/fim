@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -166,12 +167,10 @@ func TestGormSocialFriendsPairAndBlockFlag(t *testing.T) {
 	mustFriend(t, store, 2, 1, true)
 	mustFriend(t, store, 1, 8, true)
 	mustFriend(t, store, 2, 8, false)
-	var ids []uint64
-	socialFail(t, db.Raw("SELECT id FROM user_friend WHERE (user_id = 1 AND friend_id = 2) OR (user_id = 2 AND friend_id = 1) ORDER BY id").Scan(&ids).Error, "friend row ids")
-	// user_friend uses an AUTO_INCREMENT primary key (review stage 5); the
-	// pair must produce two distinct rows, not overflow-prone derived ids.
-	if len(ids) != 2 || ids[0] == 0 || ids[1] == 0 || ids[0] == ids[1] {
-		t.Fatalf("friend row ids=%v", ids)
+	var pairs []string
+	socialFail(t, db.Raw("SELECT CONCAT(user_id, ':', friend_id) FROM user_friend WHERE (user_id = 1 AND friend_id = 2) OR (user_id = 2 AND friend_id = 1) ORDER BY user_id").Scan(&pairs).Error, "friend pairs")
+	if len(pairs) != 2 || pairs[0] != "1:2" || pairs[1] != "2:1" {
+		t.Fatalf("friend pairs=%v", pairs)
 	}
 	mustBlock(t, store, 1, 2, now, true)
 	mustBlock(t, store, 1, 2, now, false)
@@ -193,6 +192,38 @@ func TestGormSocialFriendsPairAndBlockFlag(t *testing.T) {
 	socialFail(t, store.DeleteFriendPair(ctx, 1, 2), "delete friend pair")
 	mustFriend(t, store, 1, 2, false)
 	mustFriend(t, store, 2, 1, false)
+}
+
+func TestGormSocialConcurrentOppositeFriendPair(t *testing.T) {
+	db := openSocialTestDB(t)
+	store := model.NewGormSocialStore(db)
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Second)
+	errCh := make(chan error, 40)
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		for _, pair := range [][2]uint64{{1, 2}, {2, 1}} {
+			wg.Add(1)
+			go func(a, b uint64) {
+				defer wg.Done()
+				if err := store.InsertFriendPair(ctx, a, b, now); err != nil {
+					errCh <- err
+				}
+			}(pair[0], pair[1])
+		}
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent InsertFriendPair: %v", err)
+	}
+	mustFriend(t, store, 1, 2, true)
+	mustFriend(t, store, 2, 1, true)
+	var n int64
+	socialFail(t, db.Model(&model.UserFriend{}).Where("(user_id = 1 AND friend_id = 2) OR (user_id = 2 AND friend_id = 1)").Count(&n).Error, "count friend rows")
+	if n != 2 {
+		t.Fatalf("friend rows=%d want 2", n)
+	}
 }
 
 func TestGormSocialSearchFilters(t *testing.T) {

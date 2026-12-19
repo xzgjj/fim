@@ -51,6 +51,9 @@ func (c *intConvClient) SendMessage(_ context.Context, req *convpb.SendMessageRe
 func (c *intConvClient) RecallMessage(context.Context, *convpb.RecallMessageReq) (*convpb.RecallMessageResp, error) {
 	return &convpb.RecallMessageResp{}, nil
 }
+func (c *intConvClient) EditMessage(context.Context, *convpb.EditMessageReq) (*convpb.EditMessageResp, error) {
+	return &convpb.EditMessageResp{}, nil
+}
 func (c *intConvClient) MarkRead(context.Context, *convpb.MarkReadReq) (*convpb.MarkReadResp, error) {
 	return &convpb.MarkReadResp{}, nil
 }
@@ -74,6 +77,21 @@ func (c *intConvClient) DeleteConversation(context.Context, *convpb.DeleteConver
 }
 func (c *intConvClient) GetMessage(context.Context, *convpb.GetMessageReq) (*convpb.GetMessageResp, error) {
 	return &convpb.GetMessageResp{}, nil
+}
+func (c *intConvClient) AppendCallRecord(_ context.Context, req *convpb.AppendCallRecordReq) (*convpb.AppendCallRecordResp, error) {
+	return &convpb.AppendCallRecordResp{MessageID: 1, Seq: 1, ConversationID: 5}, nil
+}
+func (c *intConvClient) ListChatFiles(context.Context, *convpb.ListChatFilesReq) (*convpb.ListChatFilesResp, error) {
+	return &convpb.ListChatFilesResp{}, nil
+}
+func (c *intConvClient) AddFavorite(context.Context, *convpb.AddFavoriteReq) (*convpb.AddFavoriteResp, error) {
+	return &convpb.AddFavoriteResp{}, nil
+}
+func (c *intConvClient) ListFavorites(context.Context, *convpb.ListFavoritesReq) (*convpb.ListFavoritesResp, error) {
+	return &convpb.ListFavoritesResp{}, nil
+}
+func (c *intConvClient) DeleteFavorite(context.Context, *convpb.DeleteFavoriteReq) (*convpb.DeleteFavoriteResp, error) {
+	return &convpb.DeleteFavoriteResp{}, nil
 }
 
 type intProducer struct {
@@ -364,9 +382,8 @@ func TestPresenceOpenPublishesAndNotifiesFriend(t *testing.T) {
 	loop := newIntLoop(t, rdb, gwB.hub, "gw-b", nil, &push.Translator{Friends: intFriends{42: {99}}}, prod)
 	ctx := context.Background()
 	intNoErr(t, loop.Handle(ctx, evMsg), "handle presence")
-	frame := expectFrame(t, friendConn, wsproto.CmdPresenceUpdate, 2*time.Second)
-	data := frameMap(t, frame)
-	intMust(t, data["userId"].(float64) == 42 && data["online"] == true, "presence.update data: %v", data)
+	// 在线状态隐藏：好友连接不再收到 presence.update，但内部 presence 仍正常跟踪（线上事件已产生）。
+	assertNoPresenceFrame(t, friendConn, 120*time.Millisecond)
 	assertNoPresenceFrame(t, targetConn, 120*time.Millisecond)
 }
 

@@ -7,12 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"fim/app/conversation/rpc/logic"
+	"fim/internal/cli"
 	"fim/pkg/outbox"
 )
 
@@ -132,6 +134,7 @@ func TestOutboxRelayMaxRetryMarksFailedAndDeadLetters(t *testing.T) {
 	mustTrue(t, published == 0, "attempt2 published=%d", published)
 	row = loadOutboxRow(t, fx, "message.created", key)
 	mustTrue(t, row.Status == outbox.StatusDLQSent && row.RetryCount == 2, "failed row=%+v", row)
+	mustTrue(t, row.PublishedAt != nil, "DLQ-sent row has no published_at for retention")
 	dlq := sender.sentTo("im.event.dlq")
 	mustTrue(t, len(dlq) == 1 && dlq[0].Key == key, "DLQ messages=%+v", dlq)
 	mustTrue(t, bytes.Equal(dlq[0].Value, original.Payload), "DLQ payload differs from outbox payload")
@@ -159,14 +162,7 @@ func TestOutboxRelayGlobalOutageRecoversDLQ(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		published, err := relayer.RelayOnce(ctx)
-		if i == 0 {
-			mustNoErr(t, err, "RelayOnce during global outage")
-		} else {
-			// Retry exhaustion must forward to DLQ; when Kafka is still down
-			// that forwarding failure is surfaced instead of swallowed.
-			mustTrue(t, err != nil && strings.Contains(err.Error(), "kafka unavailable"),
-				"DLQ failure not returned: %v", err)
-		}
+		mustNoErr(t, err, "RelayOnce during global outage")
 		mustTrue(t, published == 0, "published during outage=%d", published)
 		clock = clock.Add(time.Hour)
 	}
@@ -182,6 +178,7 @@ func TestOutboxRelayGlobalOutageRecoversDLQ(t *testing.T) {
 	mustTrue(t, published == 0, "recovered business publish=%d", published)
 	row = loadOutboxRow(t, fx, "message.created", key)
 	mustTrue(t, row.Status == outbox.StatusDLQSent && row.RetryCount == 2, "recovered row=%+v", row)
+	mustTrue(t, row.PublishedAt != nil, "recovered DLQ-sent row has no published_at")
 	mustTrue(t, len(sender.sentTo(logic.TopicIMMessage)) == 0, "failed row replayed to business topic")
 	dlq := sender.sentTo("im.event.dlq")
 	mustTrue(t, len(dlq) == 1 && dlq[0].Key == key, "recovered DLQ=%+v", dlq)
@@ -235,4 +232,93 @@ func TestOutboxRelayConcurrentRelayersPublishOnce(t *testing.T) {
 	var pending int64
 	mustNoErr(t, fx.db.Model(&outbox.Row{}).Where("status = ?", outbox.StatusPending).Count(&pending).Error, "count pending")
 	mustTrue(t, pending == 0, "pending rows left=%d", pending)
+}
+
+func TestOutboxReplayDLQResetsEligibleRows(t *testing.T) {
+	fx := newServiceFixture(t, nil)
+	now := time.Now()
+	old := now.Add(-2 * time.Hour)
+	future := now.Add(time.Hour)
+	rows := []outbox.Row{
+		{EventID: "replay-failed", Topic: logic.TopicIMMessage, MsgKey: "k", Payload: []byte(`{"n":1}`), Status: outbox.StatusFailed, RetryCount: 3, NextRetryAt: &old},
+		{EventID: "replay-dlq", Topic: logic.TopicIMMessage, MsgKey: "k", Payload: []byte(`{"n":2}`), Status: outbox.StatusDLQSent, RetryCount: 4, PublishedAt: &old, NextRetryAt: &old},
+		{EventID: "replay-pending", Topic: logic.TopicIMMessage, MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPending},
+		{EventID: "replay-published", Topic: logic.TopicIMMessage, MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPublished, PublishedAt: &old},
+		{EventID: "replay-leased", Topic: logic.TopicIMMessage, MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusFailed, LockedUntil: &future},
+		{EventID: "replay-selected", Topic: logic.TopicIMMessage, MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusDLQSent, PublishedAt: &old},
+	}
+	for i := range rows {
+		mustNoErr(t, fx.db.Create(&rows[i]).Error, "seed replay row")
+	}
+	byEvent := map[string]uint64{}
+	for _, r := range rows {
+		byEvent[r.EventID] = r.ID
+	}
+	res, err := outbox.ReplayDLQ(context.Background(), fx.db, nil, 2, now)
+	mustNoErr(t, err, "ReplayDLQ first batch")
+	mustTrue(t, res.Replayed == 2 && len(res.IDs) == 2, "first replay result=%+v", res)
+	for _, id := range res.IDs {
+		var row outbox.Row
+		mustNoErr(t, fx.db.First(&row, id).Error, "reload replayed row")
+		mustTrue(t, row.Status == outbox.StatusPending && row.RetryCount == 0, "replayed row=%+v", row)
+		mustTrue(t, row.PublishedAt == nil && row.LockedUntil == nil && row.NextRetryAt != nil, "replayed timestamps=%+v", row)
+	}
+	res, err = outbox.ReplayDLQ(context.Background(), fx.db, []uint64{byEvent["replay-selected"], byEvent["replay-published"]}, 10, now)
+	mustNoErr(t, err, "ReplayDLQ selected")
+	mustTrue(t, res.Replayed == 1 && res.IDs[0] == byEvent["replay-selected"], "selected replay=%+v", res)
+	var leased outbox.Row
+	mustNoErr(t, fx.db.First(&leased, byEvent["replay-leased"]).Error, "reload leased row")
+	mustTrue(t, leased.Status == outbox.StatusFailed, "actively leased row must not be reset: %+v", leased)
+
+	sender := newFlakySender()
+	relayer := &outbox.Relayer{DB: fx.db, Sender: sender, BatchSize: 10, MaxRetry: 3, Logger: discardLogger()}
+	published, err := relayer.RelayOnce(context.Background())
+	mustNoErr(t, err, "RelayOnce replayed rows")
+	mustTrue(t, published == 3 && len(sender.sentTo(logic.TopicIMMessage)) == 3, "published replayed=%d sent=%d", published, len(sender.sentTo(logic.TopicIMMessage)))
+}
+
+func TestOutboxReplayCLI(t *testing.T) {
+	fx := newServiceFixture(t, nil)
+	now := time.Now()
+	row := outbox.Row{EventID: "cli-replay", Topic: logic.TopicIMMessage, MsgKey: "k",
+		Payload: []byte(`{"cli":true}`), Status: outbox.StatusFailed, RetryCount: 2, NextRetryAt: &now}
+	mustNoErr(t, fx.db.Create(&row).Error, "seed CLI replay row")
+	dsn := os.Getenv("FIM_TEST_MYSQL_DSN")
+	var out, errBuf bytes.Buffer
+	code := cli.Run([]string{"outbox", "replay", "--dsn", dsn, "--ids", fmt.Sprint(row.ID), "--json"}, &out, &errBuf)
+	mustTrue(t, code == cli.ExitOK && errBuf.Len() == 0, "cli json code=%d err=%q", code, errBuf.String())
+	var res outbox.ReplayResult
+	mustNoErr(t, json.Unmarshal(out.Bytes(), &res), "decode replay json")
+	mustTrue(t, res.Replayed == 1 && len(res.IDs) == 1 && res.IDs[0] == row.ID, "cli json result=%+v", res)
+	mustNoErr(t, fx.db.Model(&outbox.Row{}).Where("id = ?", row.ID).Update("status", outbox.StatusFailed).Error, "reset row")
+
+	out.Reset()
+	code = cli.Run([]string{"outbox", "replay", "--dsn", dsn, "--ids", fmt.Sprint(row.ID)}, &out, &errBuf)
+	mustTrue(t, code == cli.ExitOK && strings.TrimSpace(out.String()) == fmt.Sprintf("replayed=1 ids=%d", row.ID), "cli text code=%d out=%q", code, out.String())
+	out.Reset()
+	code = cli.Run([]string{"outbox", "replay", "--dsn", dsn, "--ids", fmt.Sprint(row.ID)}, &out, &errBuf)
+	mustTrue(t, code == cli.ExitOK && strings.TrimSpace(out.String()) == "replayed=0", "cli empty code=%d out=%q", code, out.String())
+	mustTrue(t, !strings.Contains(out.String()+errBuf.String(), dsn), "CLI leaked DSN")
+}
+
+func TestOutboxRetentionCleanupBatched(t *testing.T) {
+	fx := newServiceFixture(t, nil)
+	now := time.Now()
+	old := now.Add(-48 * time.Hour)
+	recent := now.Add(-time.Hour)
+	rows := []outbox.Row{
+		{EventID: "ret-old-pub", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPublished, PublishedAt: &old, NextRetryAt: &old, CreatedAt: old},
+		{EventID: "ret-old-dlq", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusDLQSent, PublishedAt: &old, NextRetryAt: &old, CreatedAt: old},
+		{EventID: "ret-new-pub", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPublished, PublishedAt: &recent, NextRetryAt: &recent, CreatedAt: recent},
+		{EventID: "ret-pending", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPending, NextRetryAt: &old, CreatedAt: old},
+	}
+	for i := range rows {
+		mustNoErr(t, fx.db.Create(&rows[i]).Error, "seed retention row")
+	}
+	deleted, err := outbox.CleanupPublished(context.Background(), fx.db, now, 24*time.Hour, 1)
+	mustNoErr(t, err, "cleanup published")
+	mustTrue(t, deleted == 2, "deleted=%d want 2", deleted)
+	var left []outbox.Row
+	mustNoErr(t, fx.db.Where("event_id IN ?", []string{"ret-new-pub", "ret-pending", "ret-old-pub", "ret-old-dlq"}).Find(&left).Error, "reload rows")
+	mustTrue(t, len(left) == 2, "kept=%d want 2: %+v", len(left), left)
 }

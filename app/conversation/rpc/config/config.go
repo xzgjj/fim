@@ -59,6 +59,7 @@ type ConvOptions struct {
 	SyncMaxConvs    int
 	SyncMaxPerConv  int
 	RecallWindow    time.Duration
+	EditWindow      time.Duration
 	PageMaxSize     int
 	Producer        string
 	CacheTTL        time.Duration
@@ -116,17 +117,23 @@ func (c *Config) checkConv() []string {
 	if o.HistoryPageSize > o.HistoryPageMax {
 		problems = append(problems, "conv.history_page_size must not exceed history_page_max")
 	}
-	if o.SyncMaxConvs <= 0 || o.SyncMaxPerConv <= 0 || o.RecallWindow <= 0 || o.CacheTTL <= 0 {
-		problems = append(problems, "conv sync/recall/cache durations must be positive")
+	if o.SyncMaxConvs <= 0 || o.SyncMaxPerConv <= 0 || o.RecallWindow <= 0 || o.EditWindow <= 0 || o.CacheTTL <= 0 {
+		problems = append(problems, "conv sync/recall/edit/cache durations must be positive")
 	}
 	if o.Producer == "" {
 		problems = append(problems, "conv.producer is required")
 	}
-	if c.Outbox.RelayInterval <= 0 || c.Outbox.RelayBatch <= 0 || c.Outbox.MaxRetry <= 0 {
-		problems = append(problems, "outbox relay interval/batch/maxRetry must be positive")
+	problems = append(problems, c.checkPipelines()...)
+	return problems
+}
+
+func (c *Config) checkPipelines() []string {
+	var problems []string
+	if c.Outbox.RelayInterval <= 0 || c.Outbox.RelayBatch <= 0 || c.Outbox.MaxRetry <= 0 || c.Outbox.Retention <= 0 {
+		problems = append(problems, "outbox relay interval/batch/maxRetry/retention must be positive")
 	}
-	if len(c.Kafka.Brokers) == 0 {
-		problems = append(problems, "kafka brokers are required")
+	if len(c.Kafka.Brokers) == 0 || strings.TrimSpace(c.Kafka.DLQTopic) == "" {
+		problems = append(problems, "kafka brokers/dlqTopic are required")
 	}
 	return problems
 }

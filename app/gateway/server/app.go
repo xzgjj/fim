@@ -26,6 +26,8 @@ type App struct {
 	users     UserClient
 	conv      ConversationClient
 	group     GroupClient
+	file      FileClient
+	call      CallSignaler
 	presence  PresenceQuerier
 	pubKey    *rsa.PublicKey
 	logger    *slog.Logger
@@ -57,7 +59,7 @@ func New(opts Options) (*App, error) {
 	}
 	return &App{
 		cfg: opts.Config, rdb: opts.Redis, auth: opts.Auth, users: opts.Users,
-		conv: opts.Conv, group: opts.Group, presence: opts.Presence, pubKey: opts.PublicKey,
+		conv: opts.Conv, group: opts.Group, file: opts.File, call: opts.Call, presence: opts.Presence, pubKey: opts.PublicKey,
 		logger: opts.Logger, limiter: opts.Limiter, now: opts.Now,
 		wsHandler: opts.WSHandler,
 	}, nil
@@ -81,6 +83,7 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodPost, "/api/v1/users/{id}/block", true, a.handleBlockUser},
 		{http.MethodDelete, "/api/v1/users/{id}/block", true, a.handleUnblockUser},
 		{http.MethodGet, "/api/v1/users/{id}", true, a.handleGetUser},
+		{http.MethodGet, "/api/v1/users/{id}/avatar", true, a.handleGetUserAvatar},
 		{http.MethodGet, "/api/v1/friends", true, a.handleListFriends},
 		{http.MethodGet, "/api/v1/friends/requests", true, a.handleListFriendRequests},
 		{http.MethodPost, "/api/v1/friends/apply", true, a.handleApplyFriend},
@@ -102,6 +105,9 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodPost, "/api/v1/groups/{id}/join-requests", true, a.handleApplyJoinGroup},
 		{http.MethodGet, "/api/v1/groups/{id}/notices", true, a.handleListGroupNotices},
 		{http.MethodPost, "/api/v1/groups/{id}/notices", true, a.handlePublishNotice},
+		{http.MethodPut, "/api/v1/groups/{id}/notices/{noticeId}", true, a.handleUpdateNotice},
+		{http.MethodDelete, "/api/v1/groups/{id}/notices/{noticeId}", true, a.handleDeleteNotice},
+		{http.MethodGet, "/api/v1/groups/{id}/avatar", true, a.handleGetGroupAvatar},
 		{http.MethodGet, "/api/v1/groups/{id}", true, a.handleGetGroup},
 		{http.MethodPut, "/api/v1/groups/{id}", true, a.handleUpdateGroup},
 		{http.MethodDelete, "/api/v1/groups/{id}", true, a.handleDisbandGroup},
@@ -114,7 +120,18 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodPut, "/api/v1/conversations/{id}/pin", true, a.handlePinConversation},
 		{http.MethodDelete, "/api/v1/conversations/{id}", true, a.handleDeleteConversation},
 		{http.MethodPost, "/api/v1/messages/{id}/recall", true, a.handleRecallMessageREST},
+		{http.MethodPost, "/api/v1/messages/{id}/edit", true, a.handleEditMessageREST},
+		{http.MethodPost, "/api/v1/messages/{id}/forward", true, a.handleForwardMessage},
 		{http.MethodGet, "/api/v1/messages/{id}", true, a.handleGetMessageREST},
+		{http.MethodPost, "/api/v1/files/upload", true, a.handleUploadFile},
+		{http.MethodGet, "/api/v1/files/{id}", true, a.handleGetFile},
+		{http.MethodGet, "/api/v1/files/{id}/download", true, a.handleDownloadFile},
+		{http.MethodDelete, "/api/v1/files/{id}", true, a.handleDeleteFile},
+		{http.MethodGet, "/api/v1/call/ice", true, a.handleCallICE},
+		{http.MethodGet, "/api/v1/chat-files", true, a.handleListChatFiles},
+		{http.MethodGet, "/api/v1/favorites", true, a.handleListFavorites},
+		{http.MethodPost, "/api/v1/favorites", true, a.handleAddFavorite},
+		{http.MethodDelete, "/api/v1/favorites/{id}", true, a.handleDeleteFavorite},
 	}
 	if a.wsHandler != nil {
 		routes = append(routes, routeEntry{http.MethodGet, "/ws", false, a.wsHandler.ServeHTTP})

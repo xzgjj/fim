@@ -35,7 +35,7 @@ func mustTrue(t *testing.T, ok bool, format string, args ...any) {
 }
 
 func TestGroupConversationLifecycle(t *testing.T) {
-	svc, _, _, _ := newService(t, nil)
+	svc, st, _, _ := newService(t, nil)
 	ctx := t.Context()
 	_, err := svc.CreateGroupConversation(ctx, &pb.CreateGroupConversationReq{})
 	mustCode(t, err, errno.InvalidParam, "invalid request")
@@ -44,6 +44,8 @@ func TestGroupConversationLifecycle(t *testing.T) {
 	created, err := svc.CreateGroupConversation(ctx, &pb.CreateGroupConversationReq{GroupID: 77, MemberIDs: []int64{1, 2, 2, 3}})
 	mustNoErr(t, err, "create")
 	mustTrue(t, created.ConversationID != 0, "created=%+v", created)
+	stored := st.convs[uint64(created.ConversationID)]
+	mustTrue(t, stored != nil && !stored.LastMessageAt.IsZero(), "new group conversation must set last_message_at (regression: zero datetime rejected by MySQL)")
 	again, err := svc.CreateGroupConversation(ctx, &pb.CreateGroupConversationReq{GroupID: 77, MemberIDs: []int64{1, 2}})
 	mustNoErr(t, err, "idempotent create")
 	mustTrue(t, again.ConversationID == created.ConversationID, "again=%+v created=%+v", again, created)

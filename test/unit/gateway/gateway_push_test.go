@@ -47,24 +47,32 @@ func testGatewayConfig() config.Config {
 }
 
 type fakeConvClient struct {
-	lastSend     *convpb.SendMessageReq
-	lastSync     *convpb.SyncMessagesReq
-	lastRead     *convpb.MarkReadReq
-	lastPin      *convpb.PinConversationReq
-	lastRecall   *convpb.RecallMessageReq
-	lastGet      *convpb.GetMessageReq
-	lastListMsg  *convpb.ListMessagesReq
-	lastDelete   *convpb.DeleteConversationReq
-	sendErr      error
-	listErr      error
-	syncErr      error
-	readErr      error
-	pinErr       error
-	recallErr    error
-	getErr       error
-	deleteErr    error
-	message      *imdto.MessageDTO
-	syncMessages []imdto.MessageDTO
+	lastSend       *convpb.SendMessageReq
+	lastSync       *convpb.SyncMessagesReq
+	lastRead       *convpb.MarkReadReq
+	lastPin        *convpb.PinConversationReq
+	lastRecall     *convpb.RecallMessageReq
+	lastEdit       *convpb.EditMessageReq
+	lastGet        *convpb.GetMessageReq
+	lastCallRecord *convpb.AppendCallRecordReq
+	lastListMsg    *convpb.ListMessagesReq
+	lastDelete     *convpb.DeleteConversationReq
+	lastChatFiles  *convpb.ListChatFilesReq
+	lastAddFav     *convpb.AddFavoriteReq
+	lastListFav    *convpb.ListFavoritesReq
+	lastDelFav     *convpb.DeleteFavoriteReq
+	sendErr        error
+	listErr        error
+	syncErr        error
+	readErr        error
+	pinErr         error
+	recallErr      error
+	editErr        error
+	getErr         error
+	deleteErr      error
+	message        *imdto.MessageDTO
+	messages       map[int64]*imdto.MessageDTO
+	syncMessages   []imdto.MessageDTO
 }
 
 func (f *fakeConvClient) SendMessage(_ context.Context, req *convpb.SendMessageReq) (*convpb.SendMessageResp, error) {
@@ -81,6 +89,17 @@ func (f *fakeConvClient) RecallMessage(_ context.Context, req *convpb.RecallMess
 		return nil, f.recallErr
 	}
 	return &convpb.RecallMessageResp{MessageID: req.MessageID, ConversationID: 5, OperatorID: req.UserID, RecalledAt: 1800}, nil
+}
+
+func (f *fakeConvClient) EditMessage(_ context.Context, req *convpb.EditMessageReq) (*convpb.EditMessageResp, error) {
+	f.lastEdit = req
+	if f.editErr != nil {
+		return nil, f.editErr
+	}
+	dto := imdto.MessageDTO{ID: req.MessageID, ConversationID: 5, Seq: 7, SenderID: req.UserID, MsgType: 1, Content: req.Content, EditedAt: 1800}
+	return &convpb.EditMessageResp{
+		MessageID: req.MessageID, ConversationID: 5, OperatorID: req.UserID, EditedAt: 1800, Message: &dto,
+	}, nil
 }
 
 func (f *fakeConvClient) MarkRead(_ context.Context, req *convpb.MarkReadReq) (*convpb.MarkReadResp, error) {
@@ -144,10 +163,68 @@ func (f *fakeConvClient) GetMessage(_ context.Context, req *convpb.GetMessageReq
 	if f.getErr != nil {
 		return nil, f.getErr
 	}
+	if f.messages != nil {
+		if msg, ok := f.messages[req.MessageID]; ok {
+			return &convpb.GetMessageResp{Message: msg}, nil
+		}
+	}
 	if f.message != nil {
 		return &convpb.GetMessageResp{Message: f.message}, nil
 	}
 	return &convpb.GetMessageResp{Message: &imdto.MessageDTO{ID: req.MessageID, ConversationID: 5, Seq: 7}}, nil
+}
+
+func (f *fakeConvClient) AppendCallRecord(_ context.Context, req *convpb.AppendCallRecordReq) (*convpb.AppendCallRecordResp, error) {
+	f.lastCallRecord = req
+	if f.sendErr != nil {
+		return nil, f.sendErr
+	}
+	return &convpb.AppendCallRecordResp{MessageID: 200, Seq: 8, ConversationID: 5, CreatedAt: 1700}, nil
+}
+
+func (f *fakeConvClient) ListChatFiles(_ context.Context, req *convpb.ListChatFilesReq) (*convpb.ListChatFilesResp, error) {
+	f.lastChatFiles = req
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &convpb.ListChatFilesResp{
+		Items: []convpb.ChatFileDTO{{
+			MessageID: 11, ConversationID: 5, SenderID: 7, MsgType: 3,
+			Content: []byte(`{"fileId":9,"name":"spec.pdf","size":1024}`), CreatedAt: 1700,
+		}},
+		HasMore: true, NextCursor: 11,
+	}, nil
+}
+
+func (f *fakeConvClient) AddFavorite(_ context.Context, req *convpb.AddFavoriteReq) (*convpb.AddFavoriteResp, error) {
+	f.lastAddFav = req
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &convpb.AddFavoriteResp{Favorite: &convpb.FavoriteDTO{
+		FavoriteID: 31, MessageID: req.MessageID, ConversationID: 5, SenderID: 7, MsgType: 1,
+		Content: []byte(`{"text":"hello"}`), CreatedAt: 1700,
+	}}, nil
+}
+
+func (f *fakeConvClient) ListFavorites(_ context.Context, req *convpb.ListFavoritesReq) (*convpb.ListFavoritesResp, error) {
+	f.lastListFav = req
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &convpb.ListFavoritesResp{
+		Items:      []convpb.FavoriteDTO{{FavoriteID: 31, MessageID: 11, ConversationID: 5, MsgType: 1, CreatedAt: 1700}},
+		HasMore:    false,
+		NextCursor: 31,
+	}, nil
+}
+
+func (f *fakeConvClient) DeleteFavorite(_ context.Context, req *convpb.DeleteFavoriteReq) (*convpb.DeleteFavoriteResp, error) {
+	f.lastDelFav = req
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return &convpb.DeleteFavoriteResp{FavoriteID: req.FavoriteID}, nil
 }
 
 type fakePresence struct {
@@ -160,9 +237,7 @@ func (f fakePresence) QueryPresence(_ context.Context, callerID, targetID int64)
 		return server.PresenceState{}, f.err
 	}
 	st := f.state
-	if st.UserID == 0 {
-		st.UserID = targetID
-	}
+	st.UserID = targetID
 	return st, nil
 }
 
@@ -273,6 +348,13 @@ func TestGatewayConversationRESTStateChanges(t *testing.T) {
 	mustTrue(t, env.Code == 0, "recall: %+v", env)
 	mustTrue(t, conv.lastRecall.MessageID == 100 && conv.lastRecall.UserID == 1, "recall req=%+v", conv.lastRecall)
 
+	env = parseEnv(t, h.do(http.MethodPost, "/api/v1/messages/100/edit", map[string]any{"content": map[string]string{"text": "edited"}}, auth))
+	mustTrue(t, env.Code == 0, "edit: %+v", env)
+	mustTrue(t, conv.lastEdit.MessageID == 100 && conv.lastEdit.UserID == 1 && string(conv.lastEdit.Content) == `{"text":"edited"}`, "edit req=%+v", conv.lastEdit)
+	var edited imdto.MessageDTO
+	decodeData(t, env, &edited)
+	mustTrue(t, edited.ID == 100 && edited.EditedAt == 1800 && string(edited.Content) == `{"text":"edited"}`, "edit data=%+v", edited)
+
 	env = parseEnv(t, h.do(http.MethodGet, "/api/v1/messages/100", nil, auth))
 	mustTrue(t, env.Code == 0, "get message: %+v", env)
 
@@ -284,11 +366,19 @@ func TestGatewayConversationRESTStateChanges(t *testing.T) {
 func TestGatewayPresenceREST(t *testing.T) {
 	h, _ := newGWConv(t, &fakeConvClient{}, fakePresence{state: server.PresenceState{UserID: 2, Online: true, LastActiveAt: 123}})
 	auth := h.authed(t, 1, 77)
+	// 其他用户的在线状态隐藏：即使底层在线，也只返回 hidden 占位且不泄露 online/lastActiveAt。
 	env := parseEnv(t, h.do(http.MethodGet, "/api/v1/users/2/presence", nil, auth))
 	mustTrue(t, env.Code == 0, "presence: %+v", env)
 	var ps server.PresenceState
 	decodeData(t, env, &ps)
-	mustTrue(t, ps.UserID == 2 && ps.Online && ps.LastActiveAt == 123, "presence data=%+v", ps)
+	mustTrue(t, ps.UserID == 2 && ps.Hidden && !ps.Online && ps.LastActiveAt == 0, "hidden presence data=%+v", ps)
+
+	// 查询自己仍可读取真实在线态（内部/调试用途）。
+	env = parseEnv(t, h.do(http.MethodGet, "/api/v1/users/1/presence", nil, auth))
+	mustTrue(t, env.Code == 0, "self presence: %+v", env)
+	var self server.PresenceState
+	decodeData(t, env, &self)
+	mustTrue(t, self.UserID == 1 && !self.Hidden && self.Online && self.LastActiveAt == 123, "self presence data=%+v", self)
 }
 
 func TestGatewayConversationRESTValidationErrors(t *testing.T) {
@@ -320,9 +410,10 @@ func TestGatewayConversationRESTRPCErrorMapping(t *testing.T) {
 		{func() { conv.readErr = errno.New(errno.Forbidden, "") }, http.MethodPost, "/api/v1/conversations/5/read", map[string]any{"readSeq": 1}, errno.Forbidden},
 		{func() { conv.pinErr = errno.New(errno.InvalidParam, "") }, http.MethodPut, "/api/v1/conversations/5/pin", map[string]any{"pinned": true}, errno.InvalidParam},
 		{func() { conv.recallErr = errno.New(errno.RecallExpired, "") }, http.MethodPost, "/api/v1/messages/100/recall", nil, errno.RecallExpired},
+		{func() { conv.editErr = errno.New(errno.EditExpired, "") }, http.MethodPost, "/api/v1/messages/100/edit", map[string]any{"content": map[string]string{"text": "x"}}, errno.EditExpired},
 		{func() { conv.getErr = errno.New(errno.MessageNotFound, "") }, http.MethodGet, "/api/v1/messages/100", nil, errno.MessageNotFound},
 		{func() { conv.deleteErr = errno.New(errno.GroupPermissionDenied, "") }, http.MethodDelete, "/api/v1/conversations/5", nil, errno.GroupPermissionDenied},
-		{func() {}, http.MethodGet, "/api/v1/users/2/presence", nil, errno.InternalError},
+		{func() {}, http.MethodGet, "/api/v1/users/1/presence", nil, errno.InternalError},
 	}
 	for _, c := range cases {
 		c.setup()
@@ -341,7 +432,7 @@ func TestGatewayConversationRESTNilDependencies(t *testing.T) {
 	mustTrue(t, env.Code == 0, "nil presence code=%d", env.Code)
 	var ps server.PresenceState
 	decodeData(t, env, &ps)
-	mustTrue(t, ps.UserID == 2 && !ps.Online, "nil presence data=%+v", ps)
+	mustTrue(t, ps.UserID == 2 && !ps.Online && ps.Hidden, "nil presence data=%+v", ps)
 }
 
 func wsFrame(t *testing.T, cmd, reqID string, data any) *wsproto.Frame {
@@ -383,6 +474,15 @@ func TestGatewayWSHandleFrameSendRecallRead(t *testing.T) {
 	mustTrue(t, f.Cmd == wsproto.CmdMsgRecall, "recall frame: %+v", f)
 	mustTrue(t, data["messageId"].(float64) == 100 && data["operatorId"].(float64) == 1, "recall data: %v", data)
 	mustTrue(t, data["recalledAt"].(float64) == 1800, "recall data: %v", data)
+
+	out = h.app.HandleFrame(ctx, 1, "d1", wsFrame(t, wsproto.CmdMsgEdit, "r2e", map[string]any{
+		"messageId": 100, "content": map[string]string{"text": "edited"},
+	}))
+	f, data = mustOneFrame(t, out)
+	mustTrue(t, f.Cmd == wsproto.CmdMsgEdit && f.ReqID == "r2e", "edit frame: %+v", f)
+	mustTrue(t, data["messageId"].(float64) == 100 && data["operatorId"].(float64) == 1 && data["editedAt"].(float64) == 1800, "edit data: %v", data)
+	mustTrue(t, data["message"].(map[string]any)["editedAt"].(float64) == 1800, "edit message: %v", data["message"])
+	mustTrue(t, conv.lastEdit.MessageID == 100 && conv.lastEdit.UserID == 1, "edit req: %+v", conv.lastEdit)
 
 	out = h.app.HandleFrame(ctx, 1, "d1", wsFrame(t, wsproto.CmdMsgRead, "r3", map[string]any{"conversationId": 5, "readSeq": 6}))
 	f, data = mustOneFrame(t, out)
@@ -438,7 +538,7 @@ func TestGatewayWSHandleFrameErrors(t *testing.T) {
 	mustTrue(t, f.Cmd == wsproto.CmdError, "pin err: %+v", f)
 
 	f, data = mustOneFrame(t, h.app.HandleFrame(ctx, 1, "d1", wsFrame(t, wsproto.CmdCallInvite, "r13", map[string]any{})))
-	mustTrue(t, f.Cmd == wsproto.CmdError && data["message"] == "能力未开放", "unimplemented: %+v %v", f, data)
+	mustTrue(t, f.Cmd == wsproto.CmdError && data["code"].(float64) == float64(errno.InternalError) && data["message"] == "通话服务未接入", "call unavailable: %+v %v", f, data)
 	f, data = mustOneFrame(t, h.app.HandleFrame(ctx, 1, "d1", wsFrame(t, "bogus.cmd", "r14", map[string]any{})))
 	mustTrue(t, f.Cmd == wsproto.CmdError && data["message"] == "未知命令", "unknown: %+v %v", f, data)
 }

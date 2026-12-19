@@ -136,8 +136,8 @@ func frameCmd(t *testing.T, raw []byte) (wsproto.Frame, map[string]any) {
 func TestTranslatorMessageCreatedFanout(t *testing.T) {
 	tr := &push.Translator{}
 	env := mustEnvelope(t, "e1", "message.created", push.MessageCreatedPayload{
-		ConversationID: 9, ConversationType: 1, MemberIDs: []int64{1, 2, 0},
-		Conversation: imdto.ConversationSummary{ID: 9, LastSeq: 5, LastMessageID: 77},
+		ConversationID: 9, ConversationType: 2, MemberIDs: []int64{1, 2, 0},
+		Conversation: imdto.ConversationSummary{ID: 9, GroupID: 88, LastSeq: 5, LastMessageID: 77},
 		Message:      imdto.MessageDTO{ID: 77, ConversationID: 9, SenderID: 1, Seq: 5, MsgType: 1, Content: json.RawMessage(`{"text":"hi"}`)},
 	})
 	actions, err := tr.Translate(context.Background(), push.TopicMessage, &env)
@@ -163,11 +163,47 @@ func TestTranslatorMessageCreatedFanout(t *testing.T) {
 		if f2.Cmd != wsproto.CmdConvUpdate || d2["conversation"] == nil {
 			t.Fatalf("want conv.update, got %s %v", f2.Cmd, d2)
 		}
+		conv, _ := d2["conversation"].(map[string]any)
+		if conv["groupId"].(float64) != 88 {
+			t.Fatalf("conv.update lost groupId: %v", conv)
+		}
 	}
 	// Unknown event type is ignored without error.
 	env.EventType = "message.deleted"
 	if got, err := tr.Translate(context.Background(), push.TopicMessage, &env); err != nil || len(got) != 0 {
 		t.Fatalf("unexpected unknown message event result: %v %v", got, err)
+	}
+}
+
+func TestTranslatorConversationFallbackMembers(t *testing.T) {
+	ctx := context.Background()
+	var calls []int64
+	tr := &push.Translator{GroupMembers: func(_ context.Context, _, convID int64) ([]int64, error) {
+		calls = append(calls, convID)
+		return []int64{11, 12, 13}, nil
+	}}
+	recall := mustEnvelope(t, "e2", "message.recalled", push.RecallPayload{
+		ConversationID: 5, MessageID: 8, OperatorID: 1, RecalledAt: 99, Seq: 8,
+	})
+	acts, err := tr.Translate(ctx, push.TopicConversation, &recall)
+	mustNoErr(t, err, "recall fallback")
+	mustTrue(t, len(acts) == 6, "recall fallback actions=%d", len(acts))
+	read := mustEnvelope(t, "e3", "conv.read", push.ReadPayload{ConversationID: 5, UserID: 2, ReadSeq: 7})
+	acts, err = tr.Translate(ctx, push.TopicConversation, &read)
+	mustNoErr(t, err, "read fallback")
+	mustTrue(t, len(acts) == 3 && len(calls) == 2, "read fallback actions=%d calls=%v", len(acts), calls)
+
+	empty := &push.Translator{GroupMembers: func(context.Context, int64, int64) ([]int64, error) {
+		return nil, nil
+	}}
+	acts, err = empty.Translate(ctx, push.TopicConversation, &read)
+	mustNoErr(t, err, "read actor fallback")
+	mustTrue(t, len(acts) == 1 && acts[0].UserID == 2, "read actor fallback=%+v", acts)
+	boom := &push.Translator{GroupMembers: func(context.Context, int64, int64) ([]int64, error) {
+		return nil, errors.New("members down")
+	}}
+	if _, err := boom.Translate(ctx, push.TopicConversation, &read); err == nil {
+		t.Fatal("member resolver failure should propagate")
 	}
 }
 
@@ -183,6 +219,29 @@ func TestTranslatorConversationEvents(t *testing.T) {
 	mustTrue(t, len(acts) == 4, "recall actions=%d", len(acts))
 	expectPushCmd(t, acts[0].Frame, wsproto.CmdMsgRecall)
 	expectPushCmd(t, acts[1].Frame, wsproto.CmdConvUpdate)
+
+	editedDTO := imdto.MessageDTO{ID: 8, ConversationID: 5, Seq: 8, SenderID: 1, MsgType: 1, Content: []byte(`{"text":"new"}`), EditedAt: 1234}
+	editLast := mustEnvelope(t, "e2e", "message.edited", push.EditPayload{
+		ConversationID: 5, MemberIDs: []int64{1, 2}, MessageID: 8, OperatorID: 1, EditedAt: 1234,
+		Conversation: imdto.ConversationSummary{ID: 5, LastSeq: 8, LastMessageID: 8, LastMessageAt: 1000}, Message: editedDTO,
+	})
+	acts, err = tr.Translate(ctx, push.TopicConversation, &editLast)
+	mustNoErr(t, err, "edit last")
+	mustTrue(t, len(acts) == 4, "edit last actions=%d", len(acts))
+	fe, de := frameCmd(t, acts[0].Frame)
+	mustTrue(t, fe.Cmd == wsproto.CmdMsgEdit && de["messageId"].(float64) == 8 && de["editedAt"].(float64) == 1234, "edit frame: %+v %v", fe, de)
+	mustTrue(t, de["message"].(map[string]any)["editedAt"].(float64) == 1234, "edit message=%v", de["message"])
+	expectPushCmd(t, acts[1].Frame, wsproto.CmdConvUpdate)
+
+	editOlder := mustEnvelope(t, "e2o", "message.edited", push.EditPayload{
+		ConversationID: 5, MemberIDs: []int64{1, 2}, MessageID: 8, OperatorID: 1, EditedAt: 1234,
+		Conversation: imdto.ConversationSummary{ID: 5, LastSeq: 9, LastMessageID: 9, LastMessageAt: 2000}, Message: editedDTO,
+	})
+	acts, err = tr.Translate(ctx, push.TopicConversation, &editOlder)
+	mustNoErr(t, err, "edit older")
+	mustTrue(t, len(acts) == 2, "edit older actions=%d", len(acts))
+	expectPushCmd(t, acts[0].Frame, wsproto.CmdMsgEdit)
+	expectPushCmd(t, acts[1].Frame, wsproto.CmdMsgEdit)
 
 	read := mustEnvelope(t, "e3", "conv.read", push.ReadPayload{ConversationID: 5, MemberIDs: []int64{1, 2}, UserID: 2, ReadSeq: 7})
 	acts, err = tr.Translate(ctx, push.TopicConversation, &read)
@@ -217,13 +276,9 @@ func TestTranslatorPresenceFanout(t *testing.T) {
 	presence := mustEnvelope(t, "e8", "presence.online", push.PresenceEventPayload{
 		UserID: 3, Online: true, Devices: []push.PresenceDevice{{DeviceID: "d1", GatewayID: "gw-a"}}, TS: 456,
 	})
+	// 在线状态已隐藏：合法 presence 事件仍可解析，但不再向好友扇出 presence.update。
 	acts, err := tr.Translate(ctx, push.TopicPresence, &presence)
-	mustTrue(t, err == nil && len(acts) == 2, "presence: %+v %v", acts, err)
-	mustTrue(t, acts[0].UserID == 10 && acts[1].UserID == 11, "presence targets %+v", acts)
-	f, d := frameCmd(t, acts[0].Frame)
-	mustTrue(t, f.Cmd == wsproto.CmdPresenceUpdate, "presence cmd=%s", f.Cmd)
-	mustTrue(t, d["online"] == true, "online=%v", d["online"])
-	mustTrue(t, d["lastActiveAt"].(float64) == 456, "lastActiveAt=%v", d["lastActiveAt"])
+	mustTrue(t, err == nil && len(acts) == 0, "presence actions: %+v %v", acts, err)
 }
 
 func translateErr(t *testing.T, tr *push.Translator, topic, eventType string) error {
@@ -239,6 +294,7 @@ func TestTranslatorMalformedPayloadsReturnError(t *testing.T) {
 	cases := []struct{ topic, eventType string }{
 		{push.TopicMessage, "message.created"},
 		{push.TopicConversation, "message.recalled"},
+		{push.TopicConversation, "message.edited"},
 		{push.TopicConversation, "conv.read"},
 		{push.TopicConversation, "conv.pin"},
 		{push.TopicConversation, "conv.deleted"},
@@ -253,8 +309,8 @@ func TestTranslatorMalformedPayloadsReturnError(t *testing.T) {
 	mustTrue(t, err != nil, "want error for auth event without userId")
 	friendErr := &push.Translator{Friends: fakeFriendResolver{err: errors.New("rpc down")}}
 	ev := mustEnvelope(t, "p", "presence.online", push.PresenceEventPayload{UserID: 3, Online: true})
-	_, err = friendErr.Translate(ctx, push.TopicPresence, &ev)
-	mustTrue(t, err != nil, "want friend resolver error propagated")
+	acts, err := friendErr.Translate(ctx, push.TopicPresence, &ev)
+	mustTrue(t, err == nil && len(acts) == 0, "presence fanout must not depend on friend resolver: %v %v", acts, err)
 	unknown := push.Envelope{EventID: "u", EventType: "other"}
 	actions, err := tr.Translate(ctx, "unknown.topic", &unknown)
 	mustTrue(t, err == nil && len(actions) == 0, "unknown topic: %v %v", actions, err)

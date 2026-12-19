@@ -1,4 +1,5 @@
 import { runtime, wsEndpoint } from "@/config/runtime";
+import { t } from "@/i18n/locales";
 import { ApiError, ErrorCode, errorMessage } from "@/utils/error";
 import { nextId } from "@/utils/ulid";
 import { decodeFrame, encodeFrame } from "./codec";
@@ -38,15 +39,18 @@ export class AckTimeoutError extends Error {
 }
 
 export class RealtimeRequestError extends Error {
+  readonly code: number;
+
   constructor(code: number, message?: string) {
     super(errorMessage(code, message));
     this.name = "RealtimeRequestError";
+    this.code = code;
   }
 }
 
 export class DisconnectedError extends Error {
   constructor() {
-    super("连接已断开");
+    super(t("连接已断开"));
     this.name = "DisconnectedError";
   }
 }
@@ -97,6 +101,7 @@ export class RealtimeClient {
   private generation = 0;
   private connState: ConnectionState = "idle";
   private readonly listeners = new Map<string, Set<(data: Record<string, unknown>, frame: Frame) => void>>();
+  private readonly callFrameListeners = new Set<(cmd: string, data: Record<string, unknown>, frame: Frame) => void>();
 
   constructor(private readonly deps: RealtimeDeps) {}
 
@@ -231,6 +236,24 @@ export class RealtimeClient {
     };
   }
 
+  /** Subscribes to inbound call.* frames; CallManager owns the actual call state. */
+  onCallFrame(listener: (cmd: string, data: Record<string, unknown>, frame: Frame) => void): () => void {
+    this.callFrameListeners.add(listener);
+    return () => {
+      this.callFrameListeners.delete(listener);
+    };
+  }
+
+  private emitCallFrame(cmd: string, data: Record<string, unknown>, frame: Frame): void {
+    for (const listener of this.callFrameListeners) {
+      try {
+        listener(cmd, data, frame);
+      } catch (err) {
+        this.deps.logger?.warn("call frame listener failed", err);
+      }
+    }
+  }
+
   private emit(cmd: string, data: Record<string, unknown>, frame: Frame): void {
     const set = this.listeners.get(cmd);
     if (!set) return;
@@ -248,7 +271,7 @@ export class RealtimeClient {
     this.awaitingPong = false;
     if (frame.cmd === Cmd.kick) {
       const data = dataRecord(frame);
-      this.handleKick(String(data.reason ?? ""), String(data.message ?? "你已被下线"));
+      this.handleKick(String(data.reason ?? ""), String(data.message ?? t("你已被下线")));
       return;
     }
     if (frame.cmd === Cmd.authExpired) {
@@ -268,7 +291,9 @@ export class RealtimeClient {
     }
     if (frame.reqId) this.settlePending(frame);
     if (frame.cmd === Cmd.msgAck) return;
-    this.emit(frame.cmd, dataRecord(frame), frame);
+    const data = dataRecord(frame);
+    this.emit(frame.cmd, data, frame);
+    if (frame.cmd.startsWith("call.")) this.emitCallFrame(frame.cmd, data, frame);
     this.deps.onFrame?.(frame);
   }
 

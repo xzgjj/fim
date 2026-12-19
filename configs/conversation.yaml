@@ -37,7 +37,7 @@ UserRPC:
 
 GroupRPC:
   Endpoints:
-    - 127.0.0.1:9093
+    - 127.0.0.1:9097
   Timeout: 2s
 
 Conv:
@@ -46,7 +46,8 @@ Conv:
   HistoryPageMax: 100
   SyncMaxConvs: 20
   SyncMaxPerConv: 100
-  RecallWindow: 2m
+  RecallWindow: 24h # 消息撤回上限：超过 24 小时不可撤回
+  EditWindow: 24h # 消息编辑上限：超过 24 小时不可编辑
   PageMaxSize: 50
   Producer: conversation
   CacheTTL: 30s
@@ -55,3 +56,4 @@ Outbox:
   RelayInterval: 500ms # M2 实测：600 条事件 1.5s 内清空 pending
   RelayBatch: 50 # M2 实测：145 msg/s 写入下单批 50 可稳定追平
   MaxRetry: 5 # M2 故障窗口验证：耗尽后转 DLQ 并可恢复补投
+  Retention: 168h # 终态 outbox 保留期（7 天），CI/迁移可调

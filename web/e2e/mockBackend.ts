@@ -33,6 +33,101 @@ interface Conn {
   alive: boolean;
 }
 
+interface StoredFile {
+  fileId: number;
+  uploaderId: number;
+  name: string;
+  size: number;
+  mime: string;
+  category: number;
+  bytes?: Buffer;
+}
+
+interface StoredCall {
+  callId: string;
+  callerId: number;
+  calleeId: number;
+  media: "audio" | "video";
+  sdp: string;
+  state: "ringing" | "connected";
+  acceptedAt: number;
+}
+
+interface StoredFavorite {
+  favoriteId: number;
+  userId: number;
+  messageId: number;
+  conversationId: number;
+  senderId: number;
+  msgType: number;
+  content: unknown;
+  createdAt: number;
+}
+
+interface ParsedUpload {
+  fields: Record<string, string>;
+  file?: { filename: string; mime: string; size: number; bytes: Buffer };
+}
+
+function parseMultipart(buffer: Buffer, contentType: string): ParsedUpload {
+  const fields: Record<string, string> = {};
+  const boundaryMatch = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType);
+  const boundary = boundaryMatch ? `--${(boundaryMatch[1] ?? boundaryMatch[2] ?? "").trim()}` : "";
+  if (!boundary) return { fields };
+  const raw = buffer.toString("latin1");
+  let parsed: ParsedUpload = { fields };
+  for (const part of raw.split(boundary)) {
+    if (!part.includes("Content-Disposition")) continue;
+    const headerEnd = part.indexOf("\r\n\r\n");
+    if (headerEnd < 0) continue;
+    const headers = part.slice(0, headerEnd);
+    let body = part.slice(headerEnd + 4);
+    if (body.endsWith("\r\n")) body = body.slice(0, -2);
+    const nameMatch = /name="([^"]*)"/.exec(headers);
+    if (!nameMatch) continue;
+    const fileNameMatch = /filename="([^"]*)"/.exec(headers);
+    if (fileNameMatch) {
+      const mimeMatch = /content-type:\s*([^\r\n]+)/i.exec(headers);
+      const bytes = Buffer.from(body, "latin1");
+      parsed.file = {
+        // FormData writes raw UTF-8 bytes into the header; parseMultipart reads
+        // headers as latin1, so decode the filename back as UTF-8.
+        filename: Buffer.from(fileNameMatch[1] ?? "file", "latin1").toString("utf8"),
+        mime: (mimeMatch?.[1] ?? "application/octet-stream").trim(),
+        size: bytes.length,
+        bytes
+      };
+    } else {
+      fields[nameMatch[1]!] = body;
+    }
+  }
+  return parsed;
+}
+
+function silentWavDataUrl(): string {
+  const sampleRate = 8000;
+  const dataSize = sampleRate; // one second of 8-bit mono silence
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write("WAVEfmt ", 8, "ascii");
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate, 28);
+  header.writeUInt16LE(1, 32);
+  header.writeUInt16LE(8, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(dataSize, 40);
+  const pcm = Buffer.alloc(dataSize, 128);
+  return `data:audio/wav;base64,${Buffer.concat([header, pcm]).toString("base64")}`;
+}
+
+const MOCK_IMAGE_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="#4e8df5"/></svg>'
+)}`;
+
 export interface ReceivedFrame {
   userId: number;
   cmd: string;
@@ -88,13 +183,20 @@ export class MockBackend {
     createdAt: number;
   }> = [];
   readonly blockedUsers = new Set<string>();
+  readonly files: StoredFile[] = [];
+  readonly calls = new Map<string, StoredCall>();
+  private fileSeq = 0;
   readonly groups: Array<Record<string, unknown> & { groupId: number; ownerId: number; memberIds: number[] }> = [];
   readonly groupNotices: Array<{ noticeId: number; groupId: number; publisherId: number; content: string; createdAt: number }> = [];
   readonly joinRequests: Array<{ requestId: number; groupId: number; userId: number; message: string; status: number; createdAt: number }> = [];
+  readonly favorites: StoredFavorite[] = [];
+  readonly recallExpiredIds = new Set<number>();
+  readonly editExpiredIds = new Set<number>();
   private friendSeq = 0;
   private groupSeq = 0;
   private noticeSeq = 0;
   private joinSeq = 0;
+  private favoriteSeq = 0;
   private convSeq = 300;
   private groupMutes = new Map<string, number>();
   refreshCalls = 0;
@@ -103,6 +205,8 @@ export class MockBackend {
 
   private accessTokens = new Map<string, TokenRecord>();
   private refreshTokens = new Map<string, TokenRecord>();
+  /** 同账号同设备活跃会话（userId:deviceId），对齐后端 30009 拦截。 */
+  private activeDeviceSessions = new Set<string>();
   private tickets = new Map<string, number>();
   private conns = new Set<Conn>();
   private tokenSeq = 0;
@@ -135,6 +239,31 @@ export class MockBackend {
   async install(context: BrowserContext): Promise<void> {
     await context.route("**/api/v1/**", (route) => this.handleRest(route));
     await context.routeWebSocket(/\/ws/, (route) => this.attachSocket(route));
+  }
+
+  /** Marks the latest message with matching text as older than the 24h edit window. */
+  expireEditByText(text: string): number {
+    const messageId = this.findLatestTextMessageId(text);
+    if (messageId > 0) this.editExpiredIds.add(messageId);
+    return messageId;
+  }
+
+  private findLatestTextMessageId(text: string): number {
+    for (const conv of this.conversations) {
+      for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
+        const message = conv.messages[i]!;
+        const content = message.content as Record<string, unknown> | undefined;
+        if (message.msgType === 1 && content && typeof content === "object" && content.text === text) return message.id;
+      }
+    }
+    return 0;
+  }
+
+  /** Marks the latest message with matching text as older than the 24h recall window. */
+  expireRecallByText(text: string): number {
+    const messageId = this.findLatestTextMessageId(text);
+    if (messageId > 0) this.recallExpiredIds.add(messageId);
+    return messageId;
   }
 
   duplicateLastPush(conversationId = 100): void {
@@ -213,9 +342,17 @@ export class MockBackend {
       lastSeq: conv.lastSeq,
       pinned: conv.pinned,
       pinnedAt: conv.pinnedAt,
-      unreadCount: 0,
-      peer: this.publicUser(peerId)
+      unreadCount: 0
     };
+    if (conv.type === 2) {
+      const group = this.groups.find((g) => Number(g.conversationId) === conv.id);
+      if (group) {
+        result.groupId = group.groupId;
+        result.group = this.groupView(group, userId) as unknown as ConversationDTO["group"];
+      }
+    } else {
+      result.peer = this.publicUser(peerId);
+    }
     if (last) {
       result.lastMessageId = last.id;
       result.lastMessageAt = last.createdAt;
@@ -308,20 +445,8 @@ export class MockBackend {
     this.broadcastPresence(userId, true);
   }
 
-  private broadcastPresence(userId: number, online: boolean): void {
-    for (const user of this.users) {
-      if (user.userId === userId) continue;
-      this.sendToUser(user.userId, {
-        cmd: "presence.update",
-        ts: nowMs(),
-        data: { userId, online, lastActiveAt: nowMs() }
-      });
-      this.sendToUser(userId, {
-        cmd: "presence.update",
-        ts: nowMs(),
-        data: { userId: user.userId, online: this.isOnline(user.userId), lastActiveAt: nowMs() }
-      });
-    }
+  private broadcastPresence(_userId: number, _online: boolean): void {
+    // 在线状态已隐藏：不再向其他用户广播 presence.update。
   }
 
   private handleClientFrame(conn: Conn, raw: string): void {
@@ -343,9 +468,11 @@ export class MockBackend {
     }
     if (cmd === "msg.send") this.handleWsSend(conn, reqId, data);
     else if (cmd === "msg.recall") this.handleWsRecall(conn, reqId, data);
+    else if (cmd === "msg.edit") this.handleWsEdit(conn, reqId, data);
     else if (cmd === "msg.read") this.handleWsRead(conn, reqId, data);
     else if (cmd === "conv.pin") this.handleWsPin(conn, reqId, data);
     else if (cmd === "msg.sync") this.handleWsSync(conn, reqId, data);
+    else if (cmd.startsWith("call.")) this.handleCallFrame(conn, cmd, data);
     else {
       this.sendToConn(conn, {
         cmd: "error",
@@ -360,9 +487,19 @@ export class MockBackend {
     const conv = this.findConversation(Number(data.conversationId ?? 100));
     if (!conv || !this.isMember(conv, conn.userId)) return;
     const clientMsgId = typeof data.clientMsgId === "string" ? data.clientMsgId : "";
+    const msgType = Number(data.msgType ?? 1);
+    let payload: Json | null = data;
+    if (msgType >= 2 && msgType <= 5) {
+      payload = this.rewriteRichContent(conn, reqId, msgType, data);
+      if (!payload) return;
+    } else if (msgType >= 6 && msgType <= 8) {
+      this.sendError(conn, reqId, 10001, "不支持客户端直接发送该类型消息");
+      return;
+    }
+    if (!payload) return;
     const attemptKey = `${conn.userId}:${clientMsgId}`;
     this.sendAttempts[attemptKey] = (this.sendAttempts[attemptKey] ?? 0) + 1;
-    const message = this.findOrCreateMessage(conv, conn.userId, data);
+    const message = this.findOrCreateMessage(conv, conn.userId, payload);
     this.publishMessage(conv, message);
     if (this.dropNextSendAck) {
       this.dropNextSendAck = false;
@@ -382,6 +519,181 @@ export class MockBackend {
     });
   }
 
+  private sendError(conn: Conn, reqId: string | undefined, code: number, message: string): void {
+    this.sendToConn(conn, { cmd: "error", reqId, ts: nowMs(), data: { code, message } });
+  }
+
+  private rewriteRichContent(
+    conn: Conn,
+    reqId: string | undefined,
+    msgType: number,
+    data: Json
+  ): Json | null {
+    const content = isRecord(data.content) ? data.content : {};
+    const categoryForType: Record<number, number> = { 2: 1, 3: 2, 4: 3, 5: 4 };
+    const file = this.files.find((f) => f.fileId === Number(content.fileId ?? 0));
+    if (!file || file.category !== categoryForType[msgType]) {
+      this.sendError(conn, reqId, 10001, "文件参数错误");
+      return null;
+    }
+    if (file.uploaderId !== conn.userId) {
+      this.sendError(conn, reqId, 20003, "无权使用该文件");
+      return null;
+    }
+    const rewritten: Json = { fileId: file.fileId, name: file.name, size: file.size, mime: file.mime };
+    if (msgType === 2) {
+      if (typeof content.width === "number") rewritten.width = content.width;
+      if (typeof content.height === "number") rewritten.height = content.height;
+    } else if (msgType === 4) {
+      const duration = Number(content.duration ?? 0);
+      if (!(duration > 0) || duration > runtime.voice.maxDuration) {
+        this.sendError(conn, reqId, 10001, "语音时长不合法");
+        return null;
+      }
+      rewritten.duration = duration;
+    } else if (msgType === 5) {
+      const duration = Number(content.duration ?? 0);
+      if (!(duration > 0)) {
+        this.sendError(conn, reqId, 10001, "视频时长不合法");
+        return null;
+      }
+      rewritten.duration = duration;
+      if (typeof content.width === "number") rewritten.width = content.width;
+      if (typeof content.height === "number") rewritten.height = content.height;
+      if (content.posterFileId !== undefined && content.posterFileId !== 0) {
+        const poster = this.files.find((f) => f.fileId === Number(content.posterFileId));
+        if (!poster || poster.category !== 1 || poster.uploaderId !== conn.userId) {
+          this.sendError(conn, reqId, 10001, "封面参数错误");
+          return null;
+        }
+        rewritten.posterFileId = poster.fileId;
+      }
+    }
+    return { ...data, content: rewritten };
+  }
+
+  private handleCallFrame(conn: Conn, cmd: string, data: Json): void {
+    const callId = typeof data.callId === "string" ? data.callId : "";
+    if (!callId) return;
+    if (cmd === "call.invite") {
+      const toUserId = Number(data.toUserId ?? 0);
+      const media = data.media === "video" ? "video" : "audio";
+      const sdp = typeof data.sdp === "string" ? data.sdp : "";
+      if (!toUserId || !sdp) return;
+      if (!this.isOnline(toUserId)) {
+        this.sendToConn(conn, { cmd: "call.offline", ts: nowMs(), data: { callId, toUserId, reason: "offline" } });
+        return;
+      }
+      if (this.isUserBusy(conn.userId) || this.isUserBusy(toUserId)) {
+        this.sendToConn(conn, { cmd: "call.busy", ts: nowMs(), data: { callId, toUserId, reason: "busy" } });
+        return;
+      }
+      this.calls.set(callId, {
+        callId,
+        callerId: conn.userId,
+        calleeId: toUserId,
+        media,
+        sdp,
+        state: "ringing",
+        acceptedAt: 0
+      });
+      this.sendToUser(toUserId, {
+        cmd: "call.invite",
+        ts: nowMs(),
+        data: { callId, fromUserId: conn.userId, media, sdp }
+      });
+      return;
+    }
+    const call = this.calls.get(callId);
+    if (!call) return;
+    if (cmd === "call.accept" && call.calleeId === conn.userId && call.state === "ringing") {
+      call.state = "connected";
+      call.acceptedAt = nowMs();
+      this.sendToUser(call.callerId, {
+        cmd: "call.answer",
+        ts: nowMs(),
+        data: { callId, fromUserId: conn.userId, sdp: typeof data.sdp === "string" ? data.sdp : "", media: call.media }
+      });
+      return;
+    }
+    if (cmd === "call.reject" && call.calleeId === conn.userId) {
+      this.calls.delete(callId);
+      this.sendToUser(call.callerId, {
+        cmd: "call.reject",
+        ts: nowMs(),
+        data: { callId, fromUserId: conn.userId, reason: "rejected" }
+      });
+      return;
+    }
+    if (cmd === "call.candidate") {
+      const peerId = conn.userId === call.callerId ? call.calleeId : call.callerId;
+      this.sendToUser(peerId, {
+        cmd: "call.candidate",
+        ts: nowMs(),
+        data: { callId, fromUserId: conn.userId, candidate: data.candidate }
+      });
+      return;
+    }
+    if (cmd === "call.hangup") {
+      if (conn.userId !== call.callerId && conn.userId !== call.calleeId) return;
+      this.calls.delete(callId);
+      const peerId = conn.userId === call.callerId ? call.calleeId : call.callerId;
+      this.sendToUser(peerId, {
+        cmd: "call.hangup",
+        ts: nowMs(),
+        data: { callId, fromUserId: conn.userId, reason: "hangup" }
+      });
+      if (call.state === "connected") {
+        const duration = Math.max(0, Math.floor((nowMs() - call.acceptedAt) / 1000));
+        this.appendCallRecord(call, duration);
+      }
+    }
+  }
+
+  private isUserBusy(userId: number): boolean {
+    for (const call of this.calls.values()) {
+      if (call.callerId === userId || call.calleeId === userId) return true;
+    }
+    return false;
+  }
+
+  private appendCallRecord(call: StoredCall, duration: number): void {
+    const conv = this.conversations.find(
+      (c) => c.type === 1 && c.members.includes(call.callerId) && c.members.includes(call.calleeId)
+    );
+    if (!conv) return;
+    const message: StoredMessage = {
+      id: ++this.messageId,
+      conversationId: conv.id,
+      seq: ++conv.lastSeq,
+      senderId: call.callerId,
+      msgType: 8,
+      content: { callId: call.callId, media: call.media, duration, status: 1 },
+      clientMsgId: `call:${call.callId}`,
+      replyToId: 0,
+      status: 0,
+      createdAt: ++this.createdAt
+    };
+    conv.messages.push(message);
+    this.publishMessage(conv, message);
+  }
+
+  private fileUrl(file: StoredFile): string {
+    if (file.category === 1) {
+      if (file.bytes && file.bytes.length > 0) {
+        return `data:${file.mime || "image/png"};base64,${file.bytes.toString("base64")}`;
+      }
+      return MOCK_IMAGE_URL;
+    }
+    if (file.category === 2) {
+      const bytes = file.bytes ?? Buffer.from("mock-file");
+      const mime = file.mime || "application/octet-stream";
+      return `data:${mime};base64,${bytes.toString("base64")}`;
+    }
+    if (file.category === 3) return silentWavDataUrl();
+    return `data:video/mp4;base64,${Buffer.from("mock-video").toString("base64")}`;
+  }
+
   private handleWsRecall(conn: Conn, reqId: string | undefined, data: Json): void {
     const messageId = Number(data.messageId);
     const found = this.findMessage(messageId);
@@ -391,12 +703,68 @@ export class MockBackend {
     }
     const { conv, message } = found;
     if (!this.isMember(conv, conn.userId)) return;
+    if (this.recallExpiredIds.has(messageId)) {
+      this.sendToConn(conn, { cmd: "error", reqId, ts: nowMs(), data: { code: 40004, message: "超过24小时不可撤回" } });
+      return;
+    }
     message.status = 1;
     const payload = { conversationId: conv.id, messageId, operatorId: conn.userId, recalledAt: nowMs() };
     this.sendToConn(conn, { cmd: "msg.recall", reqId, ts: nowMs(), data: payload });
     for (const memberId of conv.members) {
       if (memberId === conn.userId) continue;
       this.sendToUser(memberId, { cmd: "msg.recall", ts: nowMs(), data: payload });
+    }
+    this.broadcastConvUpdate(conv);
+  }
+
+  private applyMockEdit(
+    conv: StoredConversation,
+    message: StoredMessage,
+    userId: number,
+    rawContent: unknown
+  ): { error?: { code: number; message: string }; payload?: Json; message?: StoredMessage } {
+    if (message.senderId !== userId) return { error: { code: 40008, message: "仅本人消息可编辑" } };
+    if (message.status === 1) return { error: { code: 40008, message: "已撤回消息不可编辑" } };
+    if (message.msgType !== 1) return { error: { code: 40008, message: "仅文本消息可编辑" } };
+    if (this.editExpiredIds.has(message.id)) return { error: { code: 40007, message: "超过24小时不可编辑" } };
+    const content = isRecord(rawContent) ? rawContent : {};
+    const text = typeof content.text === "string" ? content.text : "";
+    if (!text.trim()) return { error: { code: 10001, message: "消息内容不能为空" } };
+    if (text.length > runtime.msg.textMaxLen) return { error: { code: 10001, message: "消息文本超长" } };
+    const editedAt = nowMs();
+    message.content = { text };
+    message.editedAt = editedAt;
+    return {
+      message,
+      payload: {
+        conversationId: conv.id,
+        messageId: message.id,
+        operatorId: userId,
+        editedAt,
+        message: this.messageDto(message)
+      }
+    };
+  }
+
+  private handleWsEdit(conn: Conn, reqId: string | undefined, data: Json): void {
+    const messageId = Number(data.messageId);
+    const found = this.findMessage(messageId);
+    if (!found) {
+      this.sendToConn(conn, { cmd: "error", reqId, ts: nowMs(), data: { code: 40003, message: "消息不存在" } });
+      return;
+    }
+    const { conv, message } = found;
+    if (!this.isMember(conv, conn.userId)) return;
+    const result = this.applyMockEdit(conv, message, conn.userId, data.content);
+    if (result.error) {
+      this.sendToConn(conn, { cmd: "error", reqId, ts: nowMs(), data: result.error });
+      return;
+    }
+    const payload = result.payload!;
+    this.sendToConn(conn, { cmd: "msg.edit", reqId, ts: nowMs(), data: payload });
+    for (const memberId of conv.members) {
+      if (memberId === conn.userId) continue;
+      this.sendToUser(memberId, { cmd: "msg.edit", ts: nowMs(), data: payload });
     }
     this.broadcastConvUpdate(conv);
   }
@@ -456,23 +824,125 @@ export class MockBackend {
     return this.accessTokens.get(token)?.userId;
   }
 
+  private restUploadFile(
+    userId: number,
+    category: number,
+    body: Json,
+    upload?: ParsedUpload
+  ): { status: number; body: string } {
+    if (!upload?.file) return envelopeErr(10001, "缺少文件");
+    if (![1, 2, 3, 4].includes(category)) return envelopeErr(10001, "文件分类不合法");
+    if (upload.file.size > (category === 4 ? runtime.file.videoMaxSize : runtime.file.maxSize)) {
+      return envelopeErr(60001, "文件过大");
+    }
+    const file: StoredFile = {
+      fileId: ++this.fileSeq,
+      uploaderId: userId,
+      name: upload.file.filename,
+      size: upload.file.size,
+      mime: upload.file.mime,
+      category,
+      bytes: upload.file.bytes
+    };
+    this.files.push(file);
+    return envelopeOk({
+      fileId: file.fileId,
+      name: file.name,
+      size: file.size,
+      mime: file.mime,
+      category: file.category,
+      url: this.fileUrl(file),
+      expiresAt: nowMs() + 3600_000
+    });
+  }
+
+  private restFileRoute(
+    method: string,
+    fileId: number,
+    userId: number,
+    download = false
+  ): { status: number; body: string } {
+    const file = this.files.find((f) => f.fileId === fileId);
+    if (!file) return envelopeErr(60003, "文件不存在");
+    if (method === "GET") {
+      return envelopeOk({
+        fileId: file.fileId,
+        uploaderId: file.uploaderId,
+        name: file.name,
+        size: file.size,
+        mime: file.mime,
+        url: this.fileUrl(file),
+        expiresAt: nowMs() + 3600_000,
+        download
+      });
+    }
+    if (method === "DELETE") {
+      if (file.uploaderId !== userId) return envelopeErr(60003, "文件不存在");
+      this.files.splice(this.files.indexOf(file), 1);
+      return envelopeOk({ fileId });
+    }
+    return envelopeErr(10001, "不支持的请求");
+  }
+
   private async handleRest(route: Route): Promise<void> {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname.replace(/^\/api\/v1/, "");
     const method = request.method();
-    let body: Json = {};
-    try {
-      const raw = request.postData();
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw);
-        if (isRecord(parsed)) body = parsed;
-      }
-    } catch {
-      body = {};
+    const downloadMatch = /^\/files\/(\d+)\/download$/.exec(path);
+    if (method === "GET" && downloadMatch) {
+      await this.restDownloadFile(route, Number(downloadMatch[1]!));
+      return;
     }
-    const result = this.dispatchRest({ method, path, query: url.searchParams, body, route });
+    let body: Json = {};
+    let upload: ParsedUpload | undefined;
+    const contentType = request.headers()["content-type"] ?? "";
+    if (contentType.includes("multipart/form-data")) {
+      upload = parseMultipart(request.postDataBuffer() ?? Buffer.alloc(0), contentType);
+      body = { ...upload.fields };
+      if (upload.file) {
+        body.size = upload.file.size;
+        body.mime = upload.file.mime;
+        body.name = upload.file.filename;
+      }
+    } else {
+      try {
+        const raw = request.postData();
+        if (raw) {
+          const parsed: unknown = JSON.parse(raw);
+          if (isRecord(parsed)) body = parsed;
+        }
+      } catch {
+        body = {};
+      }
+    }
+    const result = this.dispatchRest({ method, path, query: url.searchParams, body, upload, route });
     await route.fulfill({ status: result.status, contentType: "application/json", body: result.body });
+    return;
+  }
+
+  private async restDownloadFile(route: Route, fileId: number): Promise<void> {
+    if (this.authUser(route) === undefined) {
+      const result = envelopeErr(20001, "未登录");
+      await route.fulfill({ status: result.status, contentType: "application/json", body: result.body });
+      return;
+    }
+    const file = this.files.find((f) => f.fileId === fileId);
+    if (!file) {
+      const result = envelopeErr(60003, "文件不存在");
+      await route.fulfill({ status: result.status, contentType: "application/json", body: result.body });
+      return;
+    }
+    const bytes = file.bytes ?? Buffer.from("mock-file");
+    const fallbackName = file.name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+    await route.fulfill({
+      status: 200,
+      headers: {
+        "Content-Type": file.mime || "application/octet-stream",
+        "Content-Disposition": `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(file.name)}`
+      },
+      body: bytes
+    });
   }
 
   private dispatchRest(req: {
@@ -480,9 +950,11 @@ export class MockBackend {
     path: string;
     query: URLSearchParams;
     body: Json;
+    upload?: ParsedUpload;
     route: Route;
   }): { status: number; body: string } {
     const { method, path, body, route } = req;
+    if (method === "POST" && path === "/auth/register") return this.restRegister(body);
     if (method === "POST" && path === "/auth/login") return this.restLogin(body, route);
     if (method === "POST" && path === "/auth/refresh") return this.restRefresh(body);
     if (method === "POST" && path === "/auth/logout") return this.restLogout(body, route);
@@ -497,11 +969,30 @@ export class MockBackend {
       const conversationId = Number(convMatch[1]!);
       return this.restConversationRoute(req, conversationId, convMatch[2], userId);
     }
-    const msgMatch = /^\/messages\/(\d+)(\/recall)?$/.exec(path);
-    if (msgMatch) return this.restMessageRoute(method, Number(msgMatch[1]!), Boolean(msgMatch[2]), userId);
+    const msgMatch = /^\/messages\/(\d+)(\/(recall|forward))?$/.exec(path);
+    if (msgMatch) {
+      return this.restMessageRoute(method, Number(msgMatch[1]!), msgMatch[3] ?? "", userId, body);
+    }
+    if (method === "POST" && path === "/files/upload") {
+      return this.restUploadFile(userId, Number(req.query.get("category") ?? body.category ?? 0), body, req.upload);
+    }
+    if (method === "GET" && path === "/call/ice") {
+      return envelopeOk({
+        urls: ["stun:stun.mock.test:3478"],
+        username: `${Math.floor(Date.now() / 1000) + 600}:${userId}`,
+        credential: "mock-credential",
+        ttl: 600
+      });
+    }
+    const fileMatch = /^\/files\/(\d+)$/.exec(path);
+    if (fileMatch) {
+      return this.restFileRoute(method, Number(fileMatch[1]!), userId, req.query.get("download") === "1");
+    }
     if (method === "GET" && path === "/users/me") return envelopeOk(this.publicUser(userId));
     if (method === "PUT" && path === "/users/me") return this.restUpdateMe(body, userId);
     if (method === "GET" && path === "/users/search") return this.restSearchUsers(req.query, userId);
+    const avatarMatch = /^\/users\/(\d+)\/avatar$/.exec(path);
+    if (method === "GET" && avatarMatch) return this.restUserAvatar(Number(avatarMatch[1]!), userId);
     const blockMatch = /^\/users\/(\d+)\/block$/.exec(path);
     if (blockMatch) return this.restBlock(method, Number(blockMatch[1]!), userId);
     if (method === "GET" && path === "/friends") return this.restListFriends(req.query, userId);
@@ -513,10 +1004,16 @@ export class MockBackend {
     }
     const friendMatch = /^\/friends\/(\d+)$/.exec(path);
     if (method === "DELETE" && friendMatch) return this.restDeleteFriend(Number(friendMatch[1]!), userId);
+    if (method === "GET" && path === "/chat-files") return this.restListChatFiles(req.query, userId);
+    if (method === "GET" && path === "/favorites") return this.restListFavorites(req.query, userId);
+    if (method === "POST" && path === "/favorites") return this.restAddFavorite(body, userId);
+    const favoriteMatch = /^\/favorites\/(\d+)$/.exec(path);
+    if (method === "DELETE" && favoriteMatch) return this.restDeleteFavorite(Number(favoriteMatch[1]!), userId);
     if (path.startsWith("/groups")) return this.restGroups(req, userId);
     const presenceMatch = /^\/users\/(\d+)\/presence$/.exec(path);
     if (method === "GET" && presenceMatch) {
       const target = Number(presenceMatch[1]!);
+      if (target !== userId) return envelopeOk({ userId: target, online: false, lastActiveAt: 0, hidden: true });
       return envelopeOk({ userId: target, online: this.isOnline(target), lastActiveAt: nowMs() });
     }
     return envelopeErr(10001, "未知接口");
@@ -541,7 +1038,7 @@ export class MockBackend {
         return [{
           ...this.publicView(u),
           alias: "",
-          online: this.isOnline(u.userId),
+          online: false,
           blockedByMe: this.blockedUsers.has(`${userId}:${p.friendId}`)
         }];
       });
@@ -552,7 +1049,34 @@ export class MockBackend {
     if (!user) return envelopeErr(30001, "用户不存在");
     if (typeof body.nickname === "string") user.nickname = body.nickname.trim();
     if (typeof body.signature === "string") user.signature = body.signature;
+    if (typeof body.avatarFileId === "number") user.avatarFileId = body.avatarFileId;
+    if (typeof body.gender === "number") user.gender = body.gender;
     return envelopeOk(this.publicView(user));
+  }
+
+  private restRegister(body: Json): { status: number; body: string } {
+    const account = String(body.account ?? "").trim();
+    const password = String(body.password ?? "");
+    const nickname = String(body.nickname ?? "").trim();
+    if (account.length < 6 || account.length > 32 || !/^[A-Za-z0-9_.%@-]+$/.test(account)) {
+      return envelopeErr(10001, "账号需为 6-32 位字母数字");
+    }
+    if (password.length < 8 || password.length > 64) return envelopeErr(10001, "密码需为 8-64 位");
+    if (nickname.length < 1 || nickname.length > 32) return envelopeErr(10001, "昵称需为 1-32 个字符");
+    if (this.userByAccount(account)) return envelopeErr(30003, "账号已存在");
+    const userId = Math.max(...this.users.map((u) => u.userId)) + 1;
+    this.users.push({ userId, account, password, nickname, avatarFileId: 0, signature: "", gender: 0 });
+    return envelopeOk({ userId });
+  }
+
+  private restUserAvatar(targetId: number, viewerId: number): { status: number; body: string } {
+    const target = this.users.find((u) => u.userId === targetId);
+    if (!target) return envelopeErr(30001, "用户不存在");
+    if (targetId !== viewerId && !this.friendPairs.some((p) => p.userId === viewerId && p.friendId === targetId)) {
+      return envelopeErr(30008, "无权限查看");
+    }
+    if (!target.avatarFileId) return envelopeOk({ fileId: 0, url: "", expiresAt: 0 });
+    return envelopeOk({ fileId: target.avatarFileId, url: MOCK_IMAGE_URL, expiresAt: nowMs() + 300_000 });
   }
 
   private restSearchUsers(query: URLSearchParams, userId: number): { status: number; body: string } {
@@ -787,9 +1311,16 @@ export class MockBackend {
     const isOwner = group.ownerId === userId;
     const isMember = group.memberIds.includes(userId);
     if (method === "GET" && tail === "") return envelopeOk({ group: this.groupView(group, userId) });
+    if (method === "GET" && tail === "/avatar") {
+      if (!isMember) return envelopeErr(50002, "非群成员");
+      const avatarFileId = Number(group.avatarFileId ?? 0);
+      if (!avatarFileId) return envelopeOk({ fileId: 0, url: "", expiresAt: 0 });
+      return envelopeOk({ fileId: avatarFileId, url: MOCK_IMAGE_URL, expiresAt: nowMs() + 300_000 });
+    }
     if (method === "PUT" && tail === "") {
       if (!isOwner) return envelopeErr(50004, "无操作权限");
       if (typeof body.name === "string") group.name = body.name.trim();
+      if (typeof body.avatarFileId === "number") group.avatarFileId = body.avatarFileId;
       return envelopeOk({ group: this.groupView(group, userId) });
     }
     if (method === "DELETE" && tail === "") {
@@ -808,7 +1339,7 @@ export class MockBackend {
       return envelopeOk({ items, hasMore: false });
     }
     if (path.endsWith("/members") && method === "POST") {
-      if (!isOwner) return envelopeErr(50004, "无操作权限");
+      if (!isMember) return envelopeErr(50002, "非群成员");
       const ids = Array.isArray(body.userIds) ? body.userIds.map(Number) : [];
       let added = 0;
       for (const id of ids) {
@@ -840,9 +1371,29 @@ export class MockBackend {
       if (!isOwner) return envelopeErr(50004, "无操作权限");
       const content = String(body.content ?? "").trim();
       if (!content) return envelopeErr(10001, "公告不能为空");
+      if (this.groupNotices.filter((n) => n.groupId === group.groupId).length >= 2) {
+        return envelopeErr(50011, "群公告最多保留 2 条，请编辑或删除旧公告");
+      }
       const notice = { noticeId: ++this.noticeSeq, groupId: group.groupId, publisherId: userId, content, createdAt: nowMs() };
-      this.groupNotices.push(notice);
+      this.groupNotices.unshift(notice);
       return envelopeOk({ notice });
+    }
+    const noticeMatch = /^\/groups\/\d+\/notices\/(\d+)$/.exec(path);
+    if (noticeMatch) {
+      if (!isOwner) return envelopeErr(50004, "无操作权限");
+      const noticeId = Number(noticeMatch[1]);
+      const index = this.groupNotices.findIndex((n) => n.noticeId === noticeId && n.groupId === group.groupId);
+      if (index < 0) return envelopeErr(50012, "群公告不存在或已删除");
+      if (method === "PUT") {
+        const content = String(body.content ?? "").trim();
+        if (!content) return envelopeErr(10001, "公告不能为空");
+        this.groupNotices[index]!.content = content;
+        return envelopeOk({ notice: this.groupNotices[index] });
+      }
+      if (method === "DELETE") {
+        this.groupNotices.splice(index, 1);
+        return envelopeOk({});
+      }
     }
     if (path.endsWith("/join-requests") && method === "POST") {
       const existing = this.joinRequests.find((r) => r.groupId === group.groupId && r.userId === userId && r.status === 0);
@@ -881,11 +1432,17 @@ export class MockBackend {
   }
 
   private restLogin(body: Json, route: Route): { status: number; body: string } {
+    // register is public; login also public below
     const deviceId = typeof body.deviceId === "string" ? body.deviceId : "";
     const headerDevice = route.request().headers()["x-device-id"] ?? "";
     if (!deviceId || deviceId !== headerDevice) return envelopeErr(10001, "设备标识不一致");
     const user = this.userByAccount(String(body.account ?? ""));
     if (!user || user.password !== String(body.password ?? "")) return envelopeErr(30002, "账号或密码错误");
+    const deviceKey = `${user.userId}:${deviceId}`;
+    if (this.activeDeviceSessions.has(deviceKey)) {
+      return envelopeErr(30009, "该账号已在本设备登录，请先退出登录");
+    }
+    this.activeDeviceSessions.add(deviceKey);
     const tokens = this.nextTokens(user.userId, deviceId);
     return envelopeOk({ ...tokens, user: this.publicUser(user.userId) });
   }
@@ -908,9 +1465,17 @@ export class MockBackend {
     void body;
     const userId = this.authUser(route);
     if (userId !== undefined) {
+      const deviceIds = new Set<string>();
       for (const [token, rec] of this.accessTokens) {
-        if (rec.userId === userId) this.accessTokens.delete(token);
+        if (rec.userId === userId) {
+          deviceIds.add(rec.deviceId);
+          this.accessTokens.delete(token);
+        }
       }
+      if (deviceIds.size === 0 && typeof body.deviceId === "string" && body.deviceId) {
+        deviceIds.add(body.deviceId);
+      }
+      for (const deviceId of deviceIds) this.activeDeviceSessions.delete(`${userId}:${deviceId}`);
     }
     return envelopeOk({});
   }
@@ -943,6 +1508,99 @@ export class MockBackend {
     };
     this.conversations.push(conv);
     return envelopeOk({ conversationId: conv.id });
+  }
+
+  /** 聊天文件：仅图片/文件/语音/视频，按消息 id 倒序分页。 */
+  private restListChatFiles(query: URLSearchParams, userId: number): { status: number; body: string } {
+    const conversationId = Number(query.get("conversationId") ?? 0) || 0;
+    const keyword = (query.get("keyword") ?? "").trim().toLowerCase();
+    const beforeId = Number(query.get("beforeId") ?? 0) || 0;
+    const limitRaw = Number(query.get("limit") ?? 0);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 50) : DEFAULT_PAGE_SIZE;
+    if (conversationId > 0) {
+      const conv = this.findConversation(conversationId);
+      if (!conv || !this.isMember(conv, userId)) return envelopeErr(40002, "你不在该会话中");
+    }
+    const rows = this.conversations
+      .filter((c) => this.isMember(c, userId) && (conversationId === 0 || c.id === conversationId))
+      .flatMap((c) => c.messages)
+      .filter((m) => [2, 3, 4, 5].includes(m.msgType) && m.status !== 1)
+      .filter((m) => beforeId === 0 || m.id < beforeId)
+      .filter((m) => {
+        if (!keyword) return true;
+        const content = isRecord(m.content) ? m.content : {};
+        return String(content.name ?? "").toLowerCase().includes(keyword);
+      })
+      .sort((a, b) => b.id - a.id);
+    const slice = rows.slice(0, limit);
+    const items = slice.map((m) => ({
+      messageId: m.id,
+      conversationId: m.conversationId,
+      senderId: m.senderId,
+      msgType: m.msgType,
+      content: m.content,
+      createdAt: m.createdAt
+    }));
+    return envelopeOk({
+      items,
+      hasMore: rows.length > slice.length,
+      nextCursor: slice.length > 0 ? slice[slice.length - 1]!.id : 0
+    });
+  }
+
+  /** 收藏列表：按 favoriteId 倒序，cursor 为上一页最后一条 id。 */
+  private restListFavorites(query: URLSearchParams, userId: number): { status: number; body: string } {
+    const cursor = Number(query.get("cursor") ?? 0) || 0;
+    const limitRaw = Number(query.get("limit") ?? 0);
+    const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 50) : DEFAULT_PAGE_SIZE;
+    const rows = this.favorites
+      .filter((f) => f.userId === userId && (cursor === 0 || f.favoriteId < cursor))
+      .sort((a, b) => b.favoriteId - a.favoriteId);
+    const slice = rows.slice(0, limit);
+    const items = slice.map((f) => ({
+      favoriteId: f.favoriteId,
+      messageId: f.messageId,
+      conversationId: f.conversationId,
+      senderId: f.senderId,
+      msgType: f.msgType,
+      content: f.content,
+      createdAt: f.createdAt
+    }));
+    return envelopeOk({
+      items,
+      hasMore: rows.length > slice.length,
+      nextCursor: slice.length > 0 ? slice[slice.length - 1]!.favoriteId : 0
+    });
+  }
+
+  /** 收藏消息（幂等）：快照写入收藏表，重复收藏返回同一条记录。 */
+  private restAddFavorite(body: Json, userId: number): { status: number; body: string } {
+    const messageId = Number(body.messageId ?? 0);
+    if (!Number.isFinite(messageId) || messageId <= 0) return envelopeErr(10001, "收藏参数无效");
+    const found = this.findMessage(messageId);
+    if (!found) return envelopeErr(40003, "消息不存在");
+    if (!this.isMember(found.conv, userId)) return envelopeErr(40002, "你不在该会话中");
+    const existing = this.favorites.find((f) => f.userId === userId && f.messageId === messageId);
+    if (existing) return envelopeOk({ favorite: existing });
+    const favorite: StoredFavorite = {
+      favoriteId: ++this.favoriteSeq,
+      userId,
+      messageId,
+      conversationId: found.conv.id,
+      senderId: found.message.senderId,
+      msgType: found.message.msgType,
+      content: found.message.content,
+      createdAt: nowMs()
+    };
+    this.favorites.push(favorite);
+    return envelopeOk({ favorite });
+  }
+
+  private restDeleteFavorite(favoriteId: number, userId: number): { status: number; body: string } {
+    const index = this.favorites.findIndex((f) => f.favoriteId === favoriteId && f.userId === userId);
+    if (index < 0) return envelopeErr(40006, "收藏不存在");
+    this.favorites.splice(index, 1);
+    return envelopeOk({ favoriteId });
   }
 
   private restListConversations(userId: number): { status: number; body: string } {
@@ -1036,14 +1694,16 @@ export class MockBackend {
   private restMessageRoute(
     method: string,
     messageId: number,
-    recall: boolean,
-    userId: number
+    action: string,
+    userId: number,
+    body: Json
   ): { status: number; body: string } {
     const found = this.findMessage(messageId);
     if (!found) return envelopeErr(40003, "消息不存在");
     if (!this.isMember(found.conv, userId)) return envelopeErr(40002, "你不在该会话中");
-    if (method === "GET" && !recall) return envelopeOk(this.messageDto(found.message));
-    if (method === "POST" && recall) {
+    if (method === "GET" && !action) return envelopeOk(this.messageDto(found.message));
+    if (method === "POST" && action === "recall") {
+      if (this.recallExpiredIds.has(messageId)) return envelopeErr(40004, "超过24小时不可撤回");
       found.message.status = 1;
       const payload = { conversationId: found.conv.id, messageId, operatorId: userId, recalledAt: nowMs() };
       for (const memberId of found.conv.members) {
@@ -1051,6 +1711,37 @@ export class MockBackend {
       }
       this.broadcastConvUpdate(found.conv);
       return envelopeOk({ messageId, recalledAt: payload.recalledAt });
+    }
+    if (method === "POST" && action === "edit") {
+      const result = this.applyMockEdit(found.conv, found.message, userId, body.content);
+      if (result.error) return envelopeErr(result.error.code, result.error.message);
+      for (const memberId of found.conv.members) {
+        if (memberId === userId) continue;
+        this.sendToUser(memberId, { cmd: "msg.edit", ts: nowMs(), data: result.payload });
+      }
+      this.broadcastConvUpdate(found.conv);
+      return envelopeOk(this.messageDto(found.message));
+    }
+    if (method === "POST" && action === "forward") {
+      const source = found.message;
+      if (source.status !== 0 || source.msgType < 1 || source.msgType > 5) {
+        return envelopeErr(10001, "该消息不支持转发");
+      }
+      const targetId = Number(body.conversationId ?? 0);
+      const target = this.findConversation(targetId);
+      if (!target) return envelopeErr(10001, "目标会话无效");
+      if (!this.isMember(target, userId)) return envelopeErr(40002, "你不在目标会话中");
+      const clientMsgId = typeof body.clientMsgId === "string" ? body.clientMsgId.trim() : "";
+      if (!clientMsgId || clientMsgId.length > 64) return envelopeErr(10001, "clientMsgId 缺失或超长");
+      const content: Json = JSON.parse(JSON.stringify(source.content ?? {}));
+      const message = this.findOrCreateMessage(target, userId, {
+        clientMsgId,
+        msgType: source.msgType,
+        content,
+        replyToId: 0
+      });
+      this.publishMessage(target, message);
+      return envelopeOk(this.messageDto(message));
     }
     return envelopeErr(10001, "未知接口");
   }

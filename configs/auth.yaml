@@ -26,6 +26,19 @@ UserRPC:
     - 127.0.0.1:9091
   Timeout: 2s
 
+Kafka:
+  Brokers:
+    - 127.0.0.1:9092
+  DLQTopic: im.event.dlq
+
+Outbox:
+  RelayInterval: 500ms
+  RelayBatch: 50
+  MaxRetry: 5
+  Retention: 168h # 终态 outbox 保留期（7 天），CI/迁移可调
+  AlertPending: 100 # dev 占位阈值，生产需按告警容量实测回填
+  AlertOldest: 60s  # dev 占位阈值，生产需按投递延迟实测回填
+
 JWT:
   PrivateKeyPath: "" # 由环境变量 FIM_AUTH_JWT_PRIVATE_KEY 注入
   AccessTokenTTL: 15m
