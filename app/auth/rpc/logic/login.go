@@ -43,6 +43,9 @@ func (s *Service) Login(ctx context.Context, req *authpb.LoginReq) (*authpb.Logi
 		return nil, errno.New(errno.PasswordIncorrect, "")
 	}
 	now := s.now()
+	if err := s.supersedeDuplicateSessions(ctx, acc.UserID, req.DeviceID, req.DeviceName, now); err != nil {
+		return nil, err
+	}
 	sessionID := uint64(s.opts.IDs())
 	refreshPlain, refreshHash, err := jwtx.NewSessionRefresh(int64(sessionID))
 	if err != nil {

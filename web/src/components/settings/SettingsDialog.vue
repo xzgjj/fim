@@ -13,7 +13,7 @@ import { runtime } from "@/config/runtime";
 import { useI18n } from "@/i18n";
 import { ensureSaveDirectory, FileManagerError, openSaveDirectory, pickSaveDirectory } from "@/media/fileStorage";
 import { getRealtimeClient, hasRealtimeClient } from "@/realtime/instance";
-import { useAuthStore } from "@/stores/auth";
+import { describeDevice, useAuthStore } from "@/stores/auth";
 import { useConnectionStore } from "@/stores/connection";
 import { useContactStore } from "@/stores/contact";
 import { useConversationStore } from "@/stores/conversation";
@@ -55,6 +55,12 @@ function onLocaleChange(event: Event): void {
 const active = ref<SectionKey>("account");
 const sessions = ref<SessionDTO[]>([]);
 const sessionsLoading = ref(false);
+const sessionsExpanded = ref(false);
+const SESSION_DISPLAY_LIMIT = 5;
+const visibleSessions = computed(() =>
+  sessionsExpanded.value ? sessions.value : sessions.value.slice(0, SESSION_DISPLAY_LIMIT)
+);
+const hiddenSessionCount = computed(() => Math.max(0, sessions.value.length - SESSION_DISPLAY_LIMIT));
 const importInput = ref<HTMLInputElement | null>(null);
 
 const visible = computed({
@@ -114,12 +120,42 @@ async function openSaveFolder(): Promise<void> {
   }
 }
 
+function displaySessionName(session: SessionDTO): string {
+  const name = (session.deviceName || "").trim();
+  return name.includes("Mozilla/") ? describeDevice(name) : name;
+}
+
+function sessionKey(session: SessionDTO): string {
+  const name = displaySessionName(session).toLowerCase().replace(/\s+/g, " ");
+  return name ? `name:${name}` : `id:${session.deviceId}`;
+}
+
+function dedupeSessions(items: SessionDTO[]): SessionDTO[] {
+  const indexByKey = new Map<string, number>();
+  const result: SessionDTO[] = [];
+  for (const item of items) {
+    const key = sessionKey(item);
+    const existingIndex = indexByKey.get(key);
+    if (existingIndex === undefined) {
+      indexByKey.set(key, result.length);
+      result.push({ ...item, deviceName: displaySessionName(item) });
+    } else if (item.current && !result[existingIndex]?.current) {
+      result[existingIndex] = {
+        ...item,
+        deviceName: result[existingIndex]?.deviceName || displaySessionName(item)
+      };
+    }
+  }
+  return result;
+}
+
 async function loadSessions(): Promise<void> {
   if (!auth.isAuthenticated) return;
   sessionsLoading.value = true;
   try {
     const resp = await authApi.listSessions();
-    sessions.value = resp.items ?? [];
+    sessions.value = dedupeSessions(resp.items ?? []);
+    sessionsExpanded.value = false;
   } catch (err) {
     console.warn("load sessions failed", err);
   } finally {
@@ -389,15 +425,28 @@ function titleOf(conversationId: number): string {
           <div class="settings-card">
             <div class="setting-label"><strong>{{ $t("已登录设备") }}</strong><small>{{ $t("同一账号的多端登录会话，可单独退出。") }}</small></div>
             <div class="settings-account-list" data-testid="settings-sessions">
-              <div v-for="session in sessions" :key="session.deviceId" class="account-item">
+              <div v-for="session in visibleSessions" :key="session.deviceId" class="account-item">
                 <BaseIcon name="monitor" :size="18" />
                 <div class="account-name">
-                  <strong>{{ session.deviceName || session.deviceId }}</strong>
+                  <strong>{{ displaySessionName(session) || session.deviceId }}</strong>
                   <span>{{ session.ip || $t("未知 IP") }} · {{ $t("最近活跃") }} {{ formatTime(session.lastActiveAt) }}</span>
                 </div>
                 <span v-if="session.current" class="current-tag">{{ $t("当前设备") }}</span>
                 <button v-else type="button" class="ghost-button compact" @click="kickSession(session)">{{ $t("退出") }}</button>
               </div>
+              <button
+                v-if="hiddenSessionCount > 0"
+                type="button"
+                class="ghost-button compact sessions-toggle"
+                data-testid="sessions-toggle"
+                @click="sessionsExpanded = !sessionsExpanded"
+              >
+                {{
+                  sessionsExpanded
+                    ? $t("收起")
+                    : $t("展开其余 {n} 台设备", { n: hiddenSessionCount })
+                }}
+              </button>
               <div v-if="!sessionsLoading && sessions.length === 0" class="settings-note">{{ $t("暂无其它登录设备") }}</div>
             </div>
           </div>

@@ -112,8 +112,34 @@ function ensureDeviceId(): string {
   }
 }
 
+/** 把原始 UA 收敛成稳定的“系统 · 浏览器”设备标签，避免同一浏览器反复显示多条记录。 */
+export function describeDevice(userAgent: string): string {
+  const ua = userAgent || "";
+  const os = /Windows/i.test(ua)
+    ? "Windows"
+    : /Android/i.test(ua)
+      ? "Android"
+      : /iPhone|iPad|iPod/i.test(ua)
+        ? "iOS"
+        : /Mac OS X|Macintosh/i.test(ua)
+          ? "macOS"
+          : /Linux/i.test(ua)
+            ? "Linux"
+            : "Web";
+  const browser = /Edg\//i.test(ua)
+    ? "Edge"
+    : /Firefox\//i.test(ua)
+      ? "Firefox"
+      : /Chrome\/|CriOS\//i.test(ua)
+        ? "Chrome"
+        : /Safari\//i.test(ua)
+          ? "Safari"
+          : "Browser";
+  return `${os} · ${browser}`;
+}
+
 function deviceName(): string {
-  return typeof navigator !== "undefined" ? navigator.userAgent || "fim-web" : "fim-web";
+  return typeof navigator !== "undefined" ? describeDevice(navigator.userAgent || "") : "Web · Browser";
 }
 
 function accountFromSession(session: StoredSession): StoredAccount | null {

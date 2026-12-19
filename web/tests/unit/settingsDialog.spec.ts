@@ -80,6 +80,51 @@ describe("SettingsDialog", () => {
     expect(text).toContain("当前设备");
   });
 
+  it("登录设备按设备名去重且当前设备优先展示", async () => {
+    authApiMock.listSessions.mockResolvedValue({
+      items: [
+        {
+          deviceId: "d1",
+          deviceName: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36",
+          ip: "127.0.0.1",
+          lastActiveAt: 3,
+          current: false
+        },
+        { deviceId: "d2", deviceName: "windows ·  chrome", ip: "127.0.0.1", lastActiveAt: 2, current: true },
+        { deviceId: "d3", deviceName: "MacBook", ip: "10.0.0.3", lastActiveAt: 1, current: false }
+      ]
+    });
+    const wrapper = await mountSettings();
+    const sessionsBox = wrapper.get('[data-testid="settings-sessions"]');
+    const rows = sessionsBox.findAll(".account-item");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.text()).toContain("Windows · Chrome");
+    expect(rows[0]?.text()).toContain("当前设备");
+    expect(rows[1]?.text()).toContain("MacBook");
+    expect(rows[0]?.text()).not.toContain("退出");
+  });
+
+  it("登录设备最多显示五台，超出部分折叠并可展开收起", async () => {
+    authApiMock.listSessions.mockResolvedValue({
+      items: Array.from({ length: 7 }, (_, index) => ({
+        deviceId: `dev-${index}`,
+        deviceName: `Device ${index}`,
+        ip: `10.0.0.${index}`,
+        lastActiveAt: 100 - index,
+        current: index === 0
+      }))
+    });
+    const wrapper = await mountSettings();
+    const box = () => wrapper.get('[data-testid="settings-sessions"]');
+    expect(box().findAll(".account-item")).toHaveLength(5);
+    expect(box().get('[data-testid="sessions-toggle"]').text()).toBe("展开其余 2 台设备");
+    await box().get('[data-testid="sessions-toggle"]').trigger("click");
+    expect(box().findAll(".account-item")).toHaveLength(7);
+    expect(box().get('[data-testid="sessions-toggle"]').text()).toBe("收起");
+    await box().get('[data-testid="sessions-toggle"]').trigger("click");
+    expect(box().findAll(".account-item")).toHaveLength(5);
+  });
+
   it("通用设置可以改界面缩放并落盘", async () => {
     const wrapper = await mountSettings();
     await wrapper.get('[data-testid="settings-nav-general"]').trigger("click");

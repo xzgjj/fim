@@ -5,7 +5,7 @@ import { authApi } from "@/api/auth";
 import { userApi } from "@/api/user";
 import { clearAvatarCache, invalidateAvatarUrl, resolveAvatarUrl } from "@/avatar/avatarCache";
 import UserAvatar from "@/components/UserAvatar.vue";
-import { useAuthStore } from "@/stores/auth";
+import { useAuthStore, describeDevice } from "@/stores/auth";
 
 describe("auth register, avatar cache and avatar rendering", () => {
   beforeEach(() => {
@@ -30,6 +30,15 @@ describe("auth register, avatar cache and avatar rendering", () => {
     expect(store.isAuthenticated).toBe(true);
     expect(store.user?.nickname).toBe("新用户");
     expect(localStorage.getItem("fim.session")).toContain("newuser01");
+  });
+
+  it("converts raw user agents into stable device family labels", () => {
+    expect(
+      describeDevice("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36")
+    ).toBe("Windows · Chrome");
+    expect(describeDevice("Mozilla/5.0 (Macintosh; Intel Mac OS X 14.0) Firefox/121.0")).toBe("macOS · Firefox");
+    expect(describeDevice("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Mobile/15E148 Safari/604.1")).toBe("iOS · Safari");
+    expect(describeDevice("")).toBe("Web · Browser");
   });
 
   it("persists profile updates through setUser", () => {
