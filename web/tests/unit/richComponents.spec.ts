@@ -9,18 +9,31 @@ import MessageVideo from "@/components/chat/MessageVideo.vue";
 import MessageVoice from "@/components/chat/MessageVoice.vue";
 import MessageItem from "@/components/MessageItem.vue";
 import { mediaUrlResolver } from "@/media/mediaUrl";
+import { resetFileManagerState } from "@/media/fileStorage";
 import type { LocalMessage } from "@/types";
 
 vi.mock("@/api/file", () => ({
   fileApi: {
     upload: vi.fn(),
     getAccess: vi.fn(),
+    getDownloadAccess: vi.fn(),
     deleteFile: vi.fn()
   }
 }));
 
 function access(fileId: number, expiresAt = Date.now() + 3_600_000) {
   return { fileId, url: `https://oss.test/${fileId}`, expiresAt };
+}
+
+function downloadAccess(fileId: number, name = "report.pdf") {
+  return {
+    fileId,
+    name,
+    size: 2048,
+    mime: "application/pdf",
+    url: `https://oss.test/${fileId}?download=1`,
+    expiresAt: Date.now() + 3_600_000
+  };
 }
 
 function localMessage(overrides: Partial<LocalMessage> = {}): LocalMessage {
@@ -39,8 +52,11 @@ function localMessage(overrides: Partial<LocalMessage> = {}): LocalMessage {
 
 beforeEach(() => {
   mediaUrlResolver.clear();
+  resetFileManagerState();
   vi.mocked(fileApi.getAccess).mockReset();
+  vi.mocked(fileApi.getDownloadAccess).mockReset();
   vi.mocked(fileApi.getAccess).mockImplementation(async (fileId: number) => access(fileId));
+  vi.mocked(fileApi.getDownloadAccess).mockImplementation(async (fileId: number) => downloadAccess(fileId));
 });
 
 afterEach(() => {
@@ -77,6 +93,47 @@ describe("rich media components", () => {
     expect(fileApi.getAccess).toHaveBeenCalledTimes(2);
   });
 
+  it("MessageImage downloads the original image from the lightbox", async () => {
+    const clicks: Array<{ href: string; download: string }> = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      clicks.push({ href: this.getAttribute("href") ?? "", download: this.download });
+    });
+    vi.mocked(fileApi.getDownloadAccess).mockResolvedValueOnce(downloadAccess(5, "IMG_0001.HEIC"));
+    const wrapper = mount(MessageImage, { props: { fileId: 5, name: "IMG_0001.HEIC" } });
+    await flushPromises();
+    await wrapper.find(".image-thumb").trigger("click");
+    await wrapper.find('[data-testid="image-download"]').trigger("click");
+    await flushPromises();
+    expect(fileApi.getDownloadAccess).toHaveBeenCalledWith(5);
+    expect(clicks).toEqual([{ href: "https://oss.test/5?download=1", download: "IMG_0001.HEIC" }]);
+
+    vi.mocked(fileApi.getDownloadAccess).mockRejectedValueOnce(new Error("network"));
+    await wrapper.find('[data-testid="image-download"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="image-download-error"]').text()).toBe("文件下载链接获取失败，请稍后重试");
+  });
+
+  it("MessageItem exposes download for media messages only", async () => {
+    const media = mount(MessageItem, {
+      props: {
+        message: localMessage({ id: 31, msgType: 2, content: { fileId: 9, name: "a.docx" } }),
+        selfId: 1,
+        peerReadSeq: 0
+      },
+      global: { stubs: { Teleport: true } }
+    });
+    await media.find('[data-testid="message-row"]').trigger("contextmenu", { clientX: 10, clientY: 10 });
+    await media.find('[data-testid="download-message"]').trigger("click");
+    expect(media.emitted("download")).toEqual([[31]]);
+
+    const text = mount(MessageItem, {
+      props: { message: localMessage({ id: 32 }), selfId: 1, peerReadSeq: 0 },
+      global: { stubs: { Teleport: true } }
+    });
+    await text.find('[data-testid="message-row"]').trigger("contextmenu", { clientX: 10, clientY: 10 });
+    expect(text.find('[data-testid="download-message"]').exists()).toBe(false);
+  });
+
   it("MessageFile shows metadata and downloads through a signed URL", async () => {
     const clicks: Array<{ href: string; download: string }> = [];
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
@@ -87,8 +144,8 @@ describe("rich media components", () => {
     expect(wrapper.find('[data-testid="file-size"]').text()).toBe("2 KB");
     await wrapper.find('[data-testid="file-download"]').trigger("click");
     await flushPromises();
-    expect(fileApi.getAccess).toHaveBeenCalledWith(8);
-    expect(clicks).toEqual([{ href: "https://oss.test/8", download: "report.pdf" }]);
+    expect(fileApi.getDownloadAccess).toHaveBeenCalledWith(8);
+    expect(clicks).toEqual([{ href: "https://oss.test/8?download=1", download: "report.pdf" }]);
 
     // The whole card is clickable like WeChat's file bubble.
     const card = wrapper.find('[data-testid="message-file"]');
@@ -97,11 +154,11 @@ describe("rich media components", () => {
     await flushPromises();
     expect(clicks).toHaveLength(2);
 
-    vi.mocked(fileApi.getAccess).mockRejectedValueOnce(new Error("gone"));
+    vi.mocked(fileApi.getDownloadAccess).mockRejectedValueOnce(new Error("gone"));
     const broken = mount(MessageFile, { props: { fileId: 9, name: "x.bin" } });
     await broken.find('[data-testid="file-download"]').trigger("click");
     await flushPromises();
-    expect(broken.find('[data-testid="file-error"]').text()).toBe("文件加载失败，请重试");
+    expect(broken.find('[data-testid="file-error"]').text()).toBe("文件下载链接获取失败，请稍后重试");
   });
 
   it("MessageVoice plays audio, clears unread dot and formats duration", async () => {

@@ -43,6 +43,7 @@ const emit = defineEmits<{
   (e: "reply", messageId: number): void;
   (e: "favorite", messageId: number): void;
   (e: "forward", messageId: number): void;
+  (e: "download", messageId: number): void;
 }>();
 
 const isSelf = computed(() => props.message.senderId === props.selfId);
@@ -132,8 +133,16 @@ const canForward = computed(
     props.message.msgType >= MSG_TYPE_TEXT &&
     props.message.msgType <= MSG_TYPE_VIDEO
 );
+const canDownload = computed(
+  () =>
+    canReply.value &&
+    [MSG_TYPE_IMAGE, MSG_TYPE_FILE, MSG_TYPE_VOICE, MSG_TYPE_VIDEO].includes(props.message.msgType) &&
+    fileId.value > 0
+);
 const textSegments = computed(() => linkifyText(text.value));
-const hasActions = computed(() => canReply.value || canFavorite.value || canForward.value || canRecall.value);
+const hasActions = computed(
+  () => canReply.value || canFavorite.value || canForward.value || canRecall.value || canDownload.value
+);
 
 const menuOpen = ref(false);
 const menuX = ref(0);
@@ -148,7 +157,7 @@ function onContextMenu(event: MouseEvent): void {
   event.preventDefault();
   if (!hasActions.value) return;
   const width = 148;
-  const height = 184;
+  const height = 220;
   menuX.value = Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8));
   menuY.value = Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8));
   menuOpen.value = true;
@@ -204,6 +213,11 @@ function emitRecall(): void {
   closeMenu();
   emit("recall", props.message.id);
 }
+
+function emitDownload(): void {
+  closeMenu();
+  emit("download", props.message.id);
+}
 </script>
 
 <template>
@@ -252,7 +266,7 @@ function emitRecall(): void {
               rel="noopener noreferrer"
             >{{ segment.text }}</a><template v-else>{{ segment.text }}</template></template></div>
         <div v-else-if="message.msgType === MSG_TYPE_IMAGE" class="message-bubble media-bubble" data-testid="message-image-bubble">
-          <MessageImage :file-id="fileId" :width="numberField('width') || undefined" :height="numberField('height') || undefined" />
+          <MessageImage :file-id="fileId" :name="stringField('name') || undefined" :width="numberField('width') || undefined" :height="numberField('height') || undefined" />
         </div>
         <div v-else-if="message.msgType === MSG_TYPE_FILE" class="message-bubble media-bubble" data-testid="message-file-bubble">
           <MessageFile :file-id="fileId" :name="stringField('name')" :size="numberField('size') || undefined" />
@@ -310,6 +324,9 @@ function emitRecall(): void {
         </button>
         <button v-if="canFavorite" type="button" role="menuitem" class="message-context-menu-item" data-testid="favorite-message" @click="emitFavorite">
           收藏
+        </button>
+        <button v-if="canDownload" type="button" role="menuitem" class="message-context-menu-item" data-testid="download-message" @click="emitDownload">
+          下载
         </button>
         <button
           v-if="canRecall"

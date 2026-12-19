@@ -27,6 +27,7 @@ const emit = defineEmits<{
   (e: "reply", messageId: number): void;
   (e: "favorite", messageId: number): void;
   (e: "forward", messageId: number): void;
+  (e: "download", messageId: number): void;
 }>();
 
 const scroller = ref<HTMLElement | null>(null);
@@ -162,6 +163,7 @@ watch(
           @reply="emit('reply', $event)"
           @favorite="emit('favorite', $event)"
           @forward="emit('forward', $event)"
+          @download="emit('download', $event)"
         />
       </div>
       <div v-if="bottomSpacer > 0" class="virtual-spacer" :style="{ height: `${bottomSpacer}px` }" />

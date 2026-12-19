@@ -63,7 +63,11 @@ describe("media uploader", () => {
     expect(validateLocalFile(new Blob(["x"]))).toBeUndefined();
     expect(validateLocalFile(new Blob([]))).toBe("不能上传空文件");
     const big = { size: runtime.file.maxSize + 1 } as Blob;
-    expect(validateLocalFile(big)).toBe("文件大小超出限制");
+    expect(validateLocalFile(big)).toBe("文件大小超出限制，请压缩后发送");
+    expect(validateLocalFile(big, "video")).toBeUndefined();
+    expect(validateLocalFile({ size: runtime.file.videoMaxSize + 1 } as Blob, "video")).toBe(
+      "视频大小超出限制，请压缩后发送"
+    );
     expect(mapUploadError(new ApiError(ErrorCode.FILE_TOO_LARGE))).toBe("文件大小超出限制");
     expect(mapUploadError(new ApiError(ErrorCode.FILE_TYPE_NOT_ALLOWED))).toBe("不支持的文件类型");
     expect(mapUploadError(new ApiError(ErrorCode.UPLOAD_FAILED))).toBe("上传失败，请重试");

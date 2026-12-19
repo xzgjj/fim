@@ -19,8 +19,12 @@ function deferredResult(): { promise: Promise<VoiceRecordingResult>; resolve: (v
 }
 
 function fileInputEvent(wrapper: ReturnType<typeof mount>, testId: string, file: File): Promise<void> {
+  return fileInputEventList(wrapper, testId, [file]);
+}
+
+function fileInputEventList(wrapper: ReturnType<typeof mount>, testId: string, files: File[]): Promise<void> {
   const input = wrapper.find(`[data-testid="${testId}"]`);
-  Object.defineProperty(input.element, "files", { value: [file], configurable: true });
+  Object.defineProperty(input.element, "files", { value: files, configurable: true });
   return input.trigger("change");
 }
 
@@ -92,12 +96,48 @@ describe("Composer media entry points", () => {
     expect(wrapper.emitted("video-call")).toBeUndefined();
   });
 
+  it("emits multiple files in order and enforces the 20-file send limit", async () => {
+    const wrapper = mount(Composer, { props: { disabled: false } });
+    const files = [
+      new File(["doc"], "报告.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }),
+      new File(["md"], "说明.md", { type: "text/markdown" }),
+      new File(["vid"], "clip.mov", { type: "" })
+    ];
+    await fileInputEventList(wrapper, "composer-file-input", files);
+    const emitted = wrapper.emitted("media") ?? [];
+    expect(emitted).toHaveLength(3);
+    expect(emitted.map((entry) => (entry[0] as { kind: string }).kind)).toEqual(["file", "file", "video"]);
+    expect((emitted[2]?.[0] as { file: File }).file.name).toBe("clip.mov");
+    expect(wrapper.find('[data-testid="composer-file-input"]').attributes("multiple")).toBeDefined();
+    expect(wrapper.find('[data-testid="composer-image-input"]').attributes("accept")).toContain(".heic");
+
+    const many = Array.from({ length: runtime.file.maxCount + 1 }, (_, index) => new File(["x"], `f${index}.txt`));
+    await fileInputEventList(wrapper, "composer-file-input", many);
+    expect(wrapper.find('[data-testid="composer-hint"]').text()).toBe("一次最多发送 20 个文件，请打包压缩后发送");
+    expect(wrapper.emitted("media")).toHaveLength(3);
+  });
+
+  it("allows videos up to videoMaxSize and rejects larger videos with compression hint", async () => {
+    const wrapper = mount(Composer, { props: { disabled: false } });
+    const video = new File(["v"], "large.mp4", { type: "video/mp4" });
+    Object.defineProperty(video, "size", { value: runtime.file.maxSize + 1 });
+    await fileInputEvent(wrapper, "composer-file-input", video);
+    expect(wrapper.find('[data-testid="composer-hint"]').text()).not.toContain("超出");
+    expect(wrapper.emitted("media")).toHaveLength(1);
+
+    const tooHuge = new File(["v"], "huge.mp4", { type: "video/mp4" });
+    Object.defineProperty(tooHuge, "size", { value: runtime.file.videoMaxSize + 1 });
+    await fileInputEvent(wrapper, "composer-file-input", tooHuge);
+    expect(wrapper.find('[data-testid="composer-hint"]').text()).toBe("视频大小超出限制，请压缩后发送");
+    expect(wrapper.emitted("media")).toHaveLength(1);
+  });
+
   it("rejects oversized files locally before emitting", async () => {
     const wrapper = mount(Composer, { props: { disabled: false } });
     const huge = new File(["x"], "huge.bin");
     Object.defineProperty(huge, "size", { value: runtime.file.maxSize + 1 });
     await fileInputEvent(wrapper, "composer-file-input", huge);
-    expect(wrapper.find('[data-testid="composer-hint"]').text()).toBe("文件大小超出限制");
+    expect(wrapper.find('[data-testid="composer-hint"]').text()).toBe("文件大小超出限制，请压缩后发送");
     expect(wrapper.emitted("media")).toBeUndefined();
   });
 

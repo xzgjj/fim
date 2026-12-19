@@ -4,7 +4,7 @@ import { computed, ref } from "vue";
 import BaseIcon from "@/components/BaseIcon.vue";
 import VoiceRecordDialog from "@/components/chat/VoiceRecordDialog.vue";
 import { runtime } from "@/config/runtime";
-import { validateLocalFile } from "@/media/uploader";
+import { isVideoFile, validateLocalFile } from "@/media/uploader";
 
 export type ComposerMediaKind = "image" | "file" | "video";
 
@@ -26,6 +26,10 @@ const emit = defineEmits<{
 }>();
 
 const EMOJIS = ["😀", "😄", "😊", "😉", "😍", "🤔", "👍", "👏", "🎉", "❤️", "😂", "🙏"];
+const IMAGE_ACCEPT =
+  ".jpg,.jpeg,.png,.gif,.webp,.bmp,.avif,.heic,.heif,.tif,.tiff,image/jpeg,image/png,image/gif,image/webp,image/bmp,image/avif,image/heic,image/heif,image/tiff";
+const FILE_ACCEPT =
+  ".doc,.docx,.xls,.xlsx,.ppt,.pptx,.pdf,.txt,.md,.csv,.rtf,.zip,.mp4,.m4v,.mov,.webm,.mkv,.avi,.wmv,.flv,.3gp,.mpg,.mpeg,.ts";
 
 const text = ref("");
 const localError = ref("");
@@ -70,18 +74,28 @@ function pick(kind: "image" | "file"): void {
 
 function onFileChange(kind: "image" | "file", event: Event): void {
   const input = event.target as HTMLInputElement | null;
-  const file = input?.files?.[0];
+  const files = Array.from(input?.files ?? []);
   if (input) input.value = "";
-  if (!file) return;
-  const error = validateLocalFile(file);
-  if (error) {
-    localError.value = error;
+  if (files.length === 0) return;
+  if (files.length > runtime.file.maxCount) {
+    localError.value = `一次最多发送 ${runtime.file.maxCount} 个文件，请打包压缩后发送`;
     return;
   }
+  const resolved = files.map((file) => {
+    // WeChat exposes one "文件" entry; video clips picked there keep the video bubble.
+    const mediaKind: ComposerMediaKind =
+      kind === "image" ? "image" : isVideoFile(file) ? "video" : "file";
+    return { kind: mediaKind, file };
+  });
+  for (const item of resolved) {
+    const error = validateLocalFile(item.file, item.kind);
+    if (error) {
+      localError.value = error;
+      return;
+    }
+  }
   localError.value = "";
-  // WeChat exposes one "文件" entry; video clips picked there keep the video bubble.
-  const resolved: ComposerMediaKind = kind === "file" && file.type.startsWith("video/") ? "video" : kind;
-  emit("media", { kind: resolved, file });
+  for (const item of resolved) emit("media", item);
 }
 
 function startVideoCall(): void {
@@ -230,7 +244,8 @@ function onVoiceVisible(value: boolean): void {
       ref="imageInput"
       class="hidden-input"
       type="file"
-      accept="image/*"
+      multiple
+      :accept="IMAGE_ACCEPT"
       data-testid="composer-image-input"
       @change="onFileChange('image', $event)"
     />
@@ -238,6 +253,8 @@ function onVoiceVisible(value: boolean): void {
       ref="fileInput"
       class="hidden-input"
       type="file"
+      multiple
+      :accept="FILE_ACCEPT"
       data-testid="composer-file-input"
       @change="onFileChange('file', $event)"
     />

@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
+import { DownloadError, downloadFile } from "@/media/download";
 import { useMediaUrl } from "@/media/useMediaUrl";
 
 const props = defineProps<{
   fileId: number;
+  name?: string;
   width?: number;
   height?: number;
 }>();
 
 const { url, failed, handleMediaError } = useMediaUrl(() => props.fileId);
 const lightboxOpen = ref(false);
+const downloading = ref(false);
+const downloadError = ref("");
 const style = computed(() => {
   if (props.width && props.height) return { aspectRatio: `${props.width} / ${props.height}` };
   return {};
@@ -18,6 +22,19 @@ const style = computed(() => {
 
 function openLightbox(): void {
   if (url.value) lightboxOpen.value = true;
+}
+
+async function download(): Promise<void> {
+  if (downloading.value) return;
+  downloadError.value = "";
+  downloading.value = true;
+  try {
+    await downloadFile(props.fileId, { filename: props.name || `image-${props.fileId}` });
+  } catch (err) {
+    downloadError.value = err instanceof DownloadError ? err.message : "图片下载失败，请重试";
+  } finally {
+    downloading.value = false;
+  }
 }
 </script>
 
@@ -37,9 +54,26 @@ function openLightbox(): void {
       @click.self="lightboxOpen = false"
     >
       <img :src="url" alt="图片预览" data-testid="image-lightbox-img" @error="handleMediaError" />
-      <button type="button" class="lightbox-close" data-testid="image-lightbox-close" @click="lightboxOpen = false">
-        关闭
-      </button>
+      <div class="lightbox-actions">
+        <button
+          type="button"
+          class="lightbox-action"
+          data-testid="image-download"
+          :disabled="downloading"
+          @click="download"
+        >
+          {{ downloading ? "下载中…" : "下载原图" }}
+        </button>
+        <button
+          type="button"
+          class="lightbox-action"
+          data-testid="image-lightbox-close"
+          @click="lightboxOpen = false"
+        >
+          关闭
+        </button>
+      </div>
+      <div v-if="downloadError" class="lightbox-error" data-testid="image-download-error">{{ downloadError }}</div>
     </div>
   </div>
 </template>

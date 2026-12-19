@@ -4,10 +4,27 @@ import { ErrorCode, errorCodeOf, errorMessage } from "@/utils/error";
 
 export type MediaKind = "image" | "file" | "voice" | "video";
 
+const VIDEO_EXTENSIONS = new Set([
+  "mp4", "m4v", "mov", "webm", "mkv", "avi", "wmv", "flv", "3gp", "mpg", "mpeg", "ts"
+]);
+
+export function fileExtensionOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+
+export function isVideoFile(file: Blob): boolean {
+  if (file.type.startsWith("video/")) return true;
+  const name = typeof (file as File).name === "string" ? (file as File).name : "";
+  return VIDEO_EXTENSIONS.has(fileExtensionOf(name));
+}
+
 /** Local pre-check so oversized files fail fast before opening a request. */
-export function validateLocalFile(file: Blob): string | undefined {
-  if (file.size > runtime.file.maxSize) return "文件大小超出限制";
+export function validateLocalFile(file: Blob, kind: MediaKind = "file"): string | undefined {
   if (file.size <= 0) return "不能上传空文件";
+  const video = kind === "video";
+  const limit = video ? runtime.file.videoMaxSize : runtime.file.maxSize;
+  if (file.size > limit) return video ? "视频大小超出限制，请压缩后发送" : "文件大小超出限制，请压缩后发送";
   return undefined;
 }
 
@@ -44,7 +61,8 @@ export interface MediaUploadRequest {
 }
 
 export async function uploadMedia(req: MediaUploadRequest): Promise<import("@/types").UploadResult> {
-  const localError = validateLocalFile(req.file);
+  const kind: MediaKind = req.category === 4 ? "video" : req.category === 1 ? "image" : "file";
+  const localError = validateLocalFile(req.file, kind);
   if (localError) throw new Error(localError);
   try {
     return await fileApi.upload(req.file, req.filename, req.category as import("@/types").FileCategory, {

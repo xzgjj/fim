@@ -18,6 +18,7 @@ import GroupManageDrawer from "@/components/group/GroupManageDrawer.vue";
 import MessageList from "@/components/MessageList.vue";
 import StatusBanner from "@/components/StatusBanner.vue";
 import { runtime } from "@/config/runtime";
+import { autoDownloadFile, downloadFile } from "@/media/download";
 import { captureVideoPoster, probeImage, probeVideo } from "@/media/probe";
 import { isUploadCancelled } from "@/media/uploader";
 import { getRealtimeClient, hasRealtimeClient } from "@/realtime/instance";
@@ -174,6 +175,40 @@ watch(
   }
 );
 
+const autoDownloadedIds = new Set<number>();
+
+function messageContentOf(message: LocalMessage): Record<string, unknown> {
+  const raw = message.content;
+  if (raw && typeof raw === "object") return raw as Record<string, unknown>;
+  if (typeof raw === "string") {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") return parsed as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+watch(
+  [messages, () => prefs.prefs.files.autoDownload],
+  ([list, enabled]) => {
+    if (!enabled) return;
+    for (const msg of list) {
+      if (msg.msgType !== MSG_TYPE_FILE || msg.senderId === auth.userId || msg.id <= 0) continue;
+      if (msg.uploading || msg.failed || autoDownloadedIds.has(msg.id)) continue;
+      const content = messageContentOf(msg);
+      const fileId = typeof content.fileId === "number" ? content.fileId : 0;
+      const size = typeof content.size === "number" ? content.size : 0;
+      if (fileId <= 0 || size > runtime.file.autoDownloadMaxSize) continue;
+      autoDownloadedIds.add(msg.id);
+      void autoDownloadFile(fileId, size);
+    }
+  },
+  { immediate: true }
+);
+
 function warnDebug(scope: string, err: unknown): void {
   console.warn(`${scope} failed`, err);
 }
@@ -250,8 +285,11 @@ function disposeCallManager(): void {
   remoteStream.value = null;
 }
 
-async function onComposerMedia(payload: { kind: ComposerMediaKind; file: File }): Promise<void> {
-  const convId = activeId.value;
+async function onComposerMedia(
+  payload: { kind: ComposerMediaKind; file: File },
+  targetConversationId: number | null = activeId.value
+): Promise<void> {
+  const convId = targetConversationId;
   if (convId === null) return;
   pageError.value = "";
   try {
@@ -292,6 +330,29 @@ async function onComposerMedia(payload: { kind: ComposerMediaKind; file: File })
     const message = err instanceof Error && err.message ? err.message : "上传失败，请重试";
     pageError.value = message;
     ElMessage.error(message);
+  }
+}
+
+let mediaSendQueue: Promise<void> = Promise.resolve();
+
+function queueComposerMedia(payload: { kind: ComposerMediaKind; file: File }): void {
+  // Bind the batch to the conversation active at selection time so switching
+  // chats while earlier files upload cannot redirect the rest.
+  const convId = activeId.value;
+  mediaSendQueue = mediaSendQueue.then(() => onComposerMedia(payload, convId)).catch(() => undefined);
+}
+
+async function downloadMessage(messageId: number): Promise<void> {
+  const message = messages.value.find((item) => item.id === messageId);
+  if (!message) return;
+  const content = messageContentOf(message);
+  const fileId = typeof content.fileId === "number" ? content.fileId : 0;
+  if (fileId <= 0) return;
+  const filename = typeof content.name === "string" && content.name.trim() ? content.name : undefined;
+  try {
+    await downloadFile(fileId, { filename });
+  } catch (err) {
+    ElMessage.error(err instanceof Error && err.message ? err.message : "文件下载失败，请稍后重试");
   }
 }
 
@@ -578,13 +639,14 @@ function onDetailLeft(): void {
                 @reply="setReplyTarget"
                 @favorite="favoriteMessage"
                 @forward="openForward"
+                @download="downloadMessage"
               />
               <Composer
                 :disabled="!connection.connected"
                 :reply-to="replyTarget ? { label: replyToLabel } : null"
                 :video-call-enabled="isSingleChat && connection.connected && callState.name === 'idle'"
                 @send="sendText"
-                @media="onComposerMedia"
+                @media="queueComposerMedia"
                 @voice="onComposerVoice"
                 @video-call="startCall('video')"
                 @cancel-reply="replyTarget = null"

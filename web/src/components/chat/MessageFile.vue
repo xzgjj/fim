@@ -2,8 +2,7 @@
 import { computed, ref } from "vue";
 
 import BaseIcon from "@/components/BaseIcon.vue";
-import { mediaUrlResolver } from "@/media/mediaUrl";
-import { MediaUrlError } from "@/media/mediaUrl";
+import { DownloadError, downloadFile } from "@/media/download";
 import { formatBytes } from "@/utils/format";
 
 const props = defineProps<{
@@ -43,34 +42,14 @@ const typeLabel = computed(() => {
   return map[extension.value] ?? (extension.value ? extension.value.slice(0, 4).toUpperCase() : "FILE");
 });
 
-function triggerDownload(url: string): void {
-  const link = document.createElement("a");
-  link.href = url;
-  link.rel = "noopener";
-  if (props.name) link.download = props.name;
-  document.body.appendChild(link);
-  clickLink(link);
-  document.body.removeChild(link);
-}
-
-function clickLink(link: HTMLAnchorElement): void {
-  try {
-    link.click();
-  } catch {
-    // Navigation errors surface through the browser; nothing else to do here.
-  }
-}
-
 async function download(): Promise<void> {
   if (downloading.value) return;
   error.value = "";
   downloading.value = true;
   try {
-    // resolve() refreshes expired URLs before the download starts.
-    const url = await mediaUrlResolver.resolve(props.fileId);
-    triggerDownload(url);
+    await downloadFile(props.fileId, { filename: props.name });
   } catch (err) {
-    error.value = err instanceof MediaUrlError ? err.message : "文件加载失败，请重试";
+    error.value = err instanceof DownloadError ? err.message : "文件加载失败，请重试";
   } finally {
     downloading.value = false;
   }
