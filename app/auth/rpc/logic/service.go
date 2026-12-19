@@ -28,6 +28,7 @@ const (
 	EventTypeUserLogout     = "user.logout"
 	EventTypeSessionRevoked = "session.revoked"
 	EventTypeUserBanned     = "user.banned"
+	EventTypeUserRegister   = "user.register"
 )
 
 // cleanupBatchSize bounds one pending-account cleanup run.

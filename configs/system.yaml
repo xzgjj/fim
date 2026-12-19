@@ -1,0 +1,66 @@
+# FIM 系统管理与运营统计服务配置（spec5-2；数值为开发占位，需 E3 实测回填）
+Name: fim-system
+ListenOn: 127.0.0.1:9099
+Timeout: 3000
+
+Etcd:
+  Hosts:
+    - 127.0.0.1:2379
+  Key: fim.rpc.system
+
+Log:
+  Level: info
+  Format: json
+
+MySQL:
+  DataSource: "" # 由环境变量 FIM_DB_DSN（或 FIM_SYSTEM_DB_DSN）注入，账号 fim_system
+
+Redis:
+  Addr: 127.0.0.1:6379
+  Password: ""
+  DB: 0
+
+Kafka:
+  Brokers:
+    - 127.0.0.1:9092
+  Group: system-service
+  Topics:
+    - im.event.user
+    - im.event.conversation
+    - im.event.group
+    - im.event.file
+  DLQTopic: im.event.dlq
+  DedupTTL: 72h
+  ConsumeWait: 500ms
+
+JWT:
+  PrivateKeyPath: "" # 由 FIM_SYSTEM_JWT_PRIVATE_KEY 注入，与 auth 共用 RSA 私钥
+  AdminTokenTTL: 2h
+
+Admin:
+  Token: "fim-dev-admin-token" # dev 占位，生产通过 FIM_ADMIN_TOKEN 注入
+
+Outbox:
+  RelayInterval: 500ms
+  RelayBatch: 50
+  MaxRetry: 5
+  Retention: 168h
+
+AuthRPC:
+  Endpoints:
+    - 127.0.0.1:9090
+  Timeout: 2s
+
+UserRPC:
+  Endpoints:
+    - 127.0.0.1:9091
+  Timeout: 2s
+
+GroupRPC:
+  Endpoints:
+    - 127.0.0.1:9097
+  Timeout: 2s
+
+Stat:
+  MaxRangeDays: 366
+  Timezone: Asia/Shanghai

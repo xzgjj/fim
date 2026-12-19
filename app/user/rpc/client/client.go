@@ -28,6 +28,15 @@ func New(endpoints []string, timeout time.Duration) (*Client, error) {
 // Close closes the underlying connection.
 func (c *Client) Close() error { return c.conn.Close() }
 
+// CountUsers returns the total number of active user profiles.
+func (c *Client) CountUsers(ctx context.Context, req *pb.CountUsersReq) (*pb.CountUsersResp, error) {
+	resp := &pb.CountUsersResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodCountUsers, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
 // CreateUser creates the user profile for a new account (idempotent by userId).
 func (c *Client) CreateUser(ctx context.Context, req *pb.CreateUserReq) (*pb.CreateUserResp, error) {
 	resp := &pb.CreateUserResp{}

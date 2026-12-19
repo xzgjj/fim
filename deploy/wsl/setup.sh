@@ -72,9 +72,9 @@ render_systemd_units() {
   local name
   local units
   if [[ "${GROUP}" == "core" ]]; then
-    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-file fim-gateway)
+    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-file fim-log fim-system fim-gateway)
   else
-    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-file fim-gateway fim-kafka fim-minio fim-coturn)
+    units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-file fim-log fim-system fim-gateway fim-kafka fim-minio fim-coturn)
   fi
   for name in "${units[@]}"; do
     render_unit_file "${name}.service"
@@ -93,6 +93,8 @@ write_configs() {
   cp "${REPO_ROOT}/configs/conversation.yaml" "${ETC_DIR}/conversation.yaml"
   cp "${REPO_ROOT}/configs/group.yaml" "${ETC_DIR}/group.yaml"
   cp "${REPO_ROOT}/configs/file.yaml" "${ETC_DIR}/file.yaml"
+  cp "${REPO_ROOT}/configs/log.yaml" "${ETC_DIR}/log.yaml"
+  cp "${REPO_ROOT}/configs/system.yaml" "${ETC_DIR}/system.yaml"
 
   # JWT RS256 keypair for WSL local environment
   if [[ ! -f "${ETC_DIR}/keys/jwt_private.pem" ]]; then
@@ -114,12 +116,14 @@ write_configs() {
   if [[ "${FIM_DB_REQUIRE_TLS:-0}" == "1" ]]; then
     tls_suffix="&tls=preferred"
   fi
-  local auth_pw user_pw conv_pw group_pw file_pw admin_token
+  local auth_pw user_pw conv_pw group_pw file_pw log_pw system_pw admin_token
   auth_pw="${FIM_AUTH_DB_PASSWORD:-${FIM_DB_PASSWORD}-auth}"
   user_pw="${FIM_USER_DB_PASSWORD:-${FIM_DB_PASSWORD}-user}"
   conv_pw="${FIM_CONVERSATION_DB_PASSWORD:-${FIM_DB_PASSWORD}-conversation}"
   group_pw="${FIM_GROUP_DB_PASSWORD:-${FIM_DB_PASSWORD}-group}"
   file_pw="${FIM_FILE_DB_PASSWORD:-${FIM_DB_PASSWORD}-file}"
+  log_pw="${FIM_LOG_DB_PASSWORD:-${FIM_DB_PASSWORD}-log}"
+  system_pw="${FIM_SYSTEM_DB_PASSWORD:-${FIM_DB_PASSWORD}-system}"
   admin_token="${FIM_ADMIN_TOKEN:-fim-admin-${FIM_DB_PASSWORD}}"
   cat > "${ETC_DIR}/auth.env" <<EOF
 FIM_DB_DSN=fim_auth:${auth_pw}@tcp(127.0.0.1:3306)/fim_auth?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
@@ -144,6 +148,22 @@ FIM_KAFKA_BROKERS=127.0.0.1:9092
 FIM_OSS_ENDPOINT=127.0.0.1:9000
 FIM_OSS_ACCESS_KEY=${MINIO_ROOT_USER}
 FIM_OSS_SECRET_KEY=${MINIO_ROOT_PASSWORD}
+EOF
+  cat > "${ETC_DIR}/log.env" <<EOF
+FIM_LOG_DB_DSN=fim_log:${log_pw}@tcp(127.0.0.1:3306)/fim_log?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
+FIM_KAFKA_BROKERS=127.0.0.1:9092
+FIM_ADMIN_TOKEN=${admin_token}
+EOF
+  cat > "${ETC_DIR}/system.env" <<EOF
+FIM_SYSTEM_DB_DSN=fim_system:${system_pw}@tcp(127.0.0.1:3306)/fim_system?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
+FIM_KAFKA_BROKERS=127.0.0.1:9092
+FIM_ADMIN_TOKEN=${admin_token}
+FIM_SYSTEM_JWT_PRIVATE_KEY=${ETC_DIR}/keys/jwt_private.pem
+EOF
+  cat > "${ETC_DIR}/gateway.env" <<EOF
+FIM_ADMIN_TOKEN=${admin_token}
+FIM_SYSTEM_RPC_ENDPOINTS=127.0.0.1:9099
+FIM_LOG_RPC_ENDPOINTS=127.0.0.1:9098
 EOF
   cat > "${ETC_DIR}/reconcile.env" <<EOF
 FIM_CONVERSATION_DB_DSN=fim_conversation:${conv_pw}@tcp(127.0.0.1:3306)/fim_conversation?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
@@ -200,7 +220,7 @@ init_kafka() {
 enable_units() {
   log "enabling FIM units"
   local units=(fim-mysql.service fim-redis.service fim-etcd.service \
-    fim-auth.service fim-user.service fim-group.service fim-conversation.service fim-file.service fim-gateway.service \
+    fim-auth.service fim-user.service fim-group.service fim-conversation.service fim-file.service fim-log.service fim-system.service fim-gateway.service \
     fim-reconcile.timer)
   if [[ "${GROUP}" == "full" ]]; then
     units+=(fim-kafka.service fim-minio.service fim-coturn.service)

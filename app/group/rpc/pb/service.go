@@ -35,6 +35,7 @@ type GroupServer interface {
 	ListMemberIDs(ctx context.Context, req *ListMemberIDsReq) (*ListMemberIDsResp, error)
 	AdminSetGroupStatus(ctx context.Context, req *AdminSetGroupStatusReq) (*AdminSetGroupStatusResp, error)
 	AdminListGroups(ctx context.Context, req *AdminListGroupsReq) (*AdminListGroupsResp, error)
+	CountGroups(ctx context.Context, req *CountGroupsReq) (*CountGroupsResp, error)
 }
 
 // RegisterGroupServer registers srv on the gRPC server.
@@ -72,6 +73,7 @@ var GroupServiceDesc = grpc.ServiceDesc{
 		{MethodName: "ListMemberIDs", Handler: rpcx.UnaryHandler(newListMemberIDsResp, GroupServer.ListMemberIDs)},
 		{MethodName: "AdminSetGroupStatus", Handler: rpcx.UnaryHandler(newAdminSetGroupStatusResp, GroupServer.AdminSetGroupStatus)},
 		{MethodName: "AdminListGroups", Handler: rpcx.UnaryHandler(newAdminListGroupsResp, GroupServer.AdminListGroups)},
+		{MethodName: "CountGroups", Handler: rpcx.UnaryHandler(newCountGroupsResp, GroupServer.CountGroups)},
 	},
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "app/group/rpc/group.proto",

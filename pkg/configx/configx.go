@@ -50,6 +50,16 @@ type OutboxOptions struct {
 	Retention     time.Duration
 }
 
+// KafkaConfig holds brokers, topics, DLQ and consumer tuning shared by log/system services.
+type KafkaConfig struct {
+	Brokers     []string
+	Group       string
+	Topics      []string
+	DLQTopic    string
+	DedupTTL    time.Duration
+	ConsumeWait time.Duration
+}
+
 // Lookup returns a non-nil environment lookup function.
 func Lookup(lookup func(string) string) func(string) string {
 	if lookup == nil {

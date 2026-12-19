@@ -108,6 +108,8 @@ func (a *App) preAuthScope(r *http.Request) (string, string) {
 			return "login:ip", clientIP(r)
 		case "/api/v1/auth/refresh":
 			return "refresh:ip", clientIP(r)
+		case "/api/v1/admin/login":
+			return "admin:login:ip", clientIP(r)
 		}
 	}
 	if strings.HasPrefix(path, "/api/v1/") {

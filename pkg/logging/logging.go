@@ -80,5 +80,6 @@ func NewService(service, level, format string) (*slog.Logger, io.Closer) {
 	}
 	w := io.MultiWriter(os.Stdout, fw)
 	h := &serviceHandler{inner: buildHandler(w, level, format), service: service}
-	return slog.New(h), fw
+	remoteHandler, remoteCloser := enableRemoteLogging(service, h)
+	return slog.New(remoteHandler), multiCloser{fw, remoteCloser}
 }

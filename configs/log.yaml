@@ -1,0 +1,49 @@
+# FIM 统一日志服务配置（spec5-1；数值为开发占位，需 E3 实测回填）
+Name: fim-log
+ListenOn: 127.0.0.1:9098
+Timeout: 3000
+
+Etcd:
+  Hosts:
+    - 127.0.0.1:2379
+  Key: fim.rpc.log
+
+Log:
+  Level: info
+  Format: json
+
+MySQL:
+  DataSource: "" # 由环境变量 FIM_LOG_DB_DSN（或 FIM_DB_DSN）注入，账号 fim_log
+
+Redis:
+  Addr: 127.0.0.1:6379
+  Password: ""
+  DB: 0
+
+Kafka:
+  Brokers:
+    - 127.0.0.1:9092
+  Group: log-service
+  Topics:
+    - im.event.auth
+    - im.event.user
+    - im.event.conversation
+    - im.event.group
+    - im.event.file
+    - im.log.service
+    - im.log.client
+  DLQTopic: im.event.dlq
+  DedupTTL: 72h
+  ConsumeWait: 500ms
+
+LogSvc:
+  BatchSize: 200
+  FlushInterval: 1s
+  RetentionDays: 30
+  DetailMaxBytes: 4096
+  QueryMaxRangeDays: 31
+  QueryMaxLimit: 100
+  CleanupInterval: 1h
+
+Admin:
+  Token: "fim-dev-admin-token" # dev 占位，生产通过 FIM_ADMIN_TOKEN 注入

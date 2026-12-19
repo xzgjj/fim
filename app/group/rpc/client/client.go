@@ -246,6 +246,15 @@ func (c *Client) AdminSetGroupStatus(ctx context.Context, req *pb.AdminSetGroupS
 	return resp, nil
 }
 
+// CountGroups returns the total number of active groups.
+func (c *Client) CountGroups(ctx context.Context, req *pb.CountGroupsReq) (*pb.CountGroupsResp, error) {
+	resp := &pb.CountGroupsResp{}
+	if err := call(c, ctx, pb.MethodCountGroups, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
 // AdminListGroups lists groups for admin operations.
 func (c *Client) AdminListGroups(ctx context.Context, req *pb.AdminListGroupsReq) (*pb.AdminListGroupsResp, error) {
 	resp := &pb.AdminListGroupsResp{}
