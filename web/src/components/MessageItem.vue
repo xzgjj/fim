@@ -23,6 +23,7 @@ import {
 } from "@/types";
 import { formatMessageTime } from "@/utils/time";
 import { messagePreview } from "@/utils/format";
+import { linkifyText } from "@/utils/linkify";
 import type { ChatUserBrief } from "@/types/social";
 
 const props = defineProps<{
@@ -42,6 +43,7 @@ const emit = defineEmits<{
   (e: "cancel-upload", clientMsgId: string): void;
   (e: "reply", messageId: number): void;
   (e: "favorite", messageId: number): void;
+  (e: "forward", messageId: number): void;
 }>();
 
 const isSelf = computed(() => props.message.senderId === props.selfId);
@@ -125,6 +127,13 @@ const canReply = computed(
 const canFavorite = computed(
   () => !isRecalled.value && !props.message.uploading && !props.message.sending && !props.message.failed && props.message.id > 0
 );
+const canForward = computed(
+  () =>
+    canReply.value &&
+    props.message.msgType >= MSG_TYPE_TEXT &&
+    props.message.msgType <= MSG_TYPE_VIDEO
+);
+const textSegments = computed(() => linkifyText(text.value));
 </script>
 
 <template>
@@ -165,7 +174,13 @@ const canFavorite = computed(
             取消上传
           </button>
         </div>
-        <div v-else-if="isText" class="message-bubble" data-testid="message-text">{{ text }}</div>
+        <div v-else-if="isText" class="message-bubble" data-testid="message-text"><template v-for="(segment, index) in textSegments" :key="index"><a
+              v-if="segment.type === 'link'"
+              class="message-link"
+              :href="segment.href"
+              target="_blank"
+              rel="noopener noreferrer"
+            >{{ segment.text }}</a><template v-else>{{ segment.text }}</template></template></div>
         <div v-else-if="message.msgType === MSG_TYPE_IMAGE" class="message-bubble media-bubble" data-testid="message-image-bubble">
           <MessageImage :file-id="fileId" :width="numberField('width') || undefined" :height="numberField('height') || undefined" />
         </div>
@@ -202,6 +217,9 @@ const canFavorite = computed(
         </ElButton>
         <ElButton v-if="canFavorite" link size="small" data-testid="favorite-message" @click="emit('favorite', message.id)">
           收藏
+        </ElButton>
+        <ElButton v-if="canForward" link size="small" data-testid="forward-message" @click="emit('forward', message.id)">
+          转发
         </ElButton>
         <ElButton v-if="canRecall" link size="small" data-testid="recall-message" @click="emit('recall', message.id)">
           撤回

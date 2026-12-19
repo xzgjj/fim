@@ -47,6 +47,9 @@ export const conversationApi = {
   getMessage(messageId: number): Promise<MessageDTO> {
     return http.get<MessageDTO>(`/messages/${messageId}`);
   },
+  forwardMessage(messageId: number, payload: { conversationId: number; clientMsgId: string }): Promise<MessageDTO> {
+    return http.post<MessageDTO>(`/messages/${messageId}/forward`, payload);
+  },
   deleteConversation(conversationId: number): Promise<Record<string, never>> {
     return http.delete<Record<string, never>>(`/conversations/${conversationId}`);
   }

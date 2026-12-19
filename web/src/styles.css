@@ -721,6 +721,15 @@ select {
   font-size: 14px;
   color: #1a1a1a;
 }
+.message-bubble .message-link {
+  color: #576b95;
+  text-decoration: underline;
+  word-break: break-all;
+  cursor: pointer;
+}
+.message-bubble .message-link:hover {
+  color: #3b5180;
+}
 .message-row.self .message-bubble {
   background: var(--bubble-self);
   color: #111;

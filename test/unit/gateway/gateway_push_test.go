@@ -69,6 +69,7 @@ type fakeConvClient struct {
 	getErr         error
 	deleteErr      error
 	message        *imdto.MessageDTO
+	messages       map[int64]*imdto.MessageDTO
 	syncMessages   []imdto.MessageDTO
 }
 
@@ -148,6 +149,11 @@ func (f *fakeConvClient) GetMessage(_ context.Context, req *convpb.GetMessageReq
 	f.lastGet = req
 	if f.getErr != nil {
 		return nil, f.getErr
+	}
+	if f.messages != nil {
+		if msg, ok := f.messages[req.MessageID]; ok {
+			return &convpb.GetMessageResp{Message: msg}, nil
+		}
 	}
 	if f.message != nil {
 		return &convpb.GetMessageResp{Message: f.message}, nil

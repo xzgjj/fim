@@ -197,11 +197,17 @@ func (a *App) handleSendMessageREST(w http.ResponseWriter, r *http.Request) {
 	if a.rpcFailed(w, r, "conversation.SendMessage", rpcErr) {
 		return
 	}
+	a.respondSendAck(w, r, c.userID, ack)
+}
+
+// respondSendAck writes the sent message, re-reading it when an RPC ack only
+// carries MessageID. Shared by normal send and single-message forward.
+func (a *App) respondSendAck(w http.ResponseWriter, r *http.Request, callerUserID int64, ack *convpb.SendMessageResp) {
 	if ack.Message != nil {
 		response.Write(w, r, ack.Message, nil)
 		return
 	}
-	msgResp, rpcErr := a.conv.GetMessage(r.Context(), &convpb.GetMessageReq{UserID: c.userID, MessageID: ack.MessageID})
+	msgResp, rpcErr := a.conv.GetMessage(r.Context(), &convpb.GetMessageReq{UserID: callerUserID, MessageID: ack.MessageID})
 	if a.rpcFailed(w, r, "conversation.GetMessage", rpcErr) {
 		return
 	}

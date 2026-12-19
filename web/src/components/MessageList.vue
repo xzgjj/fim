@@ -26,6 +26,7 @@ const emit = defineEmits<{
   (e: "cancel-upload", clientMsgId: string): void;
   (e: "reply", messageId: number): void;
   (e: "favorite", messageId: number): void;
+  (e: "forward", messageId: number): void;
 }>();
 
 const scroller = ref<HTMLElement | null>(null);
@@ -160,6 +161,7 @@ watch(
           @cancel-upload="emit('cancel-upload', $event)"
           @reply="emit('reply', $event)"
           @favorite="emit('favorite', $event)"
+          @forward="emit('forward', $event)"
         />
       </div>
       <div v-if="bottomSpacer > 0" class="virtual-spacer" :style="{ height: `${bottomSpacer}px` }" />
