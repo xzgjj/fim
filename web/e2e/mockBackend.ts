@@ -845,8 +845,10 @@ export class MockBackend {
       const conversationId = Number(convMatch[1]!);
       return this.restConversationRoute(req, conversationId, convMatch[2], userId);
     }
-    const msgMatch = /^\/messages\/(\d+)(\/recall)?$/.exec(path);
-    if (msgMatch) return this.restMessageRoute(method, Number(msgMatch[1]!), Boolean(msgMatch[2]), userId);
+    const msgMatch = /^\/messages\/(\d+)(\/(recall|forward))?$/.exec(path);
+    if (msgMatch) {
+      return this.restMessageRoute(method, Number(msgMatch[1]!), msgMatch[3] ?? "", userId, body);
+    }
     if (method === "POST" && path === "/files/upload") {
       return this.restUploadFile(userId, Number(req.query.get("category") ?? body.category ?? 0), body, req.upload);
     }
@@ -1545,14 +1547,15 @@ export class MockBackend {
   private restMessageRoute(
     method: string,
     messageId: number,
-    recall: boolean,
-    userId: number
+    action: string,
+    userId: number,
+    body: Json
   ): { status: number; body: string } {
     const found = this.findMessage(messageId);
     if (!found) return envelopeErr(40003, "消息不存在");
     if (!this.isMember(found.conv, userId)) return envelopeErr(40002, "你不在该会话中");
-    if (method === "GET" && !recall) return envelopeOk(this.messageDto(found.message));
-    if (method === "POST" && recall) {
+    if (method === "GET" && !action) return envelopeOk(this.messageDto(found.message));
+    if (method === "POST" && action === "recall") {
       found.message.status = 1;
       const payload = { conversationId: found.conv.id, messageId, operatorId: userId, recalledAt: nowMs() };
       for (const memberId of found.conv.members) {
@@ -1560,6 +1563,27 @@ export class MockBackend {
       }
       this.broadcastConvUpdate(found.conv);
       return envelopeOk({ messageId, recalledAt: payload.recalledAt });
+    }
+    if (method === "POST" && action === "forward") {
+      const source = found.message;
+      if (source.status !== 0 || source.msgType < 1 || source.msgType > 5) {
+        return envelopeErr(10001, "该消息不支持转发");
+      }
+      const targetId = Number(body.conversationId ?? 0);
+      const target = this.findConversation(targetId);
+      if (!target) return envelopeErr(10001, "目标会话无效");
+      if (!this.isMember(target, userId)) return envelopeErr(40002, "你不在目标会话中");
+      const clientMsgId = typeof body.clientMsgId === "string" ? body.clientMsgId.trim() : "";
+      if (!clientMsgId || clientMsgId.length > 64) return envelopeErr(10001, "clientMsgId 缺失或超长");
+      const content: Json = JSON.parse(JSON.stringify(source.content ?? {}));
+      const message = this.findOrCreateMessage(target, userId, {
+        clientMsgId,
+        msgType: source.msgType,
+        content,
+        replyToId: 0
+      });
+      this.publishMessage(target, message);
+      return envelopeOk(this.messageDto(message));
     }
     return envelopeErr(10001, "未知接口");
   }

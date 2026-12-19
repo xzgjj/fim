@@ -13,6 +13,7 @@ import Composer, { type ComposerMediaKind } from "@/components/Composer.vue";
 import ChatDetailDrawer from "@/components/chat/ChatDetailDrawer.vue";
 import GroupDetailDrawer from "@/components/chat/GroupDetailDrawer.vue";
 import ConversationList from "@/components/ConversationList.vue";
+import ForwardDialog from "@/components/ForwardDialog.vue";
 import GroupManageDrawer from "@/components/group/GroupManageDrawer.vue";
 import MessageList from "@/components/MessageList.vue";
 import StatusBanner from "@/components/StatusBanner.vue";
@@ -62,6 +63,12 @@ const remoteStream = shallowRef<MediaStream | null>(null);
 const muted = ref(false);
 const cameraEnabled = ref(true);
 const replyTarget = ref<LocalMessage | null>(null);
+const forwardTarget = ref<LocalMessage | null>(null);
+const forwardVisible = ref(false);
+const forwarding = ref(false);
+const forwardTargets = computed(() =>
+  conversation.list.map((conv) => ({ id: conv.id, title: conversation.titleOf(conv) }))
+);
 const replyToLabel = computed(() =>
   replyTarget.value ? messagePreview(replyTarget.value.msgType, replyTarget.value.content) : ""
 );
@@ -429,6 +436,28 @@ async function favoriteMessage(messageId: number): Promise<void> {
   }
 }
 
+function openForward(messageId: number): void {
+  if (!messageId) return;
+  forwardTarget.value = messages.value.find((msg) => msg.id === messageId) ?? null;
+  if (forwardTarget.value) forwardVisible.value = true;
+}
+
+async function confirmForward(targetConversationId: number): Promise<void> {
+  const source = forwardTarget.value;
+  if (!source || forwarding.value) return;
+  forwarding.value = true;
+  try {
+    await messageStore.forwardMessage(source.id, targetConversationId);
+    ElMessage.success("已转发");
+    forwardVisible.value = false;
+    forwardTarget.value = null;
+  } catch (err) {
+    ElMessage.error(errorMessage(-1, err instanceof Error ? err.message : ""));
+  } finally {
+    forwarding.value = false;
+  }
+}
+
 function onDetailCleared(conversationId: number): void {
   if (conversationId !== activeId.value) return;
   replyTarget.value = null;
@@ -547,6 +576,7 @@ function onDetailLeft(): void {
                 @cancel-upload="cancelUpload"
                 @reply="setReplyTarget"
                 @favorite="favoriteMessage"
+                @forward="openForward"
               />
               <Composer
                 :disabled="!connection.connected"
@@ -584,6 +614,12 @@ function onDetailLeft(): void {
       </main>
     </div>
     <GroupManageDrawer v-model="manageVisible" :group-id="activeGroupId" />
+    <ForwardDialog
+      v-model="forwardVisible"
+      :targets="forwardTargets"
+      :submitting="forwarding"
+      @confirm="confirmForward"
+    />
     <IncomingCallDialog
       :visible="callState.name === 'ringing'"
       :caller-name="callPeerName"

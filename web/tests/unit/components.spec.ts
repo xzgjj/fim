@@ -1,7 +1,9 @@
 import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
+import { nextTick } from "vue";
 
 import Composer from "@/components/Composer.vue";
+import ForwardDialog from "@/components/ForwardDialog.vue";
 import MessageItem from "@/components/MessageItem.vue";
 import StatusBanner from "@/components/StatusBanner.vue";
 import { runtime } from "@/config/runtime";
@@ -98,6 +100,48 @@ describe("MessageItem rendering and safety", () => {
     expect(own.emitted("recall")).toEqual([[9]]);
   });
 
+  it("renders URLs as safe clickable links and keeps other text plain", () => {
+    const wrapper = mount(MessageItem, {
+      props: {
+        message: local({ content: { text: "看 https://example.com/docs?a=1，谢谢" } }),
+        selfId: 1,
+        peerReadSeq: 0
+      }
+    });
+    const anchor = wrapper.find('[data-testid="message-text"] a.message-link');
+    expect(anchor.exists()).toBe(true);
+    expect(anchor.attributes("href")).toBe("https://example.com/docs?a=1");
+    expect(anchor.attributes("target")).toBe("_blank");
+    expect(anchor.attributes("rel")).toBe("noopener noreferrer");
+    expect(anchor.text()).toBe("https://example.com/docs?a=1");
+    expect(wrapper.find('[data-testid="message-text"]').text()).toBe("看 https://example.com/docs?a=1，谢谢");
+
+    const unsafe = mount(MessageItem, {
+      props: { message: local({ content: { text: "javascript:alert(1)" } }), selfId: 1, peerReadSeq: 0 }
+    });
+    expect(unsafe.find('[data-testid="message-text"] a').exists()).toBe(false);
+  });
+
+  it("emits forward only for forwardable normal messages", async () => {
+    const text = mount(MessageItem, {
+      props: { message: local({ id: 12 }), selfId: 1, peerReadSeq: 0 }
+    });
+    await text.find('[data-testid="forward-message"]').trigger("click");
+    expect(text.emitted("forward")).toEqual([[12]]);
+    const media = mount(MessageItem, {
+      props: { message: local({ id: 13, msgType: 2, content: { fileId: 9 } }), selfId: 1, peerReadSeq: 0 }
+    });
+    expect(media.find('[data-testid="forward-message"]').exists()).toBe(true);
+    const recalled = mount(MessageItem, {
+      props: { message: local({ id: 14, status: 1 }), selfId: 1, peerReadSeq: 0 }
+    });
+    expect(recalled.find('[data-testid="forward-message"]').exists()).toBe(false);
+    const call = mount(MessageItem, {
+      props: { message: local({ id: 15, msgType: 8, content: {} }), selfId: 1, peerReadSeq: 0 }
+    });
+    expect(call.find('[data-testid="forward-message"]').exists()).toBe(false);
+  });
+
   it("shows sending and read states", () => {
     const sending = mount(MessageItem, {
       props: { message: local({ senderId: 1, sending: true }), selfId: 1, peerReadSeq: 0 }
@@ -107,6 +151,32 @@ describe("MessageItem rendering and safety", () => {
       props: { message: local({ senderId: 1, seq: 3 }), selfId: 1, peerReadSeq: 3 }
     });
     expect(read.find('[data-testid="message-read"]').exists()).toBe(true);
+  });
+});
+
+describe("ForwardDialog", () => {
+  it("filters targets, selects one and emits confirm", async () => {
+    const wrapper = mount(ForwardDialog, {
+      props: {
+        modelValue: true,
+        targets: [
+          { id: 1, title: "Bob" },
+          { id: 2, title: "转发目标群" }
+        ]
+      },
+      attachTo: document.body
+    });
+    await nextTick();
+    expect(document.querySelectorAll(".forward-target")).toHaveLength(2);
+    const confirm = document.querySelector('[data-testid="forward-confirm"]') as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    (document.querySelector('[data-testid="forward-target-2"]') as HTMLButtonElement).click();
+    await nextTick();
+    expect(confirm.disabled).toBe(false);
+    confirm.click();
+    await nextTick();
+    expect(wrapper.emitted("confirm")).toEqual([[2]]);
+    wrapper.unmount();
   });
 });
 

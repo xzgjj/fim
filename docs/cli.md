@@ -17,8 +17,8 @@
 
 - `fim config check -f configs/file.yaml --service file`：`Load→ApplyEnv→Check`；失败返回 1（stderr 不含密钥），缺路径或非法 `--service` 返回 2。
 - `fim health --url http://127.0.0.1:8888 --timeout 3s`：HTTP 200 且 `code=0`、`status` 空/`ok` 返回 0，否则 1。
-- `ci.py web`：`typecheck`（禁残留 `.js`）、`test:unit`、`build`、`check:budget`、`test:e2e`；`all` 另含 Go、文档与 diff 治理。
-- 对外契约：`/api/v1/files/upload`（multipart，category 优先）、`/api/v1/files/{id}`、`/api/v1/call/ice`、WS `call.*`；`msgType` 2–5 仅文件快照字段、6–8 禁直发；归档 `GET /api/v1/chat-files`、`GET|POST /api/v1/favorites`、`DELETE /api/v1/favorites/{id}`（缺失 40006）、`GET /api/v1/groups/{id}/avatar`；多端 `GET|DELETE /api/v1/auth/sessions[/{deviceId}]`。
+- `ci.py web`：typecheck/test:unit/build/check:budget/test:e2e；`all` 另含 Go、文档与 diff 治理。
+- 对外契约：`/api/v1/files/upload`（multipart，category 优先）、`/api/v1/files/{id}`、`/api/v1/call/ice`、WS `call.*`；`msgType` 2–5 仅文件快照字段、6–8 禁直发；归档 `GET /api/v1/chat-files`、`GET|POST /api/v1/favorites`、`DELETE /api/v1/favorites/{id}`（缺失 40006）、`GET /api/v1/groups/{id}/avatar`、`POST /api/v1/messages/{id}/forward`（单条转发，校验成员）；多端 `GET|DELETE /api/v1/auth/sessions[/{deviceId}]`。
 
 ## Profile 与配置加载
 
@@ -28,11 +28,11 @@
 
 ## 插件管理
 
-无 CLI 插件。服务为 Go 二进制 + systemd 单元（`deploy/systemd/fim-*.service`），前端为 SPA；SQL 基线 00～60 由 `setup.sh` 导入；新增插件须同步本文件并附单测。
+无 CLI 插件。服务为 Go 二进制 + systemd（`deploy/systemd/fim-*.service`），前端 SPA；SQL 基线 00～60 由 `setup.sh` 导入；新增插件须同步本文件并附单测。
 
 ## 权限控制
 
-`fim` 仅用调用者权限；令牌只存 `localStorage`（`fim.session`/`fim.accounts`/`fim.prefs.<userId>`），禁打印；前端需 Node 22 + pnpm 10；未经同意不安装/升级软件。
+`fim` 仅用调用者权限；令牌只存 `localStorage`，禁打印；前端需 Node 22 + pnpm 10；未经同意不安装/升级软件。
 
 ## 典型示例
 

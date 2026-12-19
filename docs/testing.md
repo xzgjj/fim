@@ -24,7 +24,7 @@
 | auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=12; tests=51; benchmarks=1 |
 | conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=9; tests=43; benchmarks=0 |
 | file | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/file/...` | dir=test/unit/file; files=1; tests=14; benchmarks=0 |
-| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=27; tests=146; benchmarks=1 |
+| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=28; tests=149; benchmarks=1 |
 | group | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/group/...` | dir=test/unit/group; files=3; tests=16; benchmarks=0 |
 | log | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/log/...` | dir=test/unit/log; files=0; tests=0; benchmarks=0 |
 | oss | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/oss/...` | dir=test/unit/oss; files=1; tests=7; benchmarks=0 |
@@ -40,8 +40,8 @@
 | user | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/user/...` | dir=test/integration/user; files=2; tests=6; benchmarks=0 |
 | cross-service | e2e | go test | `-tags=e2e -count=1 -timeout=10m ./test/e2e/...` | dir=test/e2e; files=1; tests=1; benchmarks=0 |
 | cross-service | regression | go test | `-tags=regression -count=1 -timeout=10m ./test/regression/...` | dir=test/regression; files=1; tests=1; benchmarks=0 |
-| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=24; tests=215; benchmarks=0 |
-| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=12; tests=34; benchmarks=0 |
+| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=25; tests=223; benchmarks=0 |
+| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=13; tests=36; benchmarks=0 |
 <!-- END:TEST_STRATEGY -->
 
 ## 错误码覆盖
@@ -88,6 +88,13 @@
 - 前端 E2E：`web/e2e/archive.spec.ts`（mock 后端，1 例）覆盖发送文件后在聊天文件页看到按月分组行、容器宽度占满主区（>600px）、无说明句、无错误横幅、类型筛选（图片为空/文件保留）、行内预览，以及收藏一条文本消息后在收藏页查看并取消收藏回到空态；`web/e2e/mockBackend.ts` 同步补齐 `/chat-files`、`/favorites`（GET/POST/DELETE）、`/groups/{id}/avatar` 与群 `PUT avatarFileId`，消除 mock 模式下未知路由导致的「服务暂不可用，请稍后重试」兜底文案。
 - 2026-12-18 实测：`go test -tags=unit ./...` 全通过；`pnpm typecheck`、`pnpm test:unit`（21 files / 198 tests）、`pnpm build` 通过；`pnpm test:e2e` 22 passed / 5 skipped（real-only）。真实 systemd 栈与真实 MySQL 本轮未复测（WSL Ubuntu-26.04 已停机）。
 - 文档产出：`docs/spec4-7-微信对标第三轮与聊天文件收藏.md`（本地不追踪，遵循 `.gitignore` 只追踪 `docs/testing.md` 与 `docs/cli.md` 的纪律）。
+
+## 单条转发与网址可点击测试（单条转发 / linkify）
+
+- 后端单测：`test/unit/gateway/forward_test.go` 覆盖文本转发复制内容且 `ReplyToID` 清零、富媒体（msgType=3）content 原样保留、无效目标会话/空白或超长 `clientMsgId` 返回 `10001`、源消息无权限透传 `40002`、源消息不存在 `40003`、已撤回及 msgType 6/7/8 拒绝转发 `10001`、目标会话发送被拒透传 `40002`；路由为 `POST /api/v1/messages/{id}/forward`，复用 `respondSendAck`。
+- 前端单测：`web/tests/unit/linkify.spec.ts`（5 例）覆盖纯文本、多个 http/https 链接、中英文尾随标点剥离、配对括号保留与 `javascript:` 等非 http 协议不链接、裸协议不链接与协议大小写归一；`web/tests/unit/components.spec.ts` 覆盖 URL 渲染为带 `target="_blank"`/`rel="noopener noreferrer"` 的锚点、非 http 文本不生成链接、转发按钮仅对正常文本/富媒体消息显示并 emit `forward`、`ForwardDialog` 过滤/选中/确认事件。
+- 前端 E2E：`web/e2e/forwardAndLinks.spec.ts`（mock 后端，2 例）覆盖发送带网址文本后气泡渲染可点击链接且纯文本不变、`javascript:` 不生成锚点、从单聊打开转发弹窗搜索并转发到目标群、目标会话收到同内容且链接仍可点击、空搜索空态与确认按钮禁用，以及 mock `/messages/{id}/forward` 拒绝已撤回消息返回 `10001`。
+- mock 后端：`web/e2e/mockBackend.ts` 扩展 `/messages/{id}/forward` 路由（校验源消息状态/类型、目标会话成员与 `clientMsgId`，复制源 content 并推送目标会话）。
 
 ## M2 压力测试与真实后端验证
 

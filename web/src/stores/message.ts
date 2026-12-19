@@ -501,6 +501,15 @@ export const useMessageStore = defineStore("message", {
       }
       this.applyRecall({ conversationId, messageId, operatorId: useAuthStore().userId });
     },
+    async forwardMessage(sourceMessageId: number, targetConversationId: number): Promise<void> {
+      if (sourceMessageId <= 0) throw new Error("消息无效");
+      if (targetConversationId <= 0) throw new Error("请选择转发目标");
+      const message = await conversationApi.forwardMessage(sourceMessageId, {
+        conversationId: targetConversationId,
+        clientMsgId: nextId()
+      });
+      this.receiveMessage(targetConversationId, message);
+    },
     async markRead(conversationId: number): Promise<void> {
       const bucket = this.ensureBucket(conversationId);
       const seq = bucket.maxSeq;
