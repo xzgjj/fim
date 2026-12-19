@@ -45,7 +45,8 @@ export const router = createRouter({
 });
 
 router.beforeEach((to) => {
-  if (to.meta.admin === true) {
+  const isAdmin = to.meta.admin === true || to.path === "/admin" || to.path.startsWith("/admin/");
+  if (isAdmin) {
     const admin = useAdminStore();
     if (to.name === "admin-login") return admin.isAuthenticated ? { name: "admin-dashboard" } : true;
     return admin.isAuthenticated ? true : { name: "admin-login" };
