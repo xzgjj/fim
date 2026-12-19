@@ -237,12 +237,12 @@ func TestOutboxReplayDLQResetsEligibleRows(t *testing.T) {
 	old := now.Add(-2 * time.Hour)
 	future := now.Add(time.Hour)
 	rows := []outbox.Row{
-		{EventID: "replay-failed", Topic: "t", MsgKey: "k", Payload: []byte(`{"n":1}`), Status: outbox.StatusFailed, RetryCount: 3, NextRetryAt: &old},
-		{EventID: "replay-dlq", Topic: "t", MsgKey: "k", Payload: []byte(`{"n":2}`), Status: outbox.StatusDLQSent, RetryCount: 4, PublishedAt: &old, NextRetryAt: &old},
-		{EventID: "replay-pending", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPending},
-		{EventID: "replay-published", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPublished, PublishedAt: &old},
-		{EventID: "replay-leased", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusFailed, LockedUntil: &future},
-		{EventID: "replay-selected", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusDLQSent, PublishedAt: &old},
+		{EventID: "replay-failed", Topic: logic.TopicIMMessage, MsgKey: "k", Payload: []byte(`{"n":1}`), Status: outbox.StatusFailed, RetryCount: 3, NextRetryAt: &old},
+		{EventID: "replay-dlq", Topic: logic.TopicIMMessage, MsgKey: "k", Payload: []byte(`{"n":2}`), Status: outbox.StatusDLQSent, RetryCount: 4, PublishedAt: &old, NextRetryAt: &old},
+		{EventID: "replay-pending", Topic: logic.TopicIMMessage, MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPending},
+		{EventID: "replay-published", Topic: logic.TopicIMMessage, MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPublished, PublishedAt: &old},
+		{EventID: "replay-leased", Topic: logic.TopicIMMessage, MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusFailed, LockedUntil: &future},
+		{EventID: "replay-selected", Topic: logic.TopicIMMessage, MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusDLQSent, PublishedAt: &old},
 	}
 	for i := range rows {
 		mustNoErr(t, fx.db.Create(&rows[i]).Error, "seed replay row")
@@ -271,7 +271,7 @@ func TestOutboxReplayDLQResetsEligibleRows(t *testing.T) {
 	relayer := &outbox.Relayer{DB: fx.db, Sender: sender, BatchSize: 10, MaxRetry: 3, Logger: discardLogger()}
 	published, err := relayer.RelayOnce(context.Background())
 	mustNoErr(t, err, "RelayOnce replayed rows")
-	mustTrue(t, published == 3 && len(sender.sentTo("t")) == 3, "published replayed=%d sent=%d", published, len(sender.sentTo("t")))
+	mustTrue(t, published == 3 && len(sender.sentTo(logic.TopicIMMessage)) == 3, "published replayed=%d sent=%d", published, len(sender.sentTo(logic.TopicIMMessage)))
 }
 
 func TestOutboxRetentionCleanupBatched(t *testing.T) {

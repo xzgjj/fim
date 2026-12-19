@@ -102,7 +102,7 @@ func seedITData(t *testing.T) {
 	rawExec(t, `INSERT INTO conversation (id, type, unique_key, last_message_at) VALUES (9000001, 1, 'it:c1', ?)`, t2)
 	rawExec(t, `INSERT INTO conversation_member (id, conversation_id, user_id, last_message_at) VALUES (9000001, 9000001, 1, ?), (9000002, 9000999, 2, ?)`, t1, t1)
 	rawExec(t, `INSERT INTO message (id, conversation_id, seq, sender_id, content) VALUES (9000001, 9000001, 1, 1, JSON_OBJECT('fileId', 9000001, 'posterFileId', 9000002)), (9000002, 9000001, 2, 1, JSON_OBJECT('fileId', 9000003)), (9000003, 9000999, 1, 1, JSON_OBJECT('fileId', 9000004))`)
-	rawExec(t, `INSERT INTO file_object (id, status) VALUES (9000001, 0), (9000002, 1)`)
+	rawExec(t, `INSERT INTO file_object (id, status) VALUES (9000001, 0), (9000002, 1), (9000004, 0)`)
 	rawExec(t, `INSERT INTO group_info (id, group_no, member_count) VALUES (9000001, 'itg1', 99)`)
 	rawExec(t, `INSERT INTO group_member (id, group_id, user_id, status) VALUES (9000001, 9000001, 1, 0), (9000002, 9000001, 2, 0), (9000003, 9000001, 3, 1)`)
 	rawExec(t, `INSERT INTO user_friend (user_id, friend_id) VALUES (9000001, 9000002)`)
