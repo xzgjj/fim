@@ -97,7 +97,7 @@ test("消息操作通过右键菜单展示，不再常驻消息下方", async ({
 
   await row.click({ button: "right" });
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveText(["回复", "转发", "收藏", "撤回"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["回复", "转发", "收藏", "编辑", "撤回"]);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
 

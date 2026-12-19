@@ -36,7 +36,7 @@ export async function sendMessage(page: Page, text: string): Promise<void> {
   await input.press("Enter");
 }
 
-/** 消息操作（回复/转发/收藏/撤回）只出现在右键菜单中。 */
+/** 消息操作（回复/转发/收藏/编辑/撤回）只出现在右键菜单中。 */
 export async function messageAction(row: Locator, actionTestId: string): Promise<void> {
   const menu = row.page().getByTestId("message-context-menu");
   await expect(menu).toHaveCount(0);
