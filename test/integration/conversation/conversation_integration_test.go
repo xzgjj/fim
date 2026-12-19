@@ -219,7 +219,12 @@ func TestIntegrationMessageEdit(t *testing.T) {
 
 	stored, err := fx.store.GetMessage(ctx, uint64(sent[0].MessageID))
 	mustNoErr(t, err, "GetMessage edited")
-	mustTrue(t, stored.EditedAt != nil && string(stored.Content) == `{"text":"edited"}`, "stored=%+v", stored)
+	// MySQL JSON columns return canonical text with spaces, so compare semantically.
+	var storedBody struct {
+		Text string `json:"text"`
+	}
+	mustNoErr(t, json.Unmarshal(stored.Content, &storedBody), "decode stored edited content")
+	mustTrue(t, stored.EditedAt != nil && storedBody.Text == "edited", "stored=%+v", stored)
 	fetched, err := fx.svc.GetMessage(ctx, &convpb.GetMessageReq{UserID: 2, MessageID: sent[0].MessageID})
 	mustNoErr(t, err, "GetMessage DTO")
 	mustTrue(t, fetched.Message.EditedAt == edited.EditedAt, "DTO editedAt=%d want %d", fetched.Message.EditedAt, edited.EditedAt)
