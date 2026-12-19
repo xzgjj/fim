@@ -888,6 +888,7 @@ def check_quality(report: Report, policy: dict) -> None:
                 return subprocess.run(
                     ["wsl.exe", "bash", "-c", cmd],
                     cwd=ROOT, capture_output=True, text=True,
+                    encoding="utf-8", errors="replace",
                 )
             return subprocess.run(
                 [local_bin or tool, *args],
@@ -954,6 +955,8 @@ def check_quality(report: Report, policy: dict) -> None:
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
             )
             lint_label = "golangci-lint (WSL)"
         else:
@@ -982,7 +985,7 @@ def find_wsl_go() -> str:
         return ""
     proc = subprocess.run(
         ["wsl.exe", "bash", "-c", "command -v go"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     return proc.stdout.strip()
 
@@ -998,11 +1001,14 @@ def find_wsl_gopath(wsl_root: str) -> str:
         probe = subprocess.run(
             ["wsl.exe", "bash", "-c",
              f"[ -d {shlex.quote(candidate + '/pkg/mod/cache/download')} ] && echo {shlex.quote(candidate)}"],
-            capture_output=True, text=True,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
         if probe.returncode == 0 and probe.stdout.strip():
             return probe.stdout.strip()
-    proc = subprocess.run(["wsl.exe", "bash", "-c", "go env GOPATH"], capture_output=True, text=True)
+    proc = subprocess.run(
+        ["wsl.exe", "bash", "-c", "go env GOPATH"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
     return proc.stdout.strip()
 
 
@@ -1183,7 +1189,7 @@ def _mysql_command(prefix: str) -> tuple[list[str], dict[str, str] | None]:
     if sys.platform == "win32" and shutil.which("wsl.exe"):
         probe = subprocess.run(
             ["wsl.exe", "bash", "-c", "command -v mysql"],
-            capture_output=True, text=True,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
         if probe.returncode == 0 and probe.stdout.strip():
             return [
