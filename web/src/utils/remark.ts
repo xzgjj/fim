@@ -33,6 +33,18 @@ export function remarkOfUser(prefs: Preferences, userId: number): string {
   return prefs.remarks[peerRemarkKey(userId)] ?? "";
 }
 
+/** 通讯录备注：优先按用户 id 的规范键，兼容旧版按单聊会话 id 保存的备注。 */
+export function remarkOfContact(
+  prefs: Preferences,
+  userId: number,
+  conversations: Pick<ConversationDTO, "id" | "peer">[]
+): string {
+  const canonical = remarkOfUser(prefs, userId);
+  if (canonical) return canonical;
+  const conv = conversations.find((item) => item.peer?.userId === userId);
+  return conv ? remarkOfConversation(prefs, conv, conv.id) : "";
+}
+
 /** 会话展示名：备注 > 群名称/好友昵称 > 账号 > 兜底。 */
 export function displayTitle(
   conv: Pick<ConversationDTO, "id" | "peer" | "group">,

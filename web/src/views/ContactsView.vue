@@ -30,6 +30,7 @@ import { usePreferencesStore } from "@/stores/preferences";
 import type { FriendDTO, PublicUserDTO } from "@/types/social";
 import { debounce } from "@/utils/debounce";
 import { errorMessage } from "@/utils/error";
+import { remarkOfContact } from "@/utils/remark";
 
 const auth = useAuthStore();
 const contact = useContactStore();
@@ -63,7 +64,7 @@ const filteredFriends = computed(() => {
   const keyword = friendKeyword.value.trim().toLowerCase();
   if (!keyword) return contact.friends;
   return contact.friends.filter((friend) =>
-    [prefs.remarkOfUser(friend.userId), friend.alias, friend.nickname, friend.account]
+    [effectiveRemarkOf(friend), friend.alias, friend.nickname, friend.account]
       .filter(Boolean)
       .some((field) => String(field).toLowerCase().includes(keyword))
   );
@@ -79,8 +80,12 @@ function isOnline(friend: FriendDTO): boolean {
   return contact.onlineMap[friend.userId] ?? friend.online;
 }
 
+function effectiveRemarkOf(friend: FriendDTO): string {
+  return remarkOfContact(prefs.prefs, friend.userId, conversation.list);
+}
+
 function remarkOf(friend: FriendDTO): string {
-  return prefs.remarkOfUser(friend.userId) || friend.alias || "";
+  return effectiveRemarkOf(friend) || friend.alias || "";
 }
 
 function displayName(friend: FriendDTO): string {

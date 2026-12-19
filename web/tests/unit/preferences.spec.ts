@@ -10,6 +10,7 @@ import {
   usePreferencesStore,
   writePreferences
 } from "@/stores/preferences";
+import { remarkOfContact } from "@/utils/remark";
 
 function loginAs(userId: number, account: string): void {
   useAuthStore().applyLogin({
@@ -133,6 +134,13 @@ describe("preferences 持久化", () => {
     // 旧版本仅按会话 id 存储的备注仍可读取
     prefs.prefs.remarks = { "30": "旧备注" };
     expect(prefs.remarkOfConversation({ id: 30, peer: { userId: 15 } as never }, 30)).toBe("旧备注");
+    // 通讯录通过单聊会话回退读取旧键备注，规范键优先
+    const conversations = [{ id: 30, peer: { userId: 15 } as never }];
+    expect(remarkOfContact(prefs.prefs, 15, conversations)).toBe("旧备注");
+    expect(remarkOfContact(prefs.prefs, 16, conversations)).toBe("");
+    prefs.setRemarkForConversation(30, { id: 30, peer: { userId: 15 } as never }, "新备注");
+    expect(remarkOfContact(prefs.prefs, 15, conversations)).toBe("新备注");
+    expect(prefs.remarkOf(30)).toBe("新备注");
   });
 
   it("setUiScale / setNotify 落盘", () => {
