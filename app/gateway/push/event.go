@@ -149,7 +149,8 @@ func (t *Translator) translateMessage(ctx context.Context, ev *Envelope) ([]Acti
 		return nil, errors.New("push: encode msg.push: " + err.Error())
 	}
 	conv := imdto.ConversationDTO{
-		ID: p.Conversation.ID, Type: p.ConversationType, LastSeq: p.Conversation.LastSeq,
+		ID: p.Conversation.ID, Type: p.ConversationType, GroupID: p.Conversation.GroupID,
+		LastSeq:       p.Conversation.LastSeq,
 		LastMessageID: p.Conversation.LastMessageID, LastMessageAt: p.Conversation.LastMessageAt,
 		LastMessage: &p.Message,
 	}

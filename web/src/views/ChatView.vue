@@ -116,7 +116,8 @@ const isGroupChat = computed(() => activeConversation.value?.type === 2);
 const activeGroupId = computed<number | null>(() => {
   const conv = activeConversation.value;
   if (!conv || conv.type !== 2) return null;
-  return conv.groupId ?? (conv.group as { groupId?: number } | undefined)?.groupId ?? null;
+  const gid = Number(conv.groupId ?? (conv.group as { groupId?: number } | undefined)?.groupId ?? 0);
+  return Number.isFinite(gid) && gid > 0 ? gid : null;
 });
 const selfUser = computed(() => ({
   userId: auth.userId,

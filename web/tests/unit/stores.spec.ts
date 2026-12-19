@@ -204,6 +204,25 @@ describe("conversation store", () => {
     conv.applyPresence({ userId: 2, online: true, lastActiveAt: 123 });
     expect(conv.presenceByUser[2]).toEqual({ userId: 2, online: true, lastActiveAt: 123 });
   });
+
+  it("keeps groupId and group projection when a conv.update patch omits or zeroes them", () => {
+    const { conv } = setup();
+    conv.upsertConversation({
+      id: 20,
+      type: 2,
+      groupId: 88,
+      group: { id: 88, name: "测试群", avatarFileId: 0, memberCount: 2 },
+      lastSeq: 1
+    });
+    conv.applyConversationUpdate({ id: 20, type: 2, groupId: 0, lastSeq: 2, lastMessageId: 99 });
+    const item = conv.list.find((c) => c.id === 20);
+    expect(item?.groupId).toBe(88);
+    expect(item?.group?.name).toBe("测试群");
+    expect(item?.type).toBe(2);
+    expect(item?.lastSeq).toBe(2);
+    conv.applyConversationUpdate({ id: 20, lastSeq: 3 });
+    expect(conv.list.find((c) => c.id === 20)?.groupId).toBe(88);
+  });
 });
 
 describe("message store reliability", () => {

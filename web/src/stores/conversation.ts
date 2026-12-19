@@ -63,11 +63,19 @@ export const useConversationStore = defineStore("conversation", {
     upsertConversation(patch: Partial<ConversationDTO> & { id: number }): void {
       const existing = this.list.find((c) => c.id === patch.id);
       if (existing) {
-        Object.assign(existing, patch);
+        // 增量推送（如 conv.update）可能缺少 type/groupId/peer/group，或携带零值；
+        // 直接 Object.assign 会把已加载的群信息覆盖成 0，导致后续请求 /groups/0。
+        const merged: Partial<ConversationDTO> = { ...patch };
+        if (!merged.type) delete merged.type;
+        if (!merged.groupId || merged.groupId <= 0) delete merged.groupId;
+        if (!merged.peer) delete merged.peer;
+        if (!merged.group) delete merged.group;
+        Object.assign(existing, merged);
       } else {
         const created: ConversationDTO = {
-          type: patch.type ?? 0,
-          lastSeq: patch.lastSeq ?? 0,
+          type: 0,
+          groupId: 0,
+          lastSeq: 0,
           ...patch,
           id: patch.id
         };

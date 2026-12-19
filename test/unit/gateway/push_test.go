@@ -136,8 +136,8 @@ func frameCmd(t *testing.T, raw []byte) (wsproto.Frame, map[string]any) {
 func TestTranslatorMessageCreatedFanout(t *testing.T) {
 	tr := &push.Translator{}
 	env := mustEnvelope(t, "e1", "message.created", push.MessageCreatedPayload{
-		ConversationID: 9, ConversationType: 1, MemberIDs: []int64{1, 2, 0},
-		Conversation: imdto.ConversationSummary{ID: 9, LastSeq: 5, LastMessageID: 77},
+		ConversationID: 9, ConversationType: 2, MemberIDs: []int64{1, 2, 0},
+		Conversation: imdto.ConversationSummary{ID: 9, GroupID: 88, LastSeq: 5, LastMessageID: 77},
 		Message:      imdto.MessageDTO{ID: 77, ConversationID: 9, SenderID: 1, Seq: 5, MsgType: 1, Content: json.RawMessage(`{"text":"hi"}`)},
 	})
 	actions, err := tr.Translate(context.Background(), push.TopicMessage, &env)
@@ -162,6 +162,10 @@ func TestTranslatorMessageCreatedFanout(t *testing.T) {
 		f2, d2 := frameCmd(t, actions[i+1].Frame)
 		if f2.Cmd != wsproto.CmdConvUpdate || d2["conversation"] == nil {
 			t.Fatalf("want conv.update, got %s %v", f2.Cmd, d2)
+		}
+		conv, _ := d2["conversation"].(map[string]any)
+		if conv["groupId"].(float64) != 88 {
+			t.Fatalf("conv.update lost groupId: %v", conv)
 		}
 	}
 	// Unknown event type is ignored without error.

@@ -99,7 +99,7 @@ func TestSendMessageSuccessAndIdempotent(t *testing.T) {
 	require(t, st.convs[10].LastSeq == 1 && st.convs[10].LastMessageID == uint64(resp.MessageID), "tail not updated: %+v", st.convs[10])
 	require(t, len(st.events) == 1 && st.events[0].Topic == logic.TopicIMMessage && st.events[0].EventType == "message.created", "outbox event missing: %+v", st.events)
 	payload, ok := st.events[0].Payload.(logic.MessageEventPayload)
-	require(t, ok && payload.Message.Seq == 1 && len(payload.MemberIDs) == 2 && payload.Conversation.LastSeq == 1, "bad payload: %#v", st.events[0].Payload)
+	require(t, ok && payload.Message.Seq == 1 && len(payload.MemberIDs) == 2 && payload.Conversation.LastSeq == 1 && payload.Conversation.GroupID == 0, "bad payload: %#v", st.events[0].Payload)
 	require(t, len(cache.deleted) == 1 && cache.deleted[0] == 10, "cache not invalidated: %v", cache.deleted)
 	dup, err := svc.SendMessage(ctx, req)
 	noErr(t, err, "duplicate send")
@@ -157,6 +157,13 @@ func TestSendMessageBlockedAndGroupPermissions(t *testing.T) {
 	if err := svcGroupSend(svc, 20, 1, "g3"); err != nil {
 		t.Fatalf("group send should succeed: %v", err)
 	}
+	var groupPayload logic.MessageEventPayload
+	for _, ev := range st.events {
+		if p, ok := ev.Payload.(logic.MessageEventPayload); ok && p.ConversationID == 20 {
+			groupPayload = p
+		}
+	}
+	require(t, groupPayload.Conversation.ID == 20 && groupPayload.Conversation.GroupID == 77, "group event must carry groupId: %+v", groupPayload.Conversation)
 	if groups.calls != 4 {
 		t.Fatalf("group permission calls=%d want 4", groups.calls)
 	}

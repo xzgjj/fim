@@ -114,7 +114,7 @@ function reportError(err: unknown): void {
 
 async function loadGroup(): Promise<void> {
   const gid = props.groupId;
-  if (gid === null) return;
+  if (!gid || gid <= 0) return;
   try {
     await groupStore.fetchGroup(gid);
     await Promise.all([groupStore.fetchMembers(gid), groupStore.fetchNotices(gid)]);
@@ -135,7 +135,7 @@ watch(
       return;
     }
     remark.value = convId ? prefs.remarkOf(convId) : "";
-    if (props.groupId !== null) void loadGroup();
+    if (props.groupId !== null && props.groupId > 0) void loadGroup();
   },
   { immediate: true }
 );
