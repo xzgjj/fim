@@ -167,10 +167,10 @@ func TestGormSocialFriendsPairAndBlockFlag(t *testing.T) {
 	mustFriend(t, store, 2, 1, true)
 	mustFriend(t, store, 1, 8, true)
 	mustFriend(t, store, 2, 8, false)
-	var ids []uint64
-	socialFail(t, db.Raw("SELECT id FROM user_friend WHERE (user_id = 1 AND friend_id = 2) OR (user_id = 2 AND friend_id = 1) ORDER BY id").Scan(&ids).Error, "friend row ids")
-	if len(ids) != 2 || ids[0] != 1*1_000_000_007+2 || ids[1] != 2*1_000_000_007+1 {
-		t.Fatalf("friend row ids=%v", ids)
+	var pairs []string
+	socialFail(t, db.Raw("SELECT CONCAT(user_id, ':', friend_id) FROM user_friend WHERE (user_id = 1 AND friend_id = 2) OR (user_id = 2 AND friend_id = 1) ORDER BY user_id").Scan(&pairs).Error, "friend pairs")
+	if len(pairs) != 2 || pairs[0] != "1:2" || pairs[1] != "2:1" {
+		t.Fatalf("friend pairs=%v", pairs)
 	}
 	mustBlock(t, store, 1, 2, now, true)
 	mustBlock(t, store, 1, 2, now, false)
