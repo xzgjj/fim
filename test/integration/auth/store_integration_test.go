@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -122,8 +123,9 @@ func TestGormStoreLogoutAndStatusRevocation(t *testing.T) {
 	if err := store.CreateAccount(ctx, acc); err != nil {
 		t.Fatalf("CreateAccount: %v", err)
 	}
+	devices := []string{"dev-a", "dev-b"}
 	for i := int64(0); i < 2; i++ {
-		s := &model.Session{ID: uint64(3010 + i), UserID: 2003, DeviceID: "dev-a",
+		s := &model.Session{ID: uint64(3010 + i), UserID: 2003, DeviceID: devices[i],
 			RefreshTokenHash: "h", ExpiresAt: now.Add(time.Hour), Status: model.SessionStatusActive,
 			LastActiveAt: now, CreatedAt: now, UpdatedAt: now}
 		if err := store.CreateSessionWithEvent(ctx, s, outbox.Event{EventType: "auth.login", Topic: "fim.auth", MsgKey: "2003"}); err != nil {
@@ -135,8 +137,8 @@ func TestGormStoreLogoutAndStatusRevocation(t *testing.T) {
 	}
 	out, err := store.LogoutSessionWithEvent(ctx, 2003, "dev-a", now,
 		outbox.Event{EventType: "auth.logout", Topic: "fim.auth", MsgKey: "2003"})
-	if err != nil || len(out) != 2 {
-		t.Fatalf("LogoutSessionWithEvent=%v err=%v want 2", out, err)
+	if err != nil || len(out) != 1 || out[0] != 3010 {
+		t.Fatalf("LogoutSessionWithEvent=%v err=%v want [3010]", out, err)
 	}
 	revoked, err := store.SetAccountStatusWithEvent(ctx, 2003, model.AccountStatusDisabled, now,
 		outbox.Event{EventType: "auth.banned", Topic: "fim.auth", MsgKey: "2003"})
@@ -247,5 +249,40 @@ func TestGormStoreCanceledContextErrors(t *testing.T) {
 	}
 	if err := store.DeleteAccounts(ctx, []uint64{1}); err == nil {
 		t.Fatal("canceled DeleteAccounts should fail")
+	}
+}
+
+func TestGormStoreConcurrentSameDeviceLogin(t *testing.T) {
+	store := model.NewGormStore(openTestDB(t))
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Second)
+	errCh := make(chan error, 2)
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func(id uint64) {
+			defer wg.Done()
+			s := &model.Session{ID: id, UserID: 7001, DeviceID: "dev-x",
+				RefreshTokenHash: "h", ExpiresAt: now.Add(time.Hour), Status: model.SessionStatusActive,
+				LastActiveAt: now, CreatedAt: now, UpdatedAt: now}
+			errCh <- store.CreateSessionWithEvent(ctx, s,
+				outbox.Event{EventType: "auth.login", Topic: "fim.auth", MsgKey: "7001"})
+		}(uint64(6000 + i))
+	}
+	wg.Wait()
+	close(errCh)
+	okCount, activeErr := 0, 0
+	for err := range errCh {
+		switch {
+		case err == nil:
+			okCount++
+		case errors.Is(err, model.ErrSessionActive):
+			activeErr++
+		default:
+			t.Fatalf("concurrent login unexpected error: %v", err)
+		}
+	}
+	if okCount != 1 || activeErr != 1 {
+		t.Fatalf("ok=%d ErrSessionActive=%d want 1/1", okCount, activeErr)
 	}
 }
