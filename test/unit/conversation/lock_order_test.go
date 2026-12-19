@@ -72,6 +72,13 @@ func TestRecallLocksConversationBeforeMessage(t *testing.T) {
 		Content: textContent("seed"), CreatedAt: now, UpdatedAt: now,
 	}
 
+	if _, err := svc.RecallMessage(ctx, &convpb.RecallMessageReq{UserID: 2, MessageID: 500}); err == nil {
+		t.Fatal("non-owner recall should fail")
+	}
+	if containsOp(ops, "LockConversation") || containsOp(ops, "LockMessage") {
+		t.Fatalf("non-owner recall must reject before taking write locks: %v", ops)
+	}
+	ops = nil
 	if _, err := svc.RecallMessage(ctx, &convpb.RecallMessageReq{UserID: 1, MessageID: 500}); err != nil {
 		t.Fatalf("RecallMessage: %v", err)
 	}

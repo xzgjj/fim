@@ -43,6 +43,11 @@ func (s *Service) RecallMessage(ctx context.Context, req *pb.RecallMessageReq) (
 		}
 		return recallResp(hint, hint.ConversationID, recalledTime(hint)), nil
 	}
+	// Sender never changes, so reject non-owners before touching the hot
+	// conversation row.
+	if hint.SenderID != uint64(req.UserID) {
+		return nil, errno.New(errno.RecallExpired, "仅本人消息可撤回")
+	}
 	var resp *pb.RecallMessageResp
 	err = s.o.Store.Transaction(ctx, func(tx model.Store) error {
 		var txErr error
