@@ -40,6 +40,7 @@ interface StoredFile {
   size: number;
   mime: string;
   category: number;
+  bytes?: Buffer;
 }
 
 interface StoredCall {
@@ -65,7 +66,7 @@ interface StoredFavorite {
 
 interface ParsedUpload {
   fields: Record<string, string>;
-  file?: { filename: string; mime: string; size: number };
+  file?: { filename: string; mime: string; size: number; bytes: Buffer };
 }
 
 function parseMultipart(buffer: Buffer, contentType: string): ParsedUpload {
@@ -87,10 +88,14 @@ function parseMultipart(buffer: Buffer, contentType: string): ParsedUpload {
     const fileNameMatch = /filename="([^"]*)"/.exec(headers);
     if (fileNameMatch) {
       const mimeMatch = /content-type:\s*([^\r\n]+)/i.exec(headers);
+      const bytes = Buffer.from(body, "latin1");
       parsed.file = {
-        filename: fileNameMatch[1] ?? "file",
+        // FormData writes raw UTF-8 bytes into the header; parseMultipart reads
+        // headers as latin1, so decode the filename back as UTF-8.
+        filename: Buffer.from(fileNameMatch[1] ?? "file", "latin1").toString("utf8"),
         mime: (mimeMatch?.[1] ?? "application/octet-stream").trim(),
-        size: Buffer.byteLength(body, "latin1")
+        size: bytes.length,
+        bytes
       };
     } else {
       fields[nameMatch[1]!] = body;
@@ -658,8 +663,17 @@ export class MockBackend {
   }
 
   private fileUrl(file: StoredFile): string {
-    if (file.category === 1) return MOCK_IMAGE_URL;
-    if (file.category === 2) return `data:text/plain;base64,${Buffer.from("mock-file").toString("base64")}`;
+    if (file.category === 1) {
+      if (file.bytes && file.bytes.length > 0) {
+        return `data:${file.mime || "image/png"};base64,${file.bytes.toString("base64")}`;
+      }
+      return MOCK_IMAGE_URL;
+    }
+    if (file.category === 2) {
+      const bytes = file.bytes ?? Buffer.from("mock-file");
+      const mime = file.mime || "application/octet-stream";
+      return `data:${mime};base64,${bytes.toString("base64")}`;
+    }
     if (file.category === 3) return silentWavDataUrl();
     return `data:video/mp4;base64,${Buffer.from("mock-video").toString("base64")}`;
   }
@@ -746,14 +760,17 @@ export class MockBackend {
   ): { status: number; body: string } {
     if (!upload?.file) return envelopeErr(10001, "缺少文件");
     if (![1, 2, 3, 4].includes(category)) return envelopeErr(10001, "文件分类不合法");
-    if (upload.file.size > runtime.file.maxSize) return envelopeErr(60001, "文件过大");
+    if (upload.file.size > (category === 4 ? runtime.file.videoMaxSize : runtime.file.maxSize)) {
+      return envelopeErr(60001, "文件过大");
+    }
     const file: StoredFile = {
       fileId: ++this.fileSeq,
       uploaderId: userId,
       name: upload.file.filename,
       size: upload.file.size,
       mime: upload.file.mime,
-      category
+      category,
+      bytes: upload.file.bytes
     };
     this.files.push(file);
     return envelopeOk({
@@ -770,7 +787,8 @@ export class MockBackend {
   private restFileRoute(
     method: string,
     fileId: number,
-    userId: number
+    userId: number,
+    download = false
   ): { status: number; body: string } {
     const file = this.files.find((f) => f.fileId === fileId);
     if (!file) return envelopeErr(60003, "文件不存在");
@@ -778,8 +796,12 @@ export class MockBackend {
       return envelopeOk({
         fileId: file.fileId,
         uploaderId: file.uploaderId,
+        name: file.name,
+        size: file.size,
+        mime: file.mime,
         url: this.fileUrl(file),
-        expiresAt: nowMs() + 3600_000
+        expiresAt: nowMs() + 3600_000,
+        download
       });
     }
     if (method === "DELETE") {
@@ -861,7 +883,9 @@ export class MockBackend {
       });
     }
     const fileMatch = /^\/files\/(\d+)$/.exec(path);
-    if (fileMatch) return this.restFileRoute(method, Number(fileMatch[1]!), userId);
+    if (fileMatch) {
+      return this.restFileRoute(method, Number(fileMatch[1]!), userId, req.query.get("download") === "1");
+    }
     if (method === "GET" && path === "/users/me") return envelopeOk(this.publicUser(userId));
     if (method === "PUT" && path === "/users/me") return this.restUpdateMe(body, userId);
     if (method === "GET" && path === "/users/search") return this.restSearchUsers(req.query, userId);

@@ -95,6 +95,31 @@ describe("SettingsDialog", () => {
     expect(usePreferencesStore().prefs.showSenderName).toBe(false);
   });
 
+  it("文件管理对齐微信：自动下载、只读打开、默认保存位置与更改/打开文件夹", async () => {
+    const picker = vi.fn(async () => ({ name: "FIM Files" }));
+    Object.defineProperty(window, "showDirectoryPicker", { configurable: true, writable: true, value: picker });
+    const wrapper = await mountSettings();
+    await wrapper.get('[data-testid="settings-nav-files"]').trigger("click");
+    expect(wrapper.get('[data-testid="save-path-label"]').text()).toBe("浏览器默认下载目录");
+
+    await wrapper.get('[data-testid="switch-auto-download"]').trigger("click");
+    expect(usePreferencesStore().prefs.files.autoDownload).toBe(false);
+    await wrapper.get('[data-testid="switch-open-readonly"]').trigger("click");
+    expect(usePreferencesStore().prefs.files.openReadonly).toBe(false);
+
+    await wrapper.get('[data-testid="change-save-path"]').trigger("click");
+    await flushPromises();
+    expect(picker).toHaveBeenCalled();
+    expect(usePreferencesStore().prefs.files.savePath).toBe("FIM Files");
+    expect(wrapper.get('[data-testid="save-path-label"]').text()).toBe("FIM Files");
+    expect(localStorage.getItem("fim.prefs.1")).toContain('"savePath":"FIM Files"');
+
+    await wrapper.get('[data-testid="open-save-folder"]').trigger("click");
+    await flushPromises();
+    expect(ElMessage.success).toHaveBeenCalledWith("当前保存文件夹：FIM Files");
+    delete (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker;
+  });
+
   it("文件管理可跳到聊天文件页", async () => {
     const wrapper = await mountSettings();
     await wrapper.get('[data-testid="settings-nav-files"]').trigger("click");

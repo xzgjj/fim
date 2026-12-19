@@ -9,6 +9,8 @@ import BaseIcon from "@/components/BaseIcon.vue";
 import UserAvatar from "@/components/UserAvatar.vue";
 import WxSwitch from "@/components/WxSwitch.vue";
 import { setUiScaleMode } from "@/composables/uiScale";
+import { runtime } from "@/config/runtime";
+import { ensureSaveDirectory, FileManagerError, openSaveDirectory, pickSaveDirectory } from "@/media/fileStorage";
 import { getRealtimeClient, hasRealtimeClient } from "@/realtime/instance";
 import { useAuthStore } from "@/stores/auth";
 import { useConnectionStore } from "@/stores/connection";
@@ -59,6 +61,8 @@ const displayName = computed(() => me.value?.nickname || me.value?.account || "�
 const mutedConversations = computed(() =>
   conversation.list.filter((conv) => prefs.isMuted(conv.id))
 );
+const savePathLabel = computed(() => prefs.prefs.files.savePath || "浏览器默认下载目录");
+const autoDownloadLimitMb = computed(() => Math.round(runtime.file.autoDownloadMaxSize / 1024 / 1024));
 
 watch(visible, (open) => {
   if (!open) return;
@@ -66,6 +70,43 @@ watch(visible, (open) => {
   prefs.bindAccount(auth.userId);
   void loadSessions();
 });
+
+watch(active, (section) => {
+  if (section !== "files") return;
+  void ensureSaveDirectory().then((handle) => {
+    if (handle?.name) {
+      if (prefs.prefs.files.savePath !== handle.name) prefs.setFiles({ savePath: handle.name });
+    } else if (prefs.prefs.files.savePath) {
+      // The stored directory handle is per-browser; clear a stale label from
+      // another browser/profile so downloads fall back to the default folder.
+      prefs.setFiles({ savePath: "" });
+    }
+  });
+});
+
+async function changeSavePath(): Promise<void> {
+  try {
+    const name = await pickSaveDirectory();
+    if (!name) return;
+    prefs.setFiles({ savePath: name });
+    ElMessage.success(`默认保存位置已设置为「${name}」`);
+  } catch (err) {
+    ElMessage.warning(err instanceof FileManagerError ? err.message : "选择保存文件夹失败，请重试");
+  }
+}
+
+async function openSaveFolder(): Promise<void> {
+  try {
+    const name = await openSaveDirectory();
+    if (!name) {
+      ElMessage.warning("请先点击「更改」选择并授权保存文件夹");
+      return;
+    }
+    ElMessage.success(`当前保存文件夹：${name}`);
+  } catch (err) {
+    ElMessage.warning(err instanceof FileManagerError ? err.message : "无法打开保存文件夹，请重新授权");
+  }
+}
 
 async function loadSessions(): Promise<void> {
   if (!auth.isAuthenticated) return;
@@ -469,7 +510,47 @@ function titleOf(conversationId: number): string {
 
         <template v-else-if="active === 'files'">
           <h3>文件管理</h3>
-          <p class="settings-sub">聊天文件的查看入口与本机缓存清理。</p>
+          <p class="settings-sub">聊天文件的自动下载、打开方式和默认保存位置。</p>
+          <div class="settings-card">
+            <div class="setting-label"><strong>文件设置</strong><small>与微信桌面端一致，按账号保存。</small></div>
+            <div class="setting-row">
+              <div class="setting-label">
+                <strong>开启文件自动下载（{{ autoDownloadLimitMb }}MB 以内）</strong>
+                <small>收到不超过 {{ autoDownloadLimitMb }}MB 的文件时自动保存到默认保存位置；需先授权一个保存文件夹。</small>
+              </div>
+              <WxSwitch
+                :model-value="prefs.prefs.files.autoDownload"
+                aria-label="开启文件自动下载"
+                data-testid="switch-auto-download"
+                @update:model-value="(v: boolean) => prefs.setFiles({ autoDownload: v })"
+              />
+            </div>
+            <div class="setting-row">
+              <div class="setting-label">
+                <strong>以只读方式打开聊天中的文件</strong>
+                <small>聊天中的文件仅以只读预览或另存副本打开，不支持在线编辑，也不会回写服务器；该偏好随账号保存。</small>
+              </div>
+              <WxSwitch
+                :model-value="prefs.prefs.files.openReadonly"
+                aria-label="以只读方式打开聊天中的文件"
+                data-testid="switch-open-readonly"
+                @update:model-value="(v: boolean) => prefs.setFiles({ openReadonly: v })"
+              />
+            </div>
+          </div>
+          <div class="settings-card">
+            <div class="setting-label"><strong>文件管理</strong><small>默认保存位置</small></div>
+            <div class="setting-row">
+              <div class="setting-label">
+                <strong data-testid="save-path-label">{{ savePathLabel }}</strong>
+                <small>下载的文件与自动保存的文件会写入该文件夹；未授权时回退到浏览器下载目录。</small>
+              </div>
+              <div class="settings-inline-actions">
+                <button type="button" class="ghost-button compact" data-testid="change-save-path" @click="changeSavePath">更改</button>
+                <button type="button" class="ghost-button compact" data-testid="open-save-folder" @click="openSaveFolder">打开文件夹</button>
+              </div>
+            </div>
+          </div>
           <div class="settings-card">
             <div class="setting-row">
               <div class="setting-label"><strong>聊天文件</strong><small>按会话与时间查看所有图片、视频与文件。</small></div>
@@ -480,7 +561,7 @@ function titleOf(conversationId: number): string {
               <button type="button" class="ghost-button compact" data-testid="clear-avatar-cache" @click="clearAvatar">清理</button>
             </div>
           </div>
-          <p class="settings-note">文件下载由浏览器接管，保存位置遵循浏览器的下载设置。</p>
+          <p class="settings-note">文件按原类型、原内容下载；单个文件上限 100MB，视频上限 500MB，单次最多发送 20 个文件。未选择保存文件夹时由浏览器下载接管；选择后需授权浏览器写入该文件夹。</p>
         </template>
 
         <template v-else-if="active === 'backup'">

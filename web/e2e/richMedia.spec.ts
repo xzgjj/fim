@@ -131,6 +131,63 @@ test("富媒体出口链路：图片、文件、语音与引用回复", async ({
   }
 });
 
+test("文件与图片按原文件名和原文下载，文件管理设置持久化", async ({ browser }) => {
+  const { backend, alice, bob, close } = await createLoggedPages(browser);
+  try {
+    const docxBytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 1, 2, 3, 4, 5, 6, 7, 8]);
+    await alice.getByTestId("composer-file-input").setInputFiles({
+      name: "pc设备.docx",
+      mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      buffer: docxBytes
+    });
+    await expect(bob.getByTestId("message-file")).toContainText("pc设备.docx", { timeout: 10_000 });
+    expect(backend.files[0]?.name).toBe("pc设备.docx");
+    expect(backend.files[0]?.mime).toBe(
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    );
+
+    const fileDownloadPromise = bob.waitForEvent("download");
+    await bob.getByTestId("file-download").click();
+    const fileDownload = await fileDownloadPromise;
+    expect(fileDownload.suggestedFilename()).toBe("pc设备.docx");
+    const fileStream = await fileDownload.createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of fileStream) chunks.push(Buffer.from(chunk));
+    expect(Buffer.concat(chunks).equals(docxBytes)).toBe(true);
+
+    const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
+    await alice.getByTestId("composer-image-input").setInputFiles({
+      name: "IMG_0001.PNG",
+      mimeType: "image/png",
+      buffer: pngBytes
+    });
+    await expect(bob.getByTestId("image-thumb")).toBeVisible({ timeout: 10_000 });
+    await bob.getByTestId("image-thumb").click();
+    await expect(bob.getByTestId("image-lightbox")).toBeVisible();
+    const imageDownloadPromise = bob.waitForEvent("download");
+    await bob.getByTestId("image-download").click();
+    const imageDownload = await imageDownloadPromise;
+    expect(imageDownload.suggestedFilename()).toBe("IMG_0001.PNG");
+    const imageStream = await imageDownload.createReadStream();
+    const imageChunks: Buffer[] = [];
+    for await (const chunk of imageStream) imageChunks.push(Buffer.from(chunk));
+    expect(Buffer.concat(imageChunks).equals(pngBytes)).toBe(true);
+
+    await alice.getByTestId("open-settings").click();
+    await alice.getByTestId("settings-nav-files").click();
+    await expect(alice.getByTestId("switch-auto-download")).toHaveAttribute("aria-checked", "true");
+    await alice.getByTestId("switch-auto-download").click();
+    await alice.getByTestId("switch-open-readonly").click();
+    await expect(alice.getByTestId("switch-auto-download")).toHaveAttribute("aria-checked", "false");
+    await expect(alice.getByTestId("switch-open-readonly")).toHaveAttribute("aria-checked", "false");
+    await expect(alice.getByTestId("save-path-label")).toBeVisible();
+    await expect(alice.getByTestId("change-save-path")).toBeVisible();
+    await expect(alice.getByTestId("open-save-folder")).toBeVisible();
+  } finally {
+    await close();
+  }
+});
+
 test("一对一视频通话出口链路：来电接听、静音切换、挂断与通话记录", async ({ browser }) => {
   const { alice, bob, close } = await createLoggedPages(browser);
   try {

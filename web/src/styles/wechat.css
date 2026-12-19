@@ -692,6 +692,12 @@ body {
   white-space: nowrap;
 }
 
+.settings-inline-actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
 .settings-actions {
   display: flex;
   gap: 8px;
