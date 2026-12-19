@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 
 import BaseIcon from "@/components/BaseIcon.vue";
+import { t } from "@/i18n/locales";
 import { DownloadError, downloadFile } from "@/media/download";
 import { formatBytes } from "@/utils/format";
 
@@ -49,7 +50,7 @@ async function download(): Promise<void> {
   try {
     await downloadFile(props.fileId, { filename: props.name });
   } catch (err) {
-    error.value = err instanceof DownloadError ? err.message : "文件加载失败，请重试";
+    error.value = err instanceof DownloadError ? err.message : t("文件加载失败，请重试");
   } finally {
     downloading.value = false;
   }
@@ -63,19 +64,19 @@ async function download(): Promise<void> {
     data-testid="message-file"
     role="button"
     tabindex="0"
-    :aria-label="`下载 ${name || '文件'}`"
+    :aria-label="`${$t('下载')} ${name || $t('文件')}`"
     @click="download"
     @keydown.enter.prevent="download"
     @keydown.space.prevent="download"
   >
     <span class="file-type-icon" :data-ext="typeLabel" aria-hidden="true">{{ typeLabel }}</span>
     <div class="file-info">
-      <span class="file-name" data-testid="file-name" :title="name || '文件'">{{ name || "文件" }}</span>
-      <span class="file-size" data-testid="file-size">{{ size !== undefined ? formatBytes(size) : "未知大小" }}</span>
+      <span class="file-name" data-testid="file-name" :title="name || $t('文件')">{{ name || $t("文件") }}</span>
+      <span class="file-size" data-testid="file-size">{{ size !== undefined ? formatBytes(size) : $t("未知大小") }}</span>
     </div>
     <button type="button" class="file-download" :disabled="downloading" data-testid="file-download" @click.stop="download">
       <BaseIcon :name="downloading ? 'loader' : 'download'" :size="18" :class="{ 'icon-spin': downloading }" />
-      <span>{{ downloading ? "准备中" : "下载" }}</span>
+      <span>{{ downloading ? $t("准备中") : $t("下载") }}</span>
     </button>
     <div v-if="error" class="media-failed" data-testid="file-error">{{ error }}</div>
   </div>

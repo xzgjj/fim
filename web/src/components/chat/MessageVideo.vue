@@ -32,7 +32,7 @@ function start(): void {
 
 <template>
   <div class="media-video" data-testid="message-video">
-    <div v-if="videoFailed" class="media-failed" data-testid="video-failed">视频加载失败</div>
+    <div v-if="videoFailed" class="media-failed" data-testid="video-failed">{{ $t("视频加载失败") }}</div>
     <video
       v-else-if="started && videoUrl"
       class="video-player"
@@ -47,7 +47,7 @@ function start(): void {
       <img
         v-if="posterUrl && !posterFailed"
         :src="posterUrl"
-        alt="视频封面"
+        :alt="$t('视频封面')"
         data-testid="video-poster"
         @error="handlePosterError"
       />

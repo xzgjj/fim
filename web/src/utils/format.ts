@@ -1,3 +1,5 @@
+import { t } from "@/i18n/locales";
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB"];
@@ -27,11 +29,11 @@ export const CALL_STATUS_TEXT: Record<number, string> = {
 };
 
 export function callStatusText(status: number): string {
-  return CALL_STATUS_TEXT[status] ?? "未接通";
+  return t(CALL_STATUS_TEXT[status] ?? "未接通");
 }
 
 export function callMediaText(media: string): string {
-  return media === "video" ? "视频通话" : "语音通话";
+  return media === "video" ? t("视频通话") : t("语音通话");
 }
 
 /** Short preview used by quoted replies and conversation list entries. */
@@ -51,16 +53,16 @@ export function messagePreview(msgType: number, rawContent: unknown): string {
     case 1:
       return typeof content.text === "string" ? content.text : String(rawContent ?? "");
     case 2:
-      return "[图片]";
+      return t("[图片]");
     case 3:
-      return typeof content.name === "string" && content.name ? `[文件] ${content.name}` : "[文件]";
+      return typeof content.name === "string" && content.name ? t("[文件] {name}", { name: content.name }) : t("[文件]");
     case 4:
-      return "[语音]";
+      return t("[语音]");
     case 5:
-      return "[视频]";
+      return t("[视频]");
     case 8:
       return `[${callMediaText(typeof content.media === "string" ? content.media : "audio")}]`;
     default:
-      return "[消息]";
+      return t("[消息]");
   }
 }

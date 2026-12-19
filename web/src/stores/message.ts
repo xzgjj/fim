@@ -2,6 +2,7 @@ import { defineStore } from "pinia";
 
 import { conversationApi } from "@/api/conversation";
 import { runtime } from "@/config/runtime";
+import { t } from "@/i18n/locales";
 import { uploadMedia, validateLocalFile, isUploadCancelled, UploadCancelledError } from "@/media/uploader";
 import { Cmd } from "@/realtime/frames";
 import { RealtimeRequestError } from "@/realtime/RealtimeClient";
@@ -351,8 +352,8 @@ export const useMessageStore = defineStore("message", {
       }
     },
     async sendText(conversationId: number, text: string, replyToId = 0): Promise<void> {
-      if (text.length === 0) throw new Error("消息不能为空");
-      if (text.length > runtime.msg.textMaxLen) throw new Error("消息内容过长");
+      if (text.length === 0) throw new Error(t("消息不能为空"));
+      if (text.length > runtime.msg.textMaxLen) throw new Error(t("消息内容过长"));
       const auth = useAuthStore();
       const bucket = this.ensureBucket(conversationId);
       const clientMsgId = nextId();
@@ -521,8 +522,8 @@ export const useMessageStore = defineStore("message", {
       this.applyRecall({ conversationId, messageId, operatorId: useAuthStore().userId });
     },
     async editText(conversationId: number, messageId: number, text: string): Promise<void> {
-      if (!text.trim()) throw new Error("消息不能为空");
-      if (text.length > runtime.msg.textMaxLen) throw new Error("消息内容过长");
+      if (!text.trim()) throw new Error(t("消息不能为空"));
+      if (text.length > runtime.msg.textMaxLen) throw new Error(t("消息内容过长"));
       let updated: MessageDTO | undefined;
       try {
         const frame = await getRealtimeClient().request(Cmd.msgEdit, { messageId, content: { text } });
@@ -538,8 +539,8 @@ export const useMessageStore = defineStore("message", {
       }
     },
     async forwardMessage(sourceMessageId: number, targetConversationId: number): Promise<void> {
-      if (sourceMessageId <= 0) throw new Error("消息无效");
-      if (targetConversationId <= 0) throw new Error("请选择转发目标");
+      if (sourceMessageId <= 0) throw new Error(t("消息无效"));
+      if (targetConversationId <= 0) throw new Error(t("请选择转发目标"));
       const message = await conversationApi.forwardMessage(sourceMessageId, {
         conversationId: targetConversationId,
         clientMsgId: nextId()

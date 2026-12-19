@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "@/i18n/locales";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
@@ -65,7 +66,7 @@ async function load(reset = true): Promise<void> {
 
 async function remove(item: FavoriteDTO): Promise<void> {
   try {
-    await ElMessageBox.confirm("确定取消收藏？", "取消收藏", { type: "warning" });
+    await ElMessageBox.confirm(t("确定取消收藏？"), t("取消收藏"), { type: "warning" });
   } catch {
     return;
   }
@@ -73,7 +74,7 @@ async function remove(item: FavoriteDTO): Promise<void> {
     await removeFavorite(item.favoriteId);
     items.value = items.value.filter((entry) => entry.favoriteId !== item.favoriteId);
     pageError.value = "";
-    ElMessage.success("已取消收藏");
+    ElMessage.success(t("已取消收藏"));
   } catch (err) {
     reportError(err);
   }
@@ -94,21 +95,21 @@ function stringField(item: FavoriteDTO, key: string): string {
 }
 
 function senderName(item: FavoriteDTO): string {
-  if (item.senderId === auth.userId) return "我";
+  if (item.senderId === auth.userId) return t("我");
   const conv = conversation.list.find((entry) => entry.id === item.conversationId);
   if (conv?.peer && conv.peer.userId === item.senderId) {
-    return conv.peer.nickname || conv.peer.account || `用户 ${item.senderId}`;
+    return conv.peer.nickname || conv.peer.account || t("用户 {id}", { id: item.senderId });
   }
   const friend = contact.friends.find((entry) => entry.userId === item.senderId);
   if (friend) return friend.alias || friend.nickname || friend.account;
   const member = groupStore.members.find((entry) => entry.userId === item.senderId);
   if (member) return member.nicknameInGroup || member.nickname || member.account;
-  return `用户 ${item.senderId}`;
+  return t("用户 {id}", { id: item.senderId });
 }
 
 function conversationName(item: FavoriteDTO): string {
   const conv = conversation.list.find((entry) => entry.id === item.conversationId);
-  return conv ? conversation.titleOf(conv) : `会话 ${item.conversationId}`;
+  return conv ? conversation.titleOf(conv) : t("会话 {id}", { id: item.conversationId });
 }
 
 function kindOf(item: FavoriteDTO): string {
@@ -143,19 +144,19 @@ onMounted(async () => {
     <AppNav />
     <main class="arch-page" data-testid="favorites-view">
       <header class="arch-header">
-        <strong class="arch-title">收藏</strong>
+        <strong class="arch-title">{{ $t("收藏") }}</strong>
         <button type="button" class="ghost-button compact arch-header-action" data-testid="favorites-refresh" @click="load(true)">
-          <BaseIcon name="refresh" :size="14" />刷新
+          <BaseIcon name="refresh" :size="14" />{{ $t("刷新") }}
         </button>
       </header>
 
       <div class="arch-body">
         <section class="arch-list favorite-list" data-testid="favorites-list">
           <div v-if="pageError" class="login-error" data-testid="favorites-error">{{ pageError }}</div>
-          <div v-if="loading" class="arch-empty">加载中…</div>
+          <div v-if="loading" class="arch-empty">{{ $t("加载中…") }}</div>
           <div v-else-if="items.length === 0" class="arch-empty" data-testid="favorites-empty">
             <BaseIcon name="star" :size="34" />
-            <span>暂无收藏，在消息上点「收藏」即可</span>
+            <span>{{ $t("暂无收藏，在消息上点「收藏」即可") }}</span>
           </div>
 
           <article v-for="item in items" :key="item.favoriteId" class="favorite-card" :data-testid="`favorite-item-${item.favoriteId}`">
@@ -167,10 +168,10 @@ onMounted(async () => {
               </div>
               <div class="favorite-actions">
                 <button type="button" class="ghost-button compact" data-testid="favorite-jump" @click="openConversation(item.conversationId)">
-                  查看会话
+                  {{ $t("查看会话") }}
                 </button>
                 <button type="button" class="ghost-button compact danger" data-testid="favorite-remove" @click="remove(item)">
-                  取消收藏
+                  {{ $t("取消收藏") }}
                 </button>
               </div>
             </header>
@@ -202,7 +203,7 @@ onMounted(async () => {
 
           <div v-if="hasMore" class="arch-more">
             <button type="button" class="ghost-button" :disabled="loadingMore" data-testid="favorites-load-more" @click="load(false)">
-              {{ loadingMore ? "加载中…" : "加载更多" }}
+              {{ loadingMore ? $t("加载中…") : $t("加载更多") }}
             </button>
           </div>
         </section>

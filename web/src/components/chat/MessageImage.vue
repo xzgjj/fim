@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 
 import { DownloadError, downloadFile } from "@/media/download";
+import { t } from "@/i18n/locales";
 import { useMediaUrl } from "@/media/useMediaUrl";
 
 const props = defineProps<{
@@ -31,7 +32,7 @@ async function download(): Promise<void> {
   try {
     await downloadFile(props.fileId, { filename: props.name || `image-${props.fileId}` });
   } catch (err) {
-    downloadError.value = err instanceof DownloadError ? err.message : "图片下载失败，请重试";
+    downloadError.value = err instanceof DownloadError ? err.message : t("图片下载失败，请重试");
   } finally {
     downloading.value = false;
   }
@@ -40,11 +41,11 @@ async function download(): Promise<void> {
 
 <template>
   <div class="media-image" data-testid="message-image">
-    <div v-if="failed" class="media-failed" data-testid="image-failed">图片加载失败</div>
+    <div v-if="failed" class="media-failed" data-testid="image-failed">{{ $t("图片加载失败") }}</div>
     <button v-else-if="url" type="button" class="image-thumb" :style="style" @click="openLightbox">
-      <img :src="url" alt="图片消息" data-testid="image-thumb" @error="handleMediaError" />
+      <img :src="url" :alt="$t('图片消息')" data-testid="image-thumb" @error="handleMediaError" />
     </button>
-    <div v-else class="media-loading" data-testid="image-loading">图片加载中…</div>
+    <div v-else class="media-loading" data-testid="image-loading">{{ $t("图片加载中…") }}</div>
     <div
       v-if="lightboxOpen"
       class="image-lightbox"
@@ -53,7 +54,7 @@ async function download(): Promise<void> {
       aria-modal="true"
       @click.self="lightboxOpen = false"
     >
-      <img :src="url" alt="图片预览" data-testid="image-lightbox-img" @error="handleMediaError" />
+      <img :src="url" :alt="$t('图片预览')" data-testid="image-lightbox-img" @error="handleMediaError" />
       <div class="lightbox-actions">
         <button
           type="button"
@@ -62,7 +63,7 @@ async function download(): Promise<void> {
           :disabled="downloading"
           @click="download"
         >
-          {{ downloading ? "下载中…" : "下载原图" }}
+          {{ downloading ? $t("下载中…") : $t("下载原图") }}
         </button>
         <button
           type="button"
@@ -70,7 +71,7 @@ async function download(): Promise<void> {
           data-testid="image-lightbox-close"
           @click="lightboxOpen = false"
         >
-          关闭
+          {{ $t("关闭") }}
         </button>
       </div>
       <div v-if="downloadError" class="lightbox-error" data-testid="image-download-error">{{ downloadError }}</div>

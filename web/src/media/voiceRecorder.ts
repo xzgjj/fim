@@ -1,3 +1,5 @@
+import { t } from "@/i18n/locales";
+
 export interface VoiceRecordingResult {
   blob: Blob;
   duration: number;
@@ -13,7 +15,7 @@ export interface VoiceRecordingHandle {
 
 export class VoiceCancelledError extends Error {
   constructor() {
-    super("录音已取消");
+    super(t("录音已取消"));
     this.name = "VoiceCancelledError";
   }
 }
@@ -36,13 +38,13 @@ export function extensionForMime(mime: string): string {
 export function mapMediaError(err: unknown): string {
   const name = err && typeof err === "object" ? (err as { name?: unknown }).name : undefined;
   if (name === "NotAllowedError" || name === "SecurityError") {
-    return "请在浏览器设置中允许使用麦克风/摄像头";
+    return t("请在浏览器设置中允许使用麦克风/摄像头");
   }
-  if (name === "NotFoundError" || name === "DevicesNotFoundError") return "未检测到可用的麦克风或摄像头";
-  if (name === "NotReadableError") return "麦克风或摄像头被其他程序占用";
-  if (name === "NotSupportedError") return "当前环境不支持音视频通话";
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") return t("未检测到可用的麦克风或摄像头");
+  if (name === "NotReadableError") return t("麦克风或摄像头被其他程序占用");
+  if (name === "NotSupportedError") return t("当前环境不支持音视频通话");
   if (err instanceof Error && err.message) return err.message;
-  return "无法访问麦克风或摄像头";
+  return t("无法访问麦克风或摄像头");
 }
 
 function stopTracks(stream: MediaStream): void {
@@ -63,11 +65,11 @@ export async function startVoiceRecording(maxSeconds: number): Promise<VoiceReco
   const limit = Math.max(1, Math.floor(maxSeconds));
   const mediaDevices = navigator.mediaDevices;
   if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") {
-    throw new Error("当前环境不支持录音");
+    throw new Error(t("当前环境不支持录音"));
   }
   const stream = await mediaDevices.getUserMedia({ audio: true });
   try {
-    if (typeof MediaRecorder === "undefined") throw new Error("当前浏览器不支持录音");
+    if (typeof MediaRecorder === "undefined") throw new Error(t("当前浏览器不支持录音"));
     const mime = pickAudioMimeType((m) => MediaRecorder.isTypeSupported(m));
     const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
     const chunks: Blob[] = [];
@@ -109,7 +111,7 @@ export async function startVoiceRecording(maxSeconds: number): Promise<VoiceReco
       recorder.onstop = () => finish();
       recorder.onerror = (event: Event) => {
         const error = (event as unknown as { error?: unknown }).error;
-        finish(error instanceof Error ? error : new Error("录音失败"));
+        finish(error instanceof Error ? error : new Error(t("录音失败")));
       };
       recorder.start();
       timer = setTimeout(() => {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "@/i18n/locales";
 import {
   ElButton,
   ElDialog,
@@ -72,7 +73,7 @@ const filteredFriends = computed(() => {
 
 function reportError(err: unknown, fallback = "操作失败"): void {
   const text = errorMessage(-1, err instanceof Error ? err.message : "");
-  if (text === "操作失败" && !(err instanceof Error)) ElMessage.error(fallback);
+  if (text === t("操作失败") && !(err instanceof Error)) ElMessage.error(t(fallback));
   else ElMessage.error(text);
 }
 
@@ -168,7 +169,7 @@ async function sendAddRequest(): Promise<void> {
   if (!target) return;
   try {
     await contact.applyFriend(target.userId, applyMessage.value.trim());
-    ElMessage.success("已发送好友申请");
+    ElMessage.success(t("已发送好友申请"));
     applyTarget.value = null;
     applyMessage.value = "";
   } catch (err) {
@@ -188,7 +189,7 @@ async function confirmApply(): Promise<void> {
   try {
     await contact.applyFriend(target.userId, applyMessage.value.trim());
     applyDialogVisible.value = false;
-    ElMessage.success("已发送好友申请");
+    ElMessage.success(t("已发送好友申请"));
   } catch (err) {
     reportError(err);
   }
@@ -196,14 +197,14 @@ async function confirmApply(): Promise<void> {
 
 async function deleteFriend(friend: FriendDTO): Promise<void> {
   try {
-    await ElMessageBox.confirm(`确定删除好友 ${friend.nickname || friend.account}？`, "删除好友", { type: "warning" });
+    await ElMessageBox.confirm(t("确定删除好友 {name}？", { name: friend.nickname || friend.account }), t("删除好友"), { type: "warning" });
   } catch {
     return;
   }
   try {
     await contact.deleteFriend(friend.userId);
     if (selectedFriend.value?.userId === friend.userId) selectedFriend.value = null;
-    ElMessage.success("已删除好友");
+    ElMessage.success(t("已删除好友"));
   } catch (err) {
     reportError(err);
   }
@@ -211,14 +212,14 @@ async function deleteFriend(friend: FriendDTO): Promise<void> {
 
 async function blockUser(friend: FriendDTO): Promise<void> {
   try {
-    await ElMessageBox.confirm(`确定将 ${friend.nickname || friend.account} 加入黑名单？`, "拉黑用户", { type: "warning" });
+    await ElMessageBox.confirm(t("确定将 {name} 加入黑名单？", { name: friend.nickname || friend.account }), t("拉黑用户"), { type: "warning" });
   } catch {
     return;
   }
   try {
     await contact.blockUser(friend.userId, { nickname: friend.nickname, account: friend.account });
     if (selectedFriend.value?.userId === friend.userId) selectedFriend.value = null;
-    ElMessage.success("已加入黑名单");
+    ElMessage.success(t("已加入黑名单"));
   } catch (err) {
     reportError(err);
   }
@@ -226,13 +227,17 @@ async function blockUser(friend: FriendDTO): Promise<void> {
 
 async function unblock(userId: number, nickname: string): Promise<void> {
   try {
-    await ElMessageBox.confirm(`确定将 ${nickname || `用户 ${userId}`} 移出黑名单？`, "取消拉黑", { type: "warning" });
+    await ElMessageBox.confirm(
+      t("确定将 {name} 移出黑名单？", { name: nickname || t("用户 {id}", { id: userId }) }),
+      t("取消拉黑"),
+      { type: "warning" }
+    );
   } catch {
     return;
   }
   try {
     await contact.unblockUser(userId);
-    ElMessage.success("已取消拉黑");
+    ElMessage.success(t("已取消拉黑"));
   } catch (err) {
     reportError(err);
   }
@@ -263,19 +268,19 @@ onMounted(() => {
       <AppNav />
       <section class="social-panel">
         <div class="panel-header">
-          <strong>通讯录</strong>
+          <strong>{{ $t("通讯录") }}</strong>
           <div class="panel-header-actions">
             <button
               type="button"
               class="icon-button"
-              title="添加朋友"
-              aria-label="添加朋友"
+              :title="$t('添加朋友')"
+              :aria-label="$t('添加朋友')"
               data-testid="add-friend-entry"
               @click="openAddFriend"
             >
               <BaseIcon name="user-plus" :size="18" />
             </button>
-            <button type="button" class="icon-button" title="编辑资料" aria-label="编辑资料" data-testid="edit-profile" @click="openProfileEditor">
+            <button type="button" class="icon-button" :title="$t('编辑资料')" :aria-label="$t('编辑资料')" data-testid="edit-profile" @click="openProfileEditor">
               <BaseIcon name="settings" :size="18" />
             </button>
           </div>
@@ -286,26 +291,26 @@ onMounted(() => {
             v-model="friendKeyword"
             type="search"
             data-testid="friend-search-input"
-            placeholder="搜索好友（昵称/备注/账号）"
-            aria-label="搜索好友"
+            :placeholder="$t('搜索好友（昵称/备注/账号）')"
+            :aria-label="$t('搜索好友')"
           />
-          <button v-if="friendKeyword" type="button" class="contact-search-clear" aria-label="清空搜索" @click="friendKeyword = ''">
+          <button v-if="friendKeyword" type="button" class="contact-search-clear" :aria-label="$t('清空搜索')" @click="friendKeyword = ''">
             <BaseIcon name="close" :size="12" />
           </button>
         </div>
         <button type="button" class="contact-entry" data-testid="new-friends-entry" @click="activeTab = 'requests'">
           <span class="contact-entry-icon"><BaseIcon name="user-plus" :size="18" /></span>
-          <span class="contact-entry-label">新的朋友</span>
+          <span class="contact-entry-label">{{ $t("新的朋友") }}</span>
           <span v-if="pendingCount > 0" class="contact-entry-badge" data-testid="new-friends-badge">{{ pendingCount }}</span>
           <BaseIcon name="chevron" :size="14" />
         </button>
         <div v-if="pageError" class="login-error" data-testid="contacts-error">{{ pageError }}</div>
         <ElTabs v-model="activeTab" class="social-tabs contacts-tabs">
-          <ElTabPane label="好友" name="friends">
+          <ElTabPane :label="$t('好友')" name="friends">
             <div class="social-section">
-              <div v-if="contact.friends.length === 0" class="empty-hint">暂无好友，点右上角“添加朋友”搜索添加</div>
+              <div v-if="contact.friends.length === 0" class="empty-hint">{{ $t("暂无好友，点右上角“添加朋友”搜索添加") }}</div>
               <div v-else-if="filteredFriends.length === 0" class="empty-hint" data-testid="friend-search-empty">
-                没有匹配“{{ friendKeyword }}”的好友
+                {{ $t("没有匹配“{keyword}”的好友", { keyword: friendKeyword }) }}
               </div>
               <div
                 v-for="friend in filteredFriends"
@@ -333,21 +338,21 @@ onMounted(() => {
                   <button
                     type="button"
                     class="row-action-button"
-                    title="发消息"
-                    aria-label="发消息"
+                    :title="$t('发消息')"
+                    :aria-label="$t('发消息')"
                     data-testid="open-chat"
                     @click="openSingleChat(friend)"
                   >
                     <BaseIcon name="chat" :size="17" />
                   </button>
                   <ElDropdown trigger="click">
-                    <button type="button" class="row-action-button" title="更多" aria-label="更多">
+                    <button type="button" class="row-action-button" :title="$t('更多')" :aria-label="$t('更多')">
                       <BaseIcon name="more" :size="17" />
                     </button>
                     <template #dropdown>
                       <ElDropdownMenu>
-                        <ElDropdownItem @click="deleteFriend(friend)">删除好友</ElDropdownItem>
-                        <ElDropdownItem divided @click="blockUser(friend)">加入黑名单</ElDropdownItem>
+                        <ElDropdownItem @click="deleteFriend(friend)">{{ $t("删除好友") }}</ElDropdownItem>
+                        <ElDropdownItem divided @click="blockUser(friend)">{{ $t("加入黑名单") }}</ElDropdownItem>
                       </ElDropdownMenu>
                     </template>
                   </ElDropdown>
@@ -355,36 +360,36 @@ onMounted(() => {
               </div>
             </div>
             <div v-if="contact.blockedUsers.length > 0" class="social-section blocked-section">
-              <h4>已拉黑用户</h4>
+              <h4>{{ $t("已拉黑用户") }}</h4>
               <div v-for="u in contact.blockedUsers" :key="u.userId" class="friend-row" data-testid="blocked-user-item">
-                <span>{{ u.nickname || u.account || `用户 ${u.userId}` }}</span>
-                <ElButton size="small" @click="unblock(u.userId, u.nickname)">取消拉黑</ElButton>
+                <span>{{ u.nickname || u.account || $t("用户 {id}", { id: u.userId }) }}</span>
+                <ElButton size="small" @click="unblock(u.userId, u.nickname)">{{ $t("取消拉黑") }}</ElButton>
               </div>
             </div>
           </ElTabPane>
-          <ElTabPane label="新的朋友" name="requests">
+          <ElTabPane :label="$t('新的朋友')" name="requests">
             <div class="social-section">
-              <h4 class="section-title">收到的申请</h4>
+              <h4 class="section-title">{{ $t("收到的申请") }}</h4>
               <FriendRequestList :requests="contact.requestsReceived" mode="received" />
             </div>
             <div class="social-section" data-testid="sent-requests-section">
-              <h4 class="section-title">我发出的申请</h4>
+              <h4 class="section-title">{{ $t("我发出的申请") }}</h4>
               <FriendRequestList :requests="contact.requestsSent" mode="sent" />
             </div>
           </ElTabPane>
-          <ElTabPane label="搜索用户" name="search">
+          <ElTabPane :label="$t('搜索用户')" name="search">
             <div class="social-section">
               <div class="pane-search search-field">
                 <BaseIcon name="search" :size="15" />
                 <ElInput
                   :model-value="searchKeyword"
-                  placeholder="输入账号/昵称搜索用户"
+                  :placeholder="$t('输入账号/昵称搜索用户')"
                   clearable
                   data-testid="user-search-input"
                   @update:model-value="onSearchInput"
                 />
               </div>
-              <div v-if="contact.searchLoading" class="empty-hint">搜索中…</div>
+              <div v-if="contact.searchLoading" class="empty-hint">{{ $t("搜索中…") }}</div>
               <div
                 v-for="user in contact.searchResults"
                 :key="user.userId"
@@ -398,13 +403,13 @@ onMounted(() => {
                     <div class="sub-text">{{ user.account }} {{ user.signature }}</div>
                   </div>
                 </div>
-                <ElTag v-if="friendIds.has(user.userId)" size="small" type="success">已是好友</ElTag>
-                <button v-else type="button" class="row-action-button" title="添加好友" aria-label="添加好友" data-testid="add-friend" @click="openApply(user)">
+                <ElTag v-if="friendIds.has(user.userId)" size="small" type="success">{{ $t("已是好友") }}</ElTag>
+                <button v-else type="button" class="row-action-button" :title="$t('添加好友')" :aria-label="$t('添加好友')" data-testid="add-friend" @click="openApply(user)">
                   <BaseIcon name="user-plus" :size="18" />
                 </button>
               </div>
               <div v-if="!contact.searchLoading && searchKeyword.trim() && contact.searchResults.length === 0" class="empty-hint">
-                未找到用户
+                {{ $t("未找到用户") }}
               </div>
             </div>
           </ElTabPane>
@@ -421,58 +426,58 @@ onMounted(() => {
               :size="84"
             />
             <h2>{{ displayName(selected) }}</h2>
-            <div class="contact-account">账号：{{ selected.account }}</div>
-            <div v-if="remarkOf(selected)" class="contact-meta" data-testid="contact-remark">备注：{{ remarkOf(selected) }}</div>
+            <div class="contact-account">{{ $t("账号") }}：{{ selected.account }}</div>
+            <div v-if="remarkOf(selected)" class="contact-meta" data-testid="contact-remark">{{ $t("备注") }}：{{ remarkOf(selected) }}</div>
             <div v-if="selectedProfile?.signature" class="contact-signature">{{ selectedProfile.signature }}</div>
             <div class="contact-card-actions">
               <button type="button" class="primary-button" data-testid="detail-open-chat" @click="openSingleChat(selected)">
                 <BaseIcon name="chat" :size="16" />
-                发消息
+                {{ $t("发消息") }}
               </button>
-              <button type="button" class="ghost-button" @click="deleteFriend(selected)">删除好友</button>
-              <button type="button" class="ghost-button" @click="blockUser(selected)">加入黑名单</button>
+              <button type="button" class="ghost-button" @click="deleteFriend(selected)">{{ $t("删除好友") }}</button>
+              <button type="button" class="ghost-button" @click="blockUser(selected)">{{ $t("加入黑名单") }}</button>
             </div>
           </div>
         </template>
         <div v-else class="empty-detail">
           <BaseIcon name="contacts" :size="42" />
-          <strong>选择联系人查看资料</strong>
-          <span>可以查看头像、账号并发起聊天</span>
+          <strong>{{ $t("选择联系人查看资料") }}</strong>
+          <span>{{ $t("可以查看头像、账号并发起聊天") }}</span>
         </div>
       </main>
     </div>
 
-    <ElDialog v-model="applyDialogVisible" title="添加好友" width="380px">
+    <ElDialog v-model="applyDialogVisible" :title="$t('添加好友')" width="380px">
       <div class="dialog-profile-preview" v-if="applyTarget">
         <UserAvatar :user-id="applyTarget.userId" :avatar-file-id="applyTarget.avatarFileId" :name="applyTarget.nickname" :size="48" />
         <div>
           <strong>{{ applyTarget.nickname }}</strong>
-          <div class="sub-text">账号：{{ applyTarget.account }}</div>
+          <div class="sub-text">{{ $t("账号") }}：{{ applyTarget.account }}</div>
         </div>
       </div>
-      <ElInput v-model="applyMessage" :maxlength="255" placeholder="附言（可选）" data-testid="apply-message-input" />
+      <ElInput v-model="applyMessage" :maxlength="255" :placeholder="$t('附言（可选）')" data-testid="apply-message-input" />
       <template #footer>
-        <ElButton @click="applyDialogVisible = false">取消</ElButton>
-        <ElButton type="primary" data-testid="confirm-apply-friend" @click="confirmApply">发送申请</ElButton>
+        <ElButton @click="applyDialogVisible = false">{{ $t("取消") }}</ElButton>
+        <ElButton type="primary" data-testid="confirm-apply-friend" @click="confirmApply">{{ $t("发送申请") }}</ElButton>
       </template>
     </ElDialog>
 
-    <ElDialog v-model="addDialogVisible" title="添加朋友" width="420px" class="add-friend-dialog">
+    <ElDialog v-model="addDialogVisible" :title="$t('添加朋友')" width="420px" class="add-friend-dialog">
       <div class="add-friend-search">
         <BaseIcon name="search" :size="15" />
         <input
           :value="addKeyword"
           type="search"
-          placeholder="输入完整账号或昵称搜索"
-          aria-label="搜索要添加的用户"
+          :placeholder="$t('输入完整账号或昵称搜索')"
+          :aria-label="$t('搜索要添加的用户')"
           data-testid="add-friend-search-input"
           @input="onAddKeyword(($event.target as HTMLInputElement).value)"
         />
       </div>
       <div class="add-friend-body" data-testid="add-friend-results">
-        <div v-if="addLoading" class="empty-hint">搜索中…</div>
-        <div v-else-if="!addSearched" class="empty-hint">搜索账号或昵称，添加对方为好友</div>
-        <div v-else-if="addResults.length === 0" class="empty-hint">未找到用户</div>
+        <div v-if="addLoading" class="empty-hint">{{ $t("搜索中…") }}</div>
+        <div v-else-if="!addSearched" class="empty-hint">{{ $t("搜索账号或昵称，添加对方为好友") }}</div>
+        <div v-else-if="addResults.length === 0" class="empty-hint">{{ $t("未找到用户") }}</div>
         <div
           v-for="user in addResults"
           :key="user.userId"
@@ -488,8 +493,8 @@ onMounted(() => {
               <div class="sub-text">{{ user.account }}</div>
             </div>
           </div>
-          <span v-if="friendIds.has(user.userId)" class="add-friend-state">已是好友</span>
-          <span v-else-if="sentPendingIds.has(user.userId)" class="add-friend-state pending">已申请</span>
+          <span v-if="friendIds.has(user.userId)" class="add-friend-state">{{ $t("已是好友") }}</span>
+          <span v-else-if="sentPendingIds.has(user.userId)" class="add-friend-state pending">{{ $t("已申请") }}</span>
           <BaseIcon v-else name="chevron" :size="14" />
         </div>
       </div>
@@ -498,21 +503,21 @@ onMounted(() => {
           <UserAvatar :user-id="applyTarget.userId" :avatar-file-id="applyTarget.avatarFileId" :name="applyTarget.nickname" :size="40" />
           <div>
             <strong>{{ applyTarget.nickname }}</strong>
-            <div class="sub-text">账号：{{ applyTarget.account }}</div>
+            <div class="sub-text">{{ $t("账号") }}：{{ applyTarget.account }}</div>
           </div>
         </div>
         <ElInput
           v-model="applyMessage"
           :maxlength="255"
-          placeholder="填写验证信息（可选）"
+          :placeholder="$t('填写验证信息（可选）')"
           data-testid="add-friend-message-input"
           @keyup.enter="sendAddRequest"
         />
       </div>
       <template #footer>
-        <ElButton @click="addDialogVisible = false">关闭</ElButton>
+        <ElButton @click="addDialogVisible = false">{{ $t("关闭") }}</ElButton>
         <ElButton type="primary" :disabled="!applyTarget" data-testid="add-friend-submit" @click="sendAddRequest">
-          发送申请
+          {{ $t("发送申请") }}
         </ElButton>
       </template>
     </ElDialog>

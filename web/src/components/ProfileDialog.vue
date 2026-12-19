@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "@/i18n/locales";
 import { ElDialog, ElMessage } from "element-plus";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -40,7 +41,7 @@ const error = ref("");
 const avatarInput = ref<HTMLInputElement | null>(null);
 
 const user = computed(() => auth.user);
-const avatarName = computed(() => nickname.value || user.value?.nickname || user.value?.account || "我");
+const avatarName = computed(() => nickname.value || user.value?.nickname || user.value?.account || t("我"));
 
 function syncForm(): void {
   nickname.value = auth.user?.nickname ?? "";
@@ -96,9 +97,9 @@ async function onAvatarChange(event: Event): Promise<void> {
     invalidateAvatarUrl(auth.user.userId);
     if (localPreview.value) URL.revokeObjectURL(localPreview.value);
     localPreview.value = URL.createObjectURL(file);
-    ElMessage.success("头像已更新");
+    ElMessage.success(t("头像已更新"));
   } catch (err) {
-    error.value = errorMessage(-1, err instanceof Error ? err.message : "头像上传失败，请重试");
+    error.value = errorMessage(-1, err instanceof Error ? err.message : t("头像上传失败，请重试"));
   } finally {
     uploading.value = false;
   }
@@ -107,7 +108,7 @@ async function onAvatarChange(event: Event): Promise<void> {
 async function save(): Promise<void> {
   const nick = nickname.value.trim();
   if (!nick) {
-    error.value = "昵称不能为空";
+    error.value = t("昵称不能为空");
     return;
   }
   if (!auth.user) return;
@@ -120,10 +121,10 @@ async function save(): Promise<void> {
       gender: gender.value
     });
     auth.setUser({ ...auth.user, ...updated });
-    ElMessage.success("资料已保存");
+    ElMessage.success(t("资料已保存"));
     close();
   } catch (err) {
-    error.value = errorMessage(-1, err instanceof Error ? err.message : "保存失败");
+    error.value = errorMessage(-1, err instanceof Error ? err.message : t("保存失败"));
   } finally {
     saving.value = false;
   }
@@ -153,8 +154,8 @@ async function logout(): Promise<void> {
   >
     <template #header>
       <div class="profile-dialog-head">
-        <strong>个人资料</strong>
-        <button type="button" class="icon-button" aria-label="关闭" @click="close">
+        <strong>{{ $t("个人资料") }}</strong>
+        <button type="button" class="icon-button" :aria-label="$t('关闭')" @click="close">
           <BaseIcon name="close" :size="18" />
         </button>
       </div>
@@ -162,7 +163,7 @@ async function logout(): Promise<void> {
     <div v-if="user" class="profile-body">
       <div class="profile-avatar-row">
         <div class="profile-avatar-wrap">
-          <img v-if="localPreview" :src="localPreview" alt="头像预览" data-testid="profile-avatar-preview" />
+          <img v-if="localPreview" :src="localPreview" :alt="$t('头像预览')" data-testid="profile-avatar-preview" />
           <UserAvatar
             v-else
             :user-id="user.userId"
@@ -174,9 +175,9 @@ async function logout(): Promise<void> {
         <div class="profile-avatar-actions">
           <button type="button" class="ghost-button" :disabled="uploading" data-testid="change-avatar" @click="pickAvatar">
             <BaseIcon name="camera" :size="16" />
-            {{ uploading ? `上传中 ${uploadProgress}%` : "更换头像" }}
+            {{ uploading ? $t("上传中 {progress}%", { progress: uploadProgress }) : $t("更换头像") }}
           </button>
-          <p class="profile-hint">支持 JPG、PNG 图片，上传后将同步到联系人与聊天</p>
+          <p class="profile-hint">{{ $t("支持 JPG、PNG 图片，上传后将同步到联系人与聊天") }}</p>
           <input
             ref="avatarInput"
             class="hidden-input"
@@ -188,23 +189,23 @@ async function logout(): Promise<void> {
         </div>
       </div>
       <div class="profile-field">
-        <label>账号</label>
+        <label>{{ $t("账号") }}</label>
         <div class="profile-static" data-testid="profile-account">{{ user.account }}</div>
       </div>
       <div class="profile-field">
-        <label>昵称</label>
+        <label>{{ $t("昵称") }}</label>
         <input v-model="nickname" maxlength="20" data-testid="profile-nickname-input" />
       </div>
       <div class="profile-field">
-        <label>个性签名</label>
-        <input v-model="signature" maxlength="100" placeholder="写一句介绍一下自己" data-testid="profile-signature-input" />
+        <label>{{ $t("个性签名") }}</label>
+        <input v-model="signature" maxlength="100" :placeholder="$t('写一句介绍一下自己')" data-testid="profile-signature-input" />
       </div>
       <div class="profile-field">
-        <label>性别</label>
+        <label>{{ $t("性别") }}</label>
         <select v-model.number="gender" data-testid="profile-gender-select">
-          <option :value="0">未设置</option>
-          <option :value="1">男</option>
-          <option :value="2">女</option>
+          <option :value="0">{{ $t("未设置") }}</option>
+          <option :value="1">{{ $t("男") }}</option>
+          <option :value="2">{{ $t("女") }}</option>
         </select>
       </div>
       <div v-if="error" class="profile-error" data-testid="profile-error">{{ error }}</div>
@@ -213,12 +214,12 @@ async function logout(): Promise<void> {
       <div class="profile-footer">
         <button type="button" class="danger-link" data-testid="profile-logout" @click="logout">
           <BaseIcon name="logout" :size="16" />
-          退出登录
+          {{ $t("退出登录") }}
         </button>
         <div class="profile-footer-actions">
-          <button type="button" class="ghost-button" @click="close">取消</button>
+          <button type="button" class="ghost-button" @click="close">{{ $t("取消") }}</button>
           <button type="button" class="primary-button" :disabled="saving" data-testid="save-profile" @click="save">
-            {{ saving ? "保存中…" : "保存资料" }}
+            {{ saving ? $t("保存中…") : $t("保存资料") }}
           </button>
         </div>
       </div>

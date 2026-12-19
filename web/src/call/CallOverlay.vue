@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { callReasonText } from "@/call/CallManager";
 import BaseIcon from "@/components/BaseIcon.vue";
 import UserAvatar from "@/components/UserAvatar.vue";
+import { t } from "@/i18n/locales";
 import type { CallState } from "@/types";
 import type { ChatUserBrief } from "@/types/social";
 import { formatDuration } from "@/utils/format";
@@ -40,14 +41,14 @@ const ended = computed(() => props.state.name === "ended");
 
 const statusText = computed(() => {
   const st = props.state;
-  if (st.name === "calling") return "正在等待对方接受邀请…";
-  if (st.name === "ringing") return "等待接听…";
-  if (st.name === "connected") return "通话中";
-  if (st.name === "ended") return callReasonText(st.reason) || "通话已结束";
+  if (st.name === "calling") return t("正在等待对方接受邀请…");
+  if (st.name === "ringing") return t("等待接听…");
+  if (st.name === "connected") return t("通话中");
+  if (st.name === "ended") return callReasonText(st.reason) || t("通话已结束");
   return "";
 });
 
-const mediaLabel = computed(() => (media.value === "video" ? "视频通话" : "语音通话"));
+const mediaLabel = computed(() => (media.value === "video" ? t("视频通话") : t("语音通话")));
 
 function stopTimer(): void {
   if (timer !== undefined) clearInterval(timer);
@@ -114,7 +115,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="call-peer">{{ peerName }}</div>
         <div class="call-hint">
-          {{ media === "video" ? "对方接听后才会显示画面，接通前不显示任何本地或对方画面" : "对方接听后开始计时" }}
+          {{ media === "video" ? $t("对方接听后才会显示画面，接通前不显示任何本地或对方画面") : $t("对方接听后开始计时") }}
         </div>
       </div>
 
@@ -156,7 +157,7 @@ onBeforeUnmount(() => {
       <div v-if="ended" class="call-ended-actions">
         <button type="button" class="call-round-button neutral" data-testid="call-dismiss" @click="emit('dismiss')">
           <BaseIcon name="close" :size="18" />
-          <span>关闭</span>
+          <span>{{ $t("关闭") }}</span>
         </button>
       </div>
       <div v-else class="call-actions">
@@ -169,7 +170,7 @@ onBeforeUnmount(() => {
           @click="emit('toggle-mute')"
         >
           <BaseIcon name="mic" :size="18" />
-          <span>{{ muted ? "取消静音" : "静音" }}</span>
+          <span>{{ muted ? $t("取消静音") : $t("静音") }}</span>
         </button>
         <button
           v-if="connected && media === 'video'"
@@ -180,11 +181,11 @@ onBeforeUnmount(() => {
           @click="emit('toggle-camera')"
         >
           <BaseIcon name="camera" :size="18" />
-          <span>{{ cameraEnabled ? "关闭摄像头" : "开启摄像头" }}</span>
+          <span>{{ cameraEnabled ? $t("关闭摄像头") : $t("开启摄像头") }}</span>
         </button>
         <button type="button" class="call-round-button danger" data-testid="call-hangup" @click="emit('hangup')">
           <BaseIcon name="phone" :size="18" />
-          <span>{{ state.name === "calling" ? "取消" : "挂断" }}</span>
+          <span>{{ state.name === "calling" ? $t("取消") : $t("挂断") }}</span>
         </button>
       </div>
     </div>

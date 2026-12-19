@@ -39,14 +39,14 @@ function isActive(name: string): boolean {
     <button
       type="button"
       class="rail-avatar"
-      title="个人资料"
+      :title="$t('个人资料')"
       data-testid="open-profile"
       @click="profile.open()"
     >
       <UserAvatar
         :user-id="auth.user?.userId"
         :avatar-file-id="auth.user?.avatarFileId"
-        :name="auth.user?.nickname || auth.user?.account || '我'"
+        :name="auth.user?.nickname || auth.user?.account || $t('我')"
         :size="38"
       />
     </button>
@@ -55,8 +55,8 @@ function isActive(name: string): boolean {
         to="/"
         class="rail-item"
         :class="{ active: isActive('chat') }"
-        title="聊天"
-        aria-label="聊天"
+        :title="$t('聊天')"
+        :aria-label="$t('聊天')"
         data-testid="nav-chat"
       >
         <BaseIcon name="chat" :size="24" />
@@ -66,8 +66,8 @@ function isActive(name: string): boolean {
         to="/contacts"
         class="rail-item"
         :class="{ active: isActive('contacts') }"
-        title="通讯录"
-        aria-label="通讯录"
+        :title="$t('通讯录')"
+        :aria-label="$t('通讯录')"
         data-testid="nav-contacts"
       >
         <BaseIcon name="contacts" :size="24" />
@@ -77,8 +77,8 @@ function isActive(name: string): boolean {
         to="/groups"
         class="rail-item"
         :class="{ active: isActive('groups') }"
-        title="群聊"
-        aria-label="群聊"
+        :title="$t('群聊')"
+        :aria-label="$t('群聊')"
         data-testid="nav-groups"
       >
         <BaseIcon name="groups" :size="24" />
@@ -87,8 +87,8 @@ function isActive(name: string): boolean {
         to="/files"
         class="rail-item"
         :class="{ active: isActive('files') }"
-        title="聊天文件"
-        aria-label="聊天文件"
+        :title="$t('聊天文件')"
+        :aria-label="$t('聊天文件')"
         data-testid="nav-files"
       >
         <BaseIcon name="folder" :size="23" />
@@ -97,8 +97,8 @@ function isActive(name: string): boolean {
         to="/favorites"
         class="rail-item"
         :class="{ active: isActive('favorites') }"
-        title="收藏"
-        aria-label="收藏"
+        :title="$t('收藏')"
+        :aria-label="$t('收藏')"
         data-testid="nav-favorites"
       >
         <BaseIcon name="star" :size="23" />
@@ -108,8 +108,8 @@ function isActive(name: string): boolean {
       <button
         type="button"
         class="rail-item"
-        title="设置"
-        aria-label="设置"
+        :title="$t('设置')"
+        :aria-label="$t('设置')"
         data-testid="open-settings"
         @click="settingsVisible = true"
       >

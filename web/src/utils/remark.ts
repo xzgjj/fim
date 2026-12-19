@@ -2,6 +2,8 @@ import type { Preferences } from "@/stores/preferences";
 import type { ConversationDTO } from "@/types";
 
 /** 单聊备注按对端用户 id 存储，保证通讯录与对话列表使用同一份备注。 */
+import { t } from "@/i18n/locales";
+
 export function peerRemarkKey(userId: number): string {
   return `u:${userId}`;
 }
@@ -52,8 +54,8 @@ export function displayTitle(
   groupNameFallback = ""
 ): string {
   if (remark) return remark;
-  if (conv.peer) return conv.peer.nickname || conv.peer.account || `用户 ${conv.peer.userId}`;
+  if (conv.peer) return conv.peer.nickname || conv.peer.account || t("用户 {id}", { id: conv.peer.userId });
   const groupName = conv.group?.name || groupNameFallback;
   if (groupName) return groupName;
-  return `会话 ${conv.id}`;
+  return t("会话 {id}", { id: conv.id });
 }

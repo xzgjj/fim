@@ -6,6 +6,8 @@
  * 接管保存位置。
  */
 
+import { t } from "@/i18n/locales";
+
 export interface WritableFileLike {
   createWritable(): Promise<{ write(data: BlobPart): Promise<void>; close(): Promise<void> }>;
 }
@@ -103,7 +105,7 @@ export async function ensureSaveDirectory(): Promise<SaveDirectoryHandle | null>
 /** 让用户选择默认保存文件夹；取消返回 null。 */
 export async function pickSaveDirectory(): Promise<string | null> {
   const picker = pickerWindow()?.showDirectoryPicker;
-  if (!picker) throw new FileManagerError("当前浏览器不支持选择保存文件夹，请使用浏览器默认下载目录");
+  if (!picker) throw new FileManagerError(t("当前浏览器不支持选择保存文件夹，请使用浏览器默认下载目录"));
   try {
     const handle = await picker({ mode: "readwrite" });
     activeHandle = handle;
@@ -114,9 +116,9 @@ export async function pickSaveDirectory(): Promise<string | null> {
     const name = (err as { name?: unknown } | null)?.name;
     if (name === "AbortError") return null;
     if (name === "SecurityError") {
-      throw new FileManagerError("需要用户手势才能选择保存文件夹");
+      throw new FileManagerError(t("需要用户手势才能选择保存文件夹"));
     }
-    throw new FileManagerError("选择保存文件夹失败，请重试");
+    throw new FileManagerError(t("选择保存文件夹失败，请重试"));
   }
 }
 

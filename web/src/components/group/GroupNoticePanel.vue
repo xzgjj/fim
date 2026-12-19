@@ -18,7 +18,7 @@
             :data-testid="`${prefix}-edit-${notice.noticeId}`"
             @click="startEdit(notice)"
           >
-            编辑
+            {{ $t("编辑") }}
           </button>
           <button
             type="button"
@@ -26,11 +26,11 @@
             :data-testid="`${prefix}-delete-${notice.noticeId}`"
             @click="removeNotice(notice)"
           >
-            删除
+            {{ $t("删除") }}
           </button>
         </div>
       </div>
-      <div v-if="groupStore.notices.length === 0" class="empty-hint">暂无公告</div>
+      <div v-if="groupStore.notices.length === 0" class="empty-hint">{{ $t("暂无公告") }}</div>
     </div>
 
     <template v-if="canManage">
@@ -40,7 +40,7 @@
           class="detail-inline-input notice-textarea"
           rows="3"
           :maxlength="runtime.group.noticeMaxLen"
-          placeholder="修改群公告内容"
+          :placeholder="$t('修改群公告内容')"
           :data-testid="inputTestId"
         />
         <div class="notice-actions">
@@ -51,9 +51,9 @@
             :data-testid="`${prefix}-save-edit`"
             @click="saveEdit"
           >
-            保存修改
+            {{ $t("保存修改") }}
           </button>
-          <button type="button" class="ghost-button" :disabled="busy" @click="cancelEdit">取消</button>
+          <button type="button" class="ghost-button" :disabled="busy" @click="cancelEdit">{{ $t("取消") }}</button>
         </div>
       </div>
 
@@ -63,11 +63,11 @@
           class="detail-inline-input notice-textarea"
           rows="3"
           :maxlength="runtime.group.noticeMaxLen"
-          :placeholder="atLimit ? '输入新公告内容，用于替换所选旧公告' : '发布新的群公告'"
+          :placeholder="atLimit ? $t('输入新公告内容，用于替换所选旧公告') : $t('发布新的群公告')"
           :data-testid="inputTestId"
         />
         <div v-if="atLimit" class="notice-limit-box" :data-testid="`${prefix}-limit-hint`">
-          <p class="notice-limit-hint">群公告最多保留 {{ MAX_NOTICES }} 条，请选择一条旧公告替换，或先删除旧公告。</p>
+          <p class="notice-limit-hint">{{ $t("群公告最多保留 {count} 条，请选择一条旧公告替换，或先删除旧公告。", { count: MAX_NOTICES }) }}</p>
           <select
             v-model.number="replaceId"
             class="detail-inline-input notice-replace-select"
@@ -86,7 +86,7 @@
             :data-testid="publishTestId"
             @click="publish"
           >
-            {{ atLimit ? "替换并发布" : "发布" }}
+            {{ atLimit ? $t("替换并发布") : $t("发布") }}
           </button>
         </div>
       </div>
@@ -95,6 +95,7 @@
 </template>
 
 <script setup lang="ts">
+import { t } from "@/i18n/locales";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, ref, watch } from "vue";
 
@@ -157,11 +158,11 @@ function noticeLabel(content: string): string {
 function validContent(): string | null {
   const content = draft.value.trim();
   if (!content) {
-    ElMessage.error("公告内容不能为空");
+    ElMessage.error(t("公告内容不能为空"));
     return null;
   }
   if ([...content].length > runtime.group.noticeMaxLen) {
-    ElMessage.error(`公告不能超过 ${runtime.group.noticeMaxLen} 个字符`);
+    ElMessage.error(t("公告不能超过 {max} 个字符", { max: runtime.group.noticeMaxLen }));
     return null;
   }
   return content;
@@ -187,7 +188,7 @@ async function saveEdit(): Promise<void> {
   try {
     await groupStore.updateNotice(gid, noticeId, content);
     cancelEdit();
-    ElMessage.success("公告已更新");
+    ElMessage.success(t("公告已更新"));
   } catch (err) {
     reportError(err);
   } finally {
@@ -203,14 +204,14 @@ async function publish(): Promise<void> {
   if (atLimit.value) {
     const target = replaceId.value;
     if (target === null || !groupStore.notices.some((n) => n.noticeId === target)) {
-      ElMessage.error("群公告最多保留 2 条，请先选择要替换的旧公告或删除旧公告");
+      ElMessage.error(t("群公告最多保留 2 条，请先选择要替换的旧公告或删除旧公告"));
       return;
     }
     busy.value = true;
     try {
       await groupStore.updateNotice(gid, target, content);
       draft.value = "";
-      ElMessage.success("已替换旧公告");
+      ElMessage.success(t("已替换旧公告"));
     } catch (err) {
       reportError(err);
     } finally {
@@ -222,7 +223,7 @@ async function publish(): Promise<void> {
   try {
     await groupStore.publishNotice(gid, content);
     draft.value = "";
-    ElMessage.success("公告已发布");
+    ElMessage.success(t("公告已发布"));
   } catch (err) {
     reportError(err);
   } finally {
@@ -234,7 +235,7 @@ async function removeNotice(notice: GroupNoticeDTO): Promise<void> {
   const gid = props.groupId;
   if (!gid || gid <= 0 || busy.value) return;
   try {
-    await ElMessageBox.confirm("确定删除这条群公告吗？", "删除群公告", { type: "warning" });
+    await ElMessageBox.confirm(t("确定删除这条群公告吗？"), t("删除群公告"), { type: "warning" });
   } catch {
     return;
   }
@@ -242,7 +243,7 @@ async function removeNotice(notice: GroupNoticeDTO): Promise<void> {
   try {
     await groupStore.deleteNotice(gid, notice.noticeId);
     if (editingId.value === notice.noticeId) cancelEdit();
-    ElMessage.success("公告已删除");
+    ElMessage.success(t("公告已删除"));
   } catch (err) {
     reportError(err);
   } finally {

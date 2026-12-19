@@ -145,7 +145,7 @@ watch(
     <div ref="content" class="message-list-content">
       <div v-if="hasMore" class="load-older">
         <ElButton size="small" :loading="loadingMore" data-testid="load-more" @click="emit('load-more')">
-          加载更早消息
+          {{ $t("加载更早消息") }}
         </ElButton>
       </div>
       <div v-if="topSpacer > 0" class="virtual-spacer" :style="{ height: `${topSpacer}px` }" />
@@ -179,7 +179,7 @@ watch(
         />
       </div>
       <div v-if="bottomSpacer > 0" class="virtual-spacer" :style="{ height: `${bottomSpacer}px` }" />
-      <div v-if="messages.length === 0" class="chat-placeholder">暂无消息</div>
+      <div v-if="messages.length === 0" class="chat-placeholder">{{ $t("暂无消息") }}</div>
     </div>
   </div>
 </template>

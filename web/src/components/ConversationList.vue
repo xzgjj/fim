@@ -8,6 +8,7 @@ import UserAvatar from "@/components/UserAvatar.vue";
 import type { ConversationDTO } from "@/types";
 import type { GroupDTO } from "@/types/social";
 import { usePreferencesStore } from "@/stores/preferences";
+import { t } from "@/i18n/locales";
 import { messagePreview } from "@/utils/format";
 import { displayTitle } from "@/utils/remark";
 
@@ -45,7 +46,7 @@ function titleOf(conv: ConversationDTO): string {
 function previewOf(conv: ConversationDTO): string {
   const last = conv.lastMessage;
   if (!last) return "";
-  if (last.status === 1) return "[消息已撤回]";
+  if (last.status === 1) return t("[消息已撤回]");
   return messagePreview(last.msgType, last.content);
 }
 
@@ -73,13 +74,13 @@ const filtered = computed(() => {
     <div class="pane-top">
       <div class="pane-search">
         <BaseIcon name="search" :size="15" />
-        <input v-model="keyword" type="search" placeholder="搜索" data-testid="conversation-search" />
+        <input v-model="keyword" type="search" :placeholder="$t('搜索')" data-testid="conversation-search" />
       </div>
       <button
         type="button"
         class="pane-add"
-        title="发起群聊"
-        aria-label="发起群聊"
+        :title="$t('发起群聊')"
+        :aria-label="$t('发起群聊')"
         data-testid="conversation-create-group"
         @click="emit('create-group')"
       >
@@ -111,7 +112,7 @@ const filtered = computed(() => {
             :name="titleOf(conv)"
             :size="44"
           />
-          <span v-if="isMuted(conv)" class="muted-mark" title="消息免打扰" data-testid="muted-mark"><BaseIcon name="bell" :size="11" /></span>
+          <span v-if="isMuted(conv)" class="muted-mark" :title="$t('消息免打扰')" data-testid="muted-mark"><BaseIcon name="bell" :size="11" /></span>
           <span v-if="(conv.unreadCount ?? 0) > 0" class="unread-badge" data-testid="unread-badge">
             {{ (conv.unreadCount ?? 0) > 99 ? "99+" : conv.unreadCount }}
           </span>
@@ -123,13 +124,13 @@ const filtered = computed(() => {
           </div>
           <div class="conversation-preview">
             <BaseIcon v-if="conv.pinned" name="pin" :size="11" class="pinned-icon" />
-            <span v-if="conv.pinned" class="pinned-tag">置顶</span>
-            <span class="preview-text">{{ previewOf(conv) || "暂无消息" }}</span>
+            <span v-if="conv.pinned" class="pinned-tag">{{ $t("置顶") }}</span>
+            <span class="preview-text">{{ previewOf(conv) || $t("暂无消息") }}</span>
           </div>
         </div>
       </button>
       <div v-if="filtered.length === 0" class="empty-hint">
-        {{ keyword.trim() ? "没有找到相关会话" : "暂无会话，去通讯录找好友聊聊吧" }}
+        {{ keyword.trim() ? $t("没有找到相关会话") : $t("暂无会话，去通讯录找好友聊聊吧") }}
       </div>
     </div>
     <div class="pane-footer">

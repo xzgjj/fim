@@ -57,7 +57,7 @@ function onEnded(): void {
       type="button"
       class="voice-bubble"
       :disabled="failed || !url"
-      :aria-label="playing ? '暂停语音' : '播放语音'"
+      :aria-label="playing ? $t('暂停语音') : $t('播放语音')"
       data-testid="voice-play"
       @click="toggle"
     >
@@ -67,7 +67,7 @@ function onEnded(): void {
       </span>
       <span class="voice-duration" data-testid="voice-duration">{{ formatDuration(duration) }}</span>
     </button>
-    <span v-if="!played" class="voice-unread-dot" data-testid="voice-unread" aria-label="未播放" />
+    <span v-if="!played" class="voice-unread-dot" data-testid="voice-unread" :aria-label="$t('未播放')" />
     <audio
       v-if="url && !failed"
       ref="audio"
@@ -79,6 +79,6 @@ function onEnded(): void {
       @ended="onEnded"
       @error="handleMediaError"
     />
-    <span v-if="failed" class="media-failed" data-testid="voice-failed">语音加载失败</span>
+    <span v-if="failed" class="media-failed" data-testid="voice-failed">{{ $t("语音加载失败") }}</span>
   </div>
 </template>

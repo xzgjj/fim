@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 
 import { resolveGroupAvatarUrl } from "@/avatar/groupAvatarCache";
+import { t } from "@/i18n/locales";
 
 const props = withDefaults(
   defineProps<{
@@ -39,7 +40,7 @@ watch(
 
 const initials = computed(() => {
   const label = (props.name || "").trim();
-  if (!label) return "群";
+  if (!label) return t("群");
   return Array.from(label).slice(0, 2).join("");
 });
 </script>

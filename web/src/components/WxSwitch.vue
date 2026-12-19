@@ -21,7 +21,7 @@ const emit = defineEmits<{ (e: "update:modelValue", value: boolean): void }>();
     class="wx-switch"
     role="switch"
     :aria-checked="modelValue"
-    :aria-label="ariaLabel"
+    :aria-label="ariaLabel ? $t(ariaLabel) : undefined"
     :disabled="disabled"
     @click="emit('update:modelValue', !modelValue)"
   />

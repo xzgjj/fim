@@ -248,3 +248,47 @@ test("输入区视频按钮直接发起通话，不再弹出本地文件选择",
     await close();
   }
 });
+
+test("设置语言切换：默认中文、英文全局即时生效并跨刷新持久化", async ({ browser }) => {
+  const { alice, close } = await createLoggedPages(browser);
+  try {
+    await alice.getByTestId("open-settings").click();
+    await alice.getByTestId("settings-nav-general").click();
+    const select = alice.getByTestId("settings-language-select");
+    await expect(select).toHaveValue("zh-CN");
+    await expect(select.locator("option")).toHaveText(["简体中文", "English"]);
+    await expect(alice.getByTestId("settings-nav")).toContainText("通用设置");
+    await expect(alice.locator("html")).toHaveAttribute("lang", /^zh-CN$/);
+
+    await select.selectOption("en-US");
+    await expect(alice.locator("html")).toHaveAttribute("lang", "en-US");
+    await expect(alice.getByTestId("settings-nav")).toContainText("Account settings");
+    await expect(alice.getByTestId("settings-nav")).toContainText("General");
+    await expect(alice.getByTestId("settings-content")).toContainText("Interface zoom");
+    await expect(alice.getByTestId("settings-nav-general")).toContainText("General");
+    expect(await alice.evaluate(() => localStorage.getItem("fim.locale.v1"))).toBe("en-US");
+
+    await alice.getByTestId("settings-close").click();
+    await expect(alice.getByTestId("conversation-search")).toHaveAttribute("placeholder", "Search");
+    await expect(alice.getByTestId("nav-chat")).toHaveAttribute("aria-label", "Chats");
+    await expect(alice.getByTestId("open-settings")).toHaveAttribute("aria-label", "Settings");
+
+    await alice.reload();
+    await expect(alice.getByTestId("chat-view")).toBeVisible();
+    await expect(alice.getByTestId("conversation-search")).toHaveAttribute("placeholder", "Search");
+    await expect(alice.getByTestId("connection-label")).toHaveText("Connected");
+    await expect(alice.locator("html")).toHaveAttribute("lang", "en-US");
+
+    await alice.getByTestId("open-settings").click();
+    await alice.getByTestId("settings-nav-general").click();
+    const persisted = alice.getByTestId("settings-language-select");
+    await expect(persisted).toHaveValue("en-US");
+    await persisted.selectOption("zh-CN");
+    await expect(alice.getByTestId("settings-nav")).toContainText("通用设置");
+    await expect(alice.locator("html")).toHaveAttribute("lang", "zh-CN");
+    await alice.getByTestId("settings-close").click();
+    await expect(alice.getByTestId("conversation-search")).toHaveAttribute("placeholder", "搜索");
+  } finally {
+    await close();
+  }
+});

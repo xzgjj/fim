@@ -7,6 +7,7 @@ import { getRealtimeClient, hasRealtimeClient } from "@/realtime/instance";
 import { useAuthStore } from "@/stores/auth";
 import { useConnectionStore } from "@/stores/connection";
 import { clearAvatarCache } from "@/avatar/avatarCache";
+import { t } from "@/i18n/locales";
 import { errorCodeOf, errorMessage } from "@/utils/error";
 import { forgetLogin, readSavedLogins, rememberLogin, type SavedLogin } from "@/utils/loginMemory";
 
@@ -50,8 +51,8 @@ function removeSaved(event: Event, login: SavedLogin): void {
 }
 
 const notice = computed(() => {
-  if (connection.state === "kicked") return connection.kickedMessage || "你已被强制下线";
-  if (connection.authLost) return "登录已失效，请重新登录";
+  if (connection.state === "kicked") return connection.kickedMessage || t("你已被强制下线");
+  if (connection.authLost) return t("登录已失效，请重新登录");
   return "";
 });
 
@@ -76,29 +77,29 @@ async function submit(): Promise<void> {
   error.value = "";
   const acc = account.value.trim();
   if (!acc || !password.value) {
-    error.value = "请输入账号和密码";
+    error.value = t("请输入账号和密码");
     return;
   }
   if (mode.value === "register") {
     if (acc.length < 6 || acc.length > 32 || !/^[A-Za-z0-9_.%@-]+$/.test(acc)) {
-      error.value = "账号需为 6-32 位字母、数字或 _ . % @ -";
+      error.value = t("账号需为 6-32 位字母、数字或 _ . % @ -");
       return;
     }
     const nick = nickname.value.trim();
     if (!nick) {
-      error.value = "请输入昵称";
+      error.value = t("请输入昵称");
       return;
     }
     if (nick.length > 20) {
-      error.value = "昵称不能超过 20 个字符";
+      error.value = t("昵称不能超过 20 个字符");
       return;
     }
     if (password.value.length < 8) {
-      error.value = "密码至少需要 8 位";
+      error.value = t("密码至少需要 8 位");
       return;
     }
     if (password.value !== confirmPassword.value) {
-      error.value = "两次输入的密码不一致";
+      error.value = t("两次输入的密码不一致");
       return;
     }
   }
@@ -131,11 +132,11 @@ async function submit(): Promise<void> {
           <BaseIcon name="chat" :size="34" />
         </div>
         <h1>FIM</h1>
-        <p>简单、干净、即时可达的沟通工具</p>
+        <p>{{ $t("简单、干净、即时可达的沟通工具") }}</p>
         <ul class="brand-points">
-          <li><span class="brand-dot" />即时消息与富媒体传输</li>
-          <li><span class="brand-dot" />好友、群聊与个人资料</li>
-          <li><span class="brand-dot" />语音与视频通话</li>
+          <li><span class="brand-dot" />{{ $t("即时消息与富媒体传输") }}</li>
+          <li><span class="brand-dot" />{{ $t("好友、群聊与个人资料") }}</li>
+          <li><span class="brand-dot" />{{ $t("语音与视频通话") }}</li>
         </ul>
       </aside>
       <section class="login-card">
@@ -148,7 +149,7 @@ async function submit(): Promise<void> {
             data-testid="auth-tab-login"
             @click="switchMode('login')"
           >
-            登录
+            {{ $t("登录") }}
           </button>
           <button
             type="button"
@@ -158,15 +159,15 @@ async function submit(): Promise<void> {
             data-testid="auth-tab-register"
             @click="switchMode('register')"
           >
-            注册账号
+            {{ $t("注册账号") }}
           </button>
         </div>
         <p class="login-subtitle">
-          {{ mode === "login" ? "欢迎回来，请登录你的账号" : "创建账号后即可添加好友并开始聊天" }}
+          {{ mode === "login" ? $t("欢迎回来，请登录你的账号") : $t("创建账号后即可添加好友并开始聊天") }}
         </p>
         <div v-if="notice" class="login-notice" data-testid="login-notice">{{ notice }}</div>
         <div v-if="savedLogins.length > 0 && mode === 'login'" class="saved-logins" data-testid="saved-logins">
-          <span class="saved-logins-title">已记住的账号</span>
+          <span class="saved-logins-title">{{ $t("已记住的账号") }}</span>
           <div class="saved-logins-list">
             <div
               v-for="login in savedLogins"
@@ -184,7 +185,7 @@ async function submit(): Promise<void> {
                 type="button"
                 class="saved-login-forget"
                 :data-testid="`forget-login-${login.account}`"
-                aria-label="移除已记住的账号"
+                :aria-label="$t('移除已记住的账号')"
                 @click="removeSaved($event, login)"
               >
                 ×
@@ -194,44 +195,44 @@ async function submit(): Promise<void> {
         </div>
         <form class="login-form" @submit.prevent="submit">
           <label class="login-field">
-            <span>账号</span>
+            <span>{{ $t("账号") }}</span>
             <input
               v-model="account"
               autocomplete="username"
-              placeholder="请输入账号"
+              :placeholder="$t('请输入账号')"
               data-testid="login-account"
               maxlength="32"
             />
           </label>
           <label v-if="mode === 'register'" class="login-field">
-            <span>昵称</span>
+            <span>{{ $t("昵称") }}</span>
             <input
               v-model="nickname"
               autocomplete="nickname"
-              placeholder="请输入昵称"
+              :placeholder="$t('请输入昵称')"
               data-testid="register-nickname"
               maxlength="20"
             />
           </label>
           <label class="login-field">
-            <span>密码</span>
+            <span>{{ $t("密码") }}</span>
             <input
               v-model="password"
               autocomplete="current-password"
               type="password"
-              placeholder="请输入密码"
+              :placeholder="$t('请输入密码')"
               data-testid="login-password"
               maxlength="64"
               @keyup.enter="submit"
             />
           </label>
           <label v-if="mode === 'register'" class="login-field">
-            <span>确认密码</span>
+            <span>{{ $t("确认密码") }}</span>
             <input
               v-model="confirmPassword"
               autocomplete="new-password"
               type="password"
-              placeholder="请再次输入密码"
+              :placeholder="$t('请再次输入密码')"
               data-testid="register-confirm"
               maxlength="64"
               @keyup.enter="submit"
@@ -239,7 +240,7 @@ async function submit(): Promise<void> {
           </label>
           <label v-if="mode === 'login'" class="remember-login">
             <input v-model="remember" type="checkbox" data-testid="login-remember" />
-            <span>记住账号和密码，下次自动填入</span>
+            <span>{{ $t("记住账号和密码，下次自动填入") }}</span>
           </label>
           <button
             type="submit"
@@ -247,18 +248,18 @@ async function submit(): Promise<void> {
             :disabled="submitting"
             data-testid="login-submit"
           >
-            {{ submitting ? "请稍候…" : mode === "login" ? "登录" : "注册并登录" }}
+            {{ submitting ? $t("请稍候…") : mode === "login" ? $t("登录") : $t("注册并登录") }}
           </button>
         </form>
         <div class="login-error" data-testid="login-error">{{ error }}</div>
         <div class="login-switch">
           <template v-if="mode === 'login'">
-            还没有账号？
-            <button type="button" data-testid="switch-to-register" @click="switchMode('register')">立即注册</button>
+            {{ $t("还没有账号？") }}
+            <button type="button" data-testid="switch-to-register" @click="switchMode('register')">{{ $t("立即注册") }}</button>
           </template>
           <template v-else>
-            已有账号？
-            <button type="button" data-testid="switch-to-login" @click="switchMode('login')">返回登录</button>
+            {{ $t("已有账号？") }}
+            <button type="button" data-testid="switch-to-login" @click="switchMode('login')">{{ $t("返回登录") }}</button>
           </template>
         </div>
       </section>

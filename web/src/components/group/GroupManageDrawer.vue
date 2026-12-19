@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "@/i18n/locales";
 import {
   ElButton,
   ElDialog,
@@ -116,16 +117,16 @@ async function saveGroupInfo(): Promise<void> {
   if (!id) return;
   const name = editName.value.trim();
   if (!name) {
-    ElMessage.error("群名称不能为空");
+    ElMessage.error(t("群名称不能为空"));
     return;
   }
   if (name.length > runtime.group.nameMaxLen) {
-    ElMessage.error(`群名称不能超过 ${runtime.group.nameMaxLen} 个字符`);
+    ElMessage.error(t("群名称不能超过 {max} 个字符", { max: runtime.group.nameMaxLen }));
     return;
   }
   try {
     await groupStore.updateGroup(id, { name });
-    ElMessage.success("群资料已更新");
+    ElMessage.success(t("群资料已更新"));
   } catch (err) {
     reportError(err);
   }
@@ -136,7 +137,7 @@ async function toggleMuteAll(enabled: boolean): Promise<void> {
   if (!id) return;
   try {
     await groupStore.setMuteAll(id, enabled);
-    ElMessage.success(enabled ? "已开启全员禁言" : "已关闭全员禁言");
+    ElMessage.success(t(enabled ? "已开启全员禁言" : "已关闭全员禁言"));
   } catch (err) {
     reportError(err);
   }
@@ -155,18 +156,18 @@ async function confirmInvite(): Promise<void> {
   if (!id) return;
   const ids = inviteUserIds.value;
   if (ids.length === 0) {
-    ElMessage.error("请选择要邀请的好友");
+    ElMessage.error(t("请选择要邀请的好友"));
     return;
   }
   const total = (group.value?.memberCount ?? 0) + ids.length;
   if (total > runtime.group.maxMember) {
-    ElMessage.error(`群成员不能超过 ${runtime.group.maxMember} 人`);
+    ElMessage.error(t("群成员不能超过 {max} 人", { max: runtime.group.maxMember }));
     return;
   }
   try {
     const added = await groupStore.inviteMembers(id, ids);
     inviteVisible.value = false;
-    ElMessage.success(`已邀请 ${added} 位成员`);
+    ElMessage.success(t("已邀请 {count} 位成员", { count: added }));
   } catch (err) {
     reportError(err);
   }
@@ -175,7 +176,7 @@ async function confirmInvite(): Promise<void> {
 async function handleJoin(requestId: number, action: "accept" | "reject"): Promise<void> {
   try {
     await groupStore.handleJoinRequest(requestId, action);
-    ElMessage.success(action === "accept" ? "已同意入群申请" : "已拒绝入群申请");
+    ElMessage.success(t(action === "accept" ? "已同意入群申请" : "已拒绝入群申请"));
   } catch (err) {
     reportError(err);
   }
@@ -185,17 +186,17 @@ async function leaveGroup(): Promise<void> {
   const id = props.groupId;
   if (!id) return;
   if (isOwner.value) {
-    ElMessage.warning("群主不能退出群聊，请先解散群聊");
+    ElMessage.warning(t("群主不能退出群聊，请先解散群聊"));
     return;
   }
   try {
-    await ElMessageBox.confirm("确定退出该群聊？", "退出群聊", { type: "warning" });
+    await ElMessageBox.confirm(t("确定退出该群聊？"), t("退出群聊"), { type: "warning" });
   } catch {
     return;
   }
   try {
     await groupStore.leaveGroup(id);
-    ElMessage.success("已退出群聊");
+    ElMessage.success(t("已退出群聊"));
     visible.value = false;
     emit("left");
   } catch (err) {
@@ -207,13 +208,13 @@ async function disbandGroup(): Promise<void> {
   const id = props.groupId;
   if (!id) return;
   try {
-    await ElMessageBox.confirm("解散后群聊将不可恢复，确定解散？", "解散群聊", { type: "warning" });
+    await ElMessageBox.confirm(t("解散后群聊将不可恢复，确定解散？"), t("解散群聊"), { type: "warning" });
   } catch {
     return;
   }
   try {
     await groupStore.disbandGroup(id);
-    ElMessage.success("群聊已解散");
+    ElMessage.success(t("群聊已解散"));
     visible.value = false;
     emit("left");
   } catch (err) {
@@ -223,40 +224,40 @@ async function disbandGroup(): Promise<void> {
 </script>
 
 <template>
-  <ElDrawer v-model="visible" title="群管理" size="480px" data-testid="group-manage-drawer">
+  <ElDrawer v-model="visible" :title="$t('群管理')" size="480px" data-testid="group-manage-drawer">
     <div v-if="group" class="group-drawer">
       <div class="group-drawer-head">
         <strong data-testid="drawer-group-name">{{ group.name }}</strong>
-        <span class="group-no">群号 {{ group.groupNo }}</span>
-        <ElTag v-if="group.status === 1" type="info" size="small">已解散</ElTag>
-        <ElTag v-else-if="group.status === 2" type="danger" size="small">已封禁</ElTag>
+        <span class="group-no">{{ $t("群号") }} {{ group.groupNo }}</span>
+        <ElTag v-if="group.status === 1" type="info" size="small">{{ $t("已解散") }}</ElTag>
+        <ElTag v-else-if="group.status === 2" type="danger" size="small">{{ $t("已封禁") }}</ElTag>
       </div>
       <ElTabs v-model="activeTab">
-        <ElTabPane label="群资料" name="info">
+        <ElTabPane :label="$t('群资料')" name="info">
           <div class="drawer-section">
-            <div>我的角色：{{ group.myRole === GROUP_ROLE_OWNER ? "群主" : group.myRole === GROUP_ROLE_ADMIN ? "管理员" : "成员" }}</div>
-            <div>成员数：{{ group.memberCount }} / {{ group.maxMember }}</div>
-            <div v-if="group.muteUntil > 0">我的禁言截止：{{ new Date(group.muteUntil).toLocaleString() }}</div>
+            <div>{{ $t("我的角色：{role}", { role: group.myRole === GROUP_ROLE_OWNER ? $t("群主") : group.myRole === GROUP_ROLE_ADMIN ? $t("管理员") : $t("成员") }) }}</div>
+            <div>{{ $t("成员数：{count} / {max}", { count: group.memberCount, max: group.maxMember }) }}</div>
+            <div v-if="group.muteUntil > 0">{{ $t("我的禁言截止：{time}", { time: new Date(group.muteUntil).toLocaleString() }) }}</div>
             <div v-if="canManage" class="inline-form">
-              <ElInput v-model="editName" :maxlength="runtime.group.nameMaxLen" placeholder="群名称" data-testid="group-name-input" />
-              <ElButton type="primary" data-testid="save-group-info" @click="saveGroupInfo">保存</ElButton>
+              <ElInput v-model="editName" :maxlength="runtime.group.nameMaxLen" :placeholder="$t('群名称')" data-testid="group-name-input" />
+              <ElButton type="primary" data-testid="save-group-info" @click="saveGroupInfo">{{ $t("保存") }}</ElButton>
             </div>
             <div v-if="canManage" class="inline-form">
-              <span>全员禁言</span>
+              <span>{{ $t("全员禁言") }}</span>
               <ElSwitch :model-value="group.muteAll" data-testid="mute-all-switch" @change="(v: string | number | boolean) => toggleMuteAll(Boolean(v))" />
             </div>
-            <ElButton v-if="canManage" data-testid="open-invite" @click="openInvite">邀请成员</ElButton>
+            <ElButton v-if="canManage" data-testid="open-invite" @click="openInvite">{{ $t("邀请成员") }}</ElButton>
             <div class="danger-zone">
-              <ElButton v-if="!isOwner" type="warning" plain data-testid="leave-group" @click="leaveGroup">退出群聊</ElButton>
-              <ElButton v-else disabled data-testid="leave-group-owner">群主不能退群</ElButton>
-              <ElButton v-if="isOwner" type="danger" data-testid="disband-group" @click="disbandGroup">解散群聊</ElButton>
+              <ElButton v-if="!isOwner" type="warning" plain data-testid="leave-group" @click="leaveGroup">{{ $t("退出群聊") }}</ElButton>
+              <ElButton v-else disabled data-testid="leave-group-owner">{{ $t("群主不能退群") }}</ElButton>
+              <ElButton v-if="isOwner" type="danger" data-testid="disband-group" @click="disbandGroup">{{ $t("解散群聊") }}</ElButton>
             </div>
           </div>
         </ElTabPane>
-        <ElTabPane label="群成员" name="members">
+        <ElTabPane :label="$t('群成员')" name="members">
           <ElInput
             :model-value="memberKeyword"
-            placeholder="搜索成员"
+            :placeholder="$t('搜索成员')"
             clearable
             data-testid="member-search"
             @update:model-value="onMemberSearch"
@@ -269,25 +270,25 @@ async function disbandGroup(): Promise<void> {
               :me="meMember"
               @changed="void groupStore.fetchMembers(group!.groupId)"
             />
-            <div v-if="groupStore.members.length === 0" class="empty-hint">暂无成员</div>
+            <div v-if="groupStore.members.length === 0" class="empty-hint">{{ $t("暂无成员") }}</div>
           </div>
         </ElTabPane>
-        <ElTabPane v-if="canManage" label="群申请" name="requests">
+        <ElTabPane v-if="canManage" :label="$t('群申请')" name="requests">
           <div class="request-list" data-testid="join-request-list">
             <div v-for="req in pendingRequests" :key="req.requestId" class="request-item">
               <div class="request-main">
                 <strong>{{ req.nickname || req.account }}</strong>
-                <span>{{ req.message || "申请加入群聊" }}</span>
+                <span>{{ req.message || $t("申请加入群聊") }}</span>
               </div>
               <div class="request-actions">
-                <ElButton size="small" type="primary" data-testid="accept-join" @click="handleJoin(req.requestId, 'accept')">同意</ElButton>
-                <ElButton size="small" data-testid="reject-join" @click="handleJoin(req.requestId, 'reject')">拒绝</ElButton>
+                <ElButton size="small" type="primary" data-testid="accept-join" @click="handleJoin(req.requestId, 'accept')">{{ $t("同意") }}</ElButton>
+                <ElButton size="small" data-testid="reject-join" @click="handleJoin(req.requestId, 'reject')">{{ $t("拒绝") }}</ElButton>
               </div>
             </div>
-            <div v-if="pendingRequests.length === 0" class="empty-hint">暂无待处理申请</div>
+            <div v-if="pendingRequests.length === 0" class="empty-hint">{{ $t("暂无待处理申请") }}</div>
           </div>
         </ElTabPane>
-        <ElTabPane label="群公告" name="notices">
+        <ElTabPane :label="$t('群公告')" name="notices">
           <GroupNoticePanel
             :group-id="props.groupId ?? 0"
             :can-manage="canManage"
@@ -298,8 +299,8 @@ async function disbandGroup(): Promise<void> {
           />
         </ElTabPane>
       </ElTabs>
-      <ElDialog v-model="inviteVisible" title="邀请成员" width="360px">
-        <ElSelect v-model="inviteUserIds" multiple placeholder="选择好友" style="width: 100%" data-testid="invite-select">
+      <ElDialog v-model="inviteVisible" :title="$t('邀请成员')" width="360px">
+        <ElSelect v-model="inviteUserIds" multiple :placeholder="$t('选择好友')" style="width: 100%" data-testid="invite-select">
           <ElOption
             v-for="friend in contact.friends"
             :key="friend.userId"
@@ -308,8 +309,8 @@ async function disbandGroup(): Promise<void> {
           />
         </ElSelect>
         <template #footer>
-          <ElButton @click="inviteVisible = false">取消</ElButton>
-          <ElButton type="primary" data-testid="confirm-invite" @click="confirmInvite">邀请</ElButton>
+          <ElButton @click="inviteVisible = false">{{ $t("取消") }}</ElButton>
+          <ElButton type="primary" data-testid="confirm-invite" @click="confirmInvite">{{ $t("邀请") }}</ElButton>
         </template>
       </ElDialog>
     </div>

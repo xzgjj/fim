@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "@/i18n/locales";
 import {
   ElButton,
   ElDialog,
@@ -71,25 +72,25 @@ function reportError(err: unknown): void {
 }
 
 function roleLabel(role: number): string {
-  if (role === GROUP_ROLE_OWNER) return "群主";
-  if (role === GROUP_ROLE_ADMIN) return "管理员";
-  return "群成员";
+  if (role === GROUP_ROLE_OWNER) return t("群主");
+  if (role === GROUP_ROLE_ADMIN) return t("管理员");
+  return t("群成员");
 }
 
 function statusLabel(status: number): string {
-  if (status === GROUP_STATUS_DISBANDED) return "已解散";
+  if (status === GROUP_STATUS_DISBANDED) return t("已解散");
   if (status === GROUP_STATUS_ACTIVE) return "";
-  return "已封禁";
+  return t("已封禁");
 }
 
 async function enterGroup(group: GroupDTO): Promise<void> {
   if (group.status !== GROUP_STATUS_ACTIVE) {
-    ElMessage.warning(group.status === GROUP_STATUS_DISBANDED ? "群已解散，无法进入" : "群已被封禁，无法进入");
+    ElMessage.warning(t(group.status === GROUP_STATUS_DISBANDED ? "群已解散，无法进入" : "群已被封禁，无法进入"));
     return;
   }
   const convId = group.conversationId;
   if (!convId) {
-    ElMessage.warning("群会话尚未就绪");
+    ElMessage.warning(t("群会话尚未就绪"));
     return;
   }
   try {
@@ -130,22 +131,22 @@ async function openCreateDialog(): Promise<void> {
 async function confirmCreate(): Promise<void> {
   const name = createName.value.trim();
   if (!name) {
-    ElMessage.error("群名称不能为空");
+    ElMessage.error(t("群名称不能为空"));
     return;
   }
   if (name.length > runtime.group.nameMaxLen) {
-    ElMessage.error(`群名称不能超过 ${runtime.group.nameMaxLen} 个字符`);
+    ElMessage.error(t("群名称不能超过 {max} 个字符", { max: runtime.group.nameMaxLen }));
     return;
   }
   const total = 1 + createMemberIds.value.length;
   if (total > runtime.group.maxMember) {
-    ElMessage.error(`群成员不能超过 ${runtime.group.maxMember} 人`);
+    ElMessage.error(t("群成员不能超过 {max} 人", { max: runtime.group.maxMember }));
     return;
   }
   try {
     const created = await groupStore.createGroup(name, createMemberIds.value);
     createVisible.value = false;
-    ElMessage.success("群聊创建成功");
+    ElMessage.success(t("群聊创建成功"));
     if (created) await enterGroup(created);
   } catch (err) {
     reportError(err);
@@ -164,7 +165,7 @@ async function confirmJoin(): Promise<void> {
   try {
     await groupStore.applyJoin(target.groupId, joinMessage.value.trim());
     joinVisible.value = false;
-    ElMessage.success("申请已发送，等待审批");
+    ElMessage.success(t("申请已发送，等待审批"));
   } catch (err) {
     reportError(err);
   }
@@ -185,7 +186,7 @@ watch(
   (groupId) => {
     if (groupId !== null && manageGroupId.value === groupId) {
       manageVisible.value = false;
-      ElMessage.warning("群已解散");
+      ElMessage.warning(t("群已解散"));
     }
   }
 );
@@ -214,10 +215,10 @@ onMounted(() => {
       <AppNav />
       <section class="social-panel">
         <div class="panel-header">
-          <strong>群聊</strong>
+          <strong>{{ $t("群聊") }}</strong>
           <button type="button" class="primary-button compact" data-testid="create-group" @click="openCreateDialog">
             <BaseIcon name="plus" :size="15" />
-            发起群聊
+            {{ $t("发起群聊") }}
           </button>
         </div>
         <div v-if="pageError" class="login-error" data-testid="groups-error">{{ pageError }}</div>
@@ -226,7 +227,7 @@ onMounted(() => {
             <BaseIcon name="search" :size="15" />
             <ElInput
               :model-value="searchKeyword"
-              placeholder="搜索群名称/群号"
+              :placeholder="$t('搜索群名称/群号')"
               clearable
               data-testid="group-search-input"
               @update:model-value="onGroupSearchInput"
@@ -238,27 +239,27 @@ onMounted(() => {
                 <UserAvatar :group="true" :name="group.name" :size="40" />
                 <div class="friend-text">
                   <strong>{{ group.name }}</strong>
-                  <div class="sub-text">群号 {{ group.groupNo }} · {{ group.memberCount }} 人</div>
+                  <div class="sub-text">{{ $t("群号 {no} · {count} 人", { no: group.groupNo, count: group.memberCount }) }}</div>
                 </div>
               </div>
               <button
                 type="button"
                 class="row-action-button"
-                title="申请加入"
-                aria-label="申请加入"
+                :title="$t('申请加入')"
+                :aria-label="$t('申请加入')"
                 data-testid="apply-join-group"
                 @click="openJoinDialog(group)"
               >
                 <BaseIcon name="plus" :size="17" />
               </button>
             </div>
-            <div v-if="searchResults.length === 0" class="empty-hint">未找到群组</div>
+            <div v-if="searchResults.length === 0" class="empty-hint">{{ $t("未找到群组") }}</div>
           </div>
         </div>
 
         <ElTabs v-model="activeTab" class="social-tabs group-tabs">
-          <ElTabPane label="我创建的群" name="created" />
-          <ElTabPane label="我加入的群" name="joined" />
+          <ElTabPane :label="$t('我创建的群')" name="created" />
+          <ElTabPane :label="$t('我加入的群')" name="joined" />
         </ElTabs>
         <div class="social-section group-list">
           <div
@@ -273,11 +274,11 @@ onMounted(() => {
               <UserAvatar :group="true" :name="group.name" :size="40" />
               <div class="friend-text">
                 <strong>{{ group.name }}</strong>
-                <div class="sub-text">群号 {{ group.groupNo }} · {{ group.memberCount }}/{{ group.maxMember }} 人</div>
+                <div class="sub-text">{{ $t("群号 {no} · {count}/{max} 人", { no: group.groupNo, count: group.memberCount, max: group.maxMember }) }}</div>
                 <div class="group-tags">
                   <ElTag size="small" effect="plain">{{ roleLabel(group.myRole) }}</ElTag>
                   <ElTag v-if="group.status !== GROUP_STATUS_ACTIVE" type="danger" size="small">{{ statusLabel(group.status) }}</ElTag>
-                  <ElTag v-if="group.muteAll" type="info" size="small">全员禁言</ElTag>
+                  <ElTag v-if="group.muteAll" type="info" size="small">{{ $t("全员禁言") }}</ElTag>
                 </div>
               </div>
             </div>
@@ -285,8 +286,8 @@ onMounted(() => {
               <button
                 type="button"
                 class="row-action-button"
-                title="进入群聊"
-                aria-label="进入群聊"
+                :title="$t('进入群聊')"
+                :aria-label="$t('进入群聊')"
                 :disabled="group.status !== GROUP_STATUS_ACTIVE"
                 data-testid="enter-group"
                 @click="enterGroup(group)"
@@ -296,8 +297,8 @@ onMounted(() => {
               <button
                 type="button"
                 class="row-action-button"
-                title="管理群聊"
-                aria-label="管理群聊"
+                :title="$t('管理群聊')"
+                :aria-label="$t('管理群聊')"
                 data-testid="manage-group"
                 @click="openManage(group)"
               >
@@ -306,7 +307,7 @@ onMounted(() => {
             </div>
           </div>
           <div v-if="currentList.length === 0" class="empty-hint">
-            {{ activeTab === "created" ? "还没有创建的群聊" : "还没有加入的群聊" }}
+            {{ activeTab === "created" ? $t("还没有创建的群聊") : $t("还没有加入的群聊") }}
           </div>
         </div>
       </section>
@@ -316,8 +317,8 @@ onMounted(() => {
           <div class="contact-card group-card">
             <UserAvatar :group="true" :name="selectedGroup.name" :size="84" />
             <h2>{{ selectedGroup.name }}</h2>
-            <div class="contact-account">群号：{{ selectedGroup.groupNo }}</div>
-            <div class="contact-meta">{{ selectedGroup.memberCount }} / {{ selectedGroup.maxMember }} 人 · {{ roleLabel(selectedGroup.myRole) }}</div>
+            <div class="contact-account">{{ $t("群号") }}：{{ selectedGroup.groupNo }}</div>
+            <div class="contact-meta">{{ $t("成员数：{count} / {max}", { count: selectedGroup.memberCount, max: selectedGroup.maxMember }) }} · {{ roleLabel(selectedGroup.myRole) }}</div>
             <div class="contact-card-actions">
               <button
                 type="button"
@@ -327,28 +328,28 @@ onMounted(() => {
                 @click="enterGroup(selectedGroup)"
               >
                 <BaseIcon name="chat" :size="16" />
-                进入群聊
+                {{ $t("进入群聊") }}
               </button>
-              <button type="button" class="ghost-button" @click="openManage(selectedGroup)">群管理</button>
+              <button type="button" class="ghost-button" @click="openManage(selectedGroup)">{{ $t("群管理") }}</button>
             </div>
           </div>
         </template>
         <div v-else class="empty-detail">
           <BaseIcon name="groups" :size="42" />
-          <strong>选择群聊查看详情</strong>
-          <span>创建群聊、搜索加入或管理已有群组</span>
+          <strong>{{ $t("选择群聊查看详情") }}</strong>
+          <span>{{ $t("创建群聊、搜索加入或管理已有群组") }}</span>
         </div>
       </main>
     </div>
 
-    <ElDialog v-model="createVisible" title="发起群聊" width="440px">
+    <ElDialog v-model="createVisible" :title="$t('发起群聊')" width="440px">
       <div class="form-row">
-        <label>群名称</label>
-        <ElInput v-model="createName" :maxlength="runtime.group.nameMaxLen" placeholder="输入群名称" data-testid="create-group-name" />
+        <label>{{ $t("群名称") }}</label>
+        <ElInput v-model="createName" :maxlength="runtime.group.nameMaxLen" :placeholder="$t('输入群名称')" data-testid="create-group-name" />
       </div>
       <div class="form-row">
-        <label>选择成员（{{ createMemberIds.length }}/{{ runtime.group.maxMember - 1 }}）</label>
-        <ElSelect v-model="createMemberIds" multiple placeholder="从好友中选择" style="width: 100%" data-testid="create-group-members">
+        <label>{{ $t("选择成员（{count}/{max}）", { count: createMemberIds.length, max: runtime.group.maxMember - 1 }) }}</label>
+        <ElSelect v-model="createMemberIds" multiple :placeholder="$t('从好友中选择')" style="width: 100%" data-testid="create-group-members">
           <ElOption
             v-for="friend in availableFriends"
             :key="friend.userId"
@@ -358,17 +359,17 @@ onMounted(() => {
         </ElSelect>
       </div>
       <template #footer>
-        <ElButton @click="createVisible = false">取消</ElButton>
-        <ElButton type="primary" data-testid="confirm-create-group" @click="confirmCreate">创建</ElButton>
+        <ElButton @click="createVisible = false">{{ $t("取消") }}</ElButton>
+        <ElButton type="primary" data-testid="confirm-create-group" @click="confirmCreate">{{ $t("创建") }}</ElButton>
       </template>
     </ElDialog>
 
-    <ElDialog v-model="joinVisible" title="申请加入群聊" width="360px">
-      <div class="sub-text">群：{{ joinTarget?.name }}</div>
-      <ElInput v-model="joinMessage" :maxlength="255" placeholder="附言（可选）" data-testid="join-message-input" />
+    <ElDialog v-model="joinVisible" :title="$t('申请加入群聊')" width="360px">
+      <div class="sub-text">{{ $t("群") }}：{{ joinTarget?.name }}</div>
+      <ElInput v-model="joinMessage" :maxlength="255" :placeholder="$t('附言（可选）')" data-testid="join-message-input" />
       <template #footer>
-        <ElButton @click="joinVisible = false">取消</ElButton>
-        <ElButton type="primary" data-testid="confirm-join-group" @click="confirmJoin">发送申请</ElButton>
+        <ElButton @click="joinVisible = false">{{ $t("取消") }}</ElButton>
+        <ElButton type="primary" data-testid="confirm-join-group" @click="confirmJoin">{{ $t("发送申请") }}</ElButton>
       </template>
     </ElDialog>
 

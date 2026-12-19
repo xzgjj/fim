@@ -10,6 +10,7 @@ import UserAvatar from "@/components/UserAvatar.vue";
 import WxSwitch from "@/components/WxSwitch.vue";
 import { setUiScaleMode } from "@/composables/uiScale";
 import { runtime } from "@/config/runtime";
+import { useI18n } from "@/i18n";
 import { ensureSaveDirectory, FileManagerError, openSaveDirectory, pickSaveDirectory } from "@/media/fileStorage";
 import { getRealtimeClient, hasRealtimeClient } from "@/realtime/instance";
 import { useAuthStore } from "@/stores/auth";
@@ -33,18 +34,23 @@ const contact = useContactStore();
 const groupStore = useGroupStore();
 const connection = useConnectionStore();
 const router = useRouter();
+const { locale, localeOptions, setLocale, t } = useI18n();
 
 type SectionKey = "account" | "notify" | "general" | "files" | "backup" | "storage" | "message";
 
-const sections: Array<{ key: SectionKey; label: string; icon: string }> = [
-  { key: "account", label: "账号设置", icon: "user" },
-  { key: "notify", label: "消息通知", icon: "bell" },
-  { key: "general", label: "通用设置", icon: "monitor" },
-  { key: "files", label: "文件管理", icon: "folder" },
-  { key: "backup", label: "备份与恢复", icon: "backup" },
-  { key: "storage", label: "存储空间", icon: "database" },
-  { key: "message", label: "消息设置", icon: "message" }
-];
+const sections = computed<Array<{ key: SectionKey; label: string; icon: string }>>(() => [
+  { key: "account", label: t("账号设置"), icon: "user" },
+  { key: "notify", label: t("消息通知"), icon: "bell" },
+  { key: "general", label: t("通用设置"), icon: "monitor" },
+  { key: "files", label: t("文件管理"), icon: "folder" },
+  { key: "backup", label: t("备份与恢复"), icon: "backup" },
+  { key: "storage", label: t("存储空间"), icon: "database" },
+  { key: "message", label: t("消息设置"), icon: "message" }
+]);
+
+function onLocaleChange(event: Event): void {
+  setLocale((event.target as HTMLSelectElement).value);
+}
 
 const active = ref<SectionKey>("account");
 const sessions = ref<SessionDTO[]>([]);
@@ -57,11 +63,11 @@ const visible = computed({
 });
 
 const me = computed(() => auth.user);
-const displayName = computed(() => me.value?.nickname || me.value?.account || "我");
+const displayName = computed(() => me.value?.nickname || me.value?.account || t("我"));
 const mutedConversations = computed(() =>
   conversation.list.filter((conv) => prefs.isMuted(conv.id))
 );
-const savePathLabel = computed(() => prefs.prefs.files.savePath || "浏览器默认下载目录");
+const savePathLabel = computed(() => prefs.prefs.files.savePath || t("浏览器默认下载目录"));
 const autoDownloadLimitMb = computed(() => Math.round(runtime.file.autoDownloadMaxSize / 1024 / 1024));
 
 watch(visible, (open) => {
@@ -89,9 +95,9 @@ async function changeSavePath(): Promise<void> {
     const name = await pickSaveDirectory();
     if (!name) return;
     prefs.setFiles({ savePath: name });
-    ElMessage.success(`默认保存位置已设置为「${name}」`);
+    ElMessage.success(t("默认保存位置已设置为「{name}」", { name }));
   } catch (err) {
-    ElMessage.warning(err instanceof FileManagerError ? err.message : "选择保存文件夹失败，请重试");
+    ElMessage.warning(err instanceof FileManagerError ? t(err.message) : t("选择保存文件夹失败，请重试"));
   }
 }
 
@@ -99,12 +105,12 @@ async function openSaveFolder(): Promise<void> {
   try {
     const name = await openSaveDirectory();
     if (!name) {
-      ElMessage.warning("请先点击「更改」选择并授权保存文件夹");
+      ElMessage.warning(t("请先点击「更改」选择并授权保存文件夹"));
       return;
     }
-    ElMessage.success(`当前保存文件夹：${name}`);
+    ElMessage.success(t("当前保存文件夹：{name}", { name }));
   } catch (err) {
-    ElMessage.warning(err instanceof FileManagerError ? err.message : "无法打开保存文件夹，请重新授权");
+    ElMessage.warning(err instanceof FileManagerError ? t(err.message) : t("无法打开保存文件夹，请重新授权"));
   }
 }
 
@@ -131,7 +137,7 @@ function formatTime(ms: number): string {
 
 async function kickSession(session: SessionDTO): Promise<void> {
   try {
-    await ElMessageBox.confirm(`确定退出「${session.deviceName || session.deviceId}」的登录？`, "退出登录", {
+    await ElMessageBox.confirm(t("确定退出「{name}」的登录？", { name: session.deviceName || session.deviceId }), t("退出登录"), {
       type: "warning"
     });
   } catch {
@@ -140,7 +146,7 @@ async function kickSession(session: SessionDTO): Promise<void> {
   try {
     await authApi.kickSession(session.deviceId);
     sessions.value = sessions.value.filter((item) => item.deviceId !== session.deviceId);
-    ElMessage.success("已退出该设备");
+    ElMessage.success(t("已退出该设备"));
   } catch (err) {
     ElMessage.error(errorMessage(-1, err instanceof Error ? err.message : ""));
   }
@@ -157,7 +163,7 @@ function reloadPage(): void {
 function switchAccount(userId: number): void {
   if (userId === auth.userId) return;
   if (!auth.switchAccount(userId)) {
-    ElMessage.error("该账号登录状态已失效，请重新登录");
+    ElMessage.error(t("该账号登录状态已失效，请重新登录"));
     return;
   }
   if (hasRealtimeClient()) getRealtimeClient().disconnect();
@@ -176,7 +182,7 @@ function resetDomainState(): void {
 
 async function logout(): Promise<void> {
   try {
-    await ElMessageBox.confirm("退出当前账号？", "退出登录", { type: "warning" });
+    await ElMessageBox.confirm(t("退出当前账号？"), t("退出登录"), { type: "warning" });
   } catch {
     return;
   }
@@ -209,12 +215,12 @@ async function toggleDesktopNotify(next: boolean): Promise<void> {
   }
   const notification = globalThis.Notification;
   if (!notification || typeof notification.requestPermission !== "function") {
-    ElMessage.warning("当前环境不支持桌面通知");
+    ElMessage.warning(t("当前环境不支持桌面通知"));
     return;
   }
   const permission = await notification.requestPermission();
   if (permission !== "granted") {
-    ElMessage.warning("浏览器未授权通知，请在地址栏权限中开启");
+    ElMessage.warning(t("浏览器未授权通知，请在地址栏权限中开启"));
     return;
   }
   prefs.setNotify({ desktop: true });
@@ -227,7 +233,7 @@ function goFiles(): void {
 
 function clearAvatar(): void {
   clearAvatarCache();
-  ElMessage.success("头像缓存已清理，重新打开资料会自动刷新");
+  ElMessage.success(t("头像缓存已清理，重新打开资料会自动刷新"));
 }
 
 function cacheBytes(): { prefs: number; accounts: number; other: number; total: number } {
@@ -265,9 +271,9 @@ const storageSegments = computed(() => {
   const stats = storageStats.value;
   const total = Math.max(1, stats.total);
   return [
-    { key: "prefs", label: "本机偏好", color: "#07c160", size: stats.prefs, ratio: (stats.prefs / total) * 100 },
-    { key: "accounts", label: "账号信息", color: "#4a7dff", size: stats.accounts, ratio: (stats.accounts / total) * 100 },
-    { key: "other", label: "其他缓存", color: "#f0b429", size: stats.other, ratio: (stats.other / total) * 100 }
+    { key: "prefs", label: t("本机偏好"), color: "#07c160", size: stats.prefs, ratio: (stats.prefs / total) * 100 },
+    { key: "accounts", label: t("账号信息"), color: "#4a7dff", size: stats.accounts, ratio: (stats.accounts / total) * 100 },
+    { key: "other", label: t("其他缓存"), color: "#f0b429", size: stats.other, ratio: (stats.other / total) * 100 }
   ];
 });
 
@@ -277,7 +283,7 @@ const localMessageCount = computed(() =>
 
 async function clearLocalCache(): Promise<void> {
   try {
-    await ElMessageBox.confirm("清理后本机偏好会恢复默认，账号登录状态保留。继续？", "清理本机缓存", {
+    await ElMessageBox.confirm(t("清理后本机偏好会恢复默认，账号登录状态保留。继续？"), t("清理本机缓存"), {
       type: "warning"
     });
   } catch {
@@ -292,7 +298,7 @@ async function clearLocalCache(): Promise<void> {
   prefs.persist();
   setUiScaleMode(prefs.prefs.uiScale);
   clearAvatarCache();
-  ElMessage.success("本机缓存已清理");
+  ElMessage.success(t("本机缓存已清理"));
 }
 
 function exportSettings(): void {
@@ -308,7 +314,7 @@ function exportSettings(): void {
   link.download = `fim-settings-${auth.userId || "guest"}.json`;
   link.click();
   URL.revokeObjectURL(url);
-  ElMessage.success("本机设置已导出");
+  ElMessage.success(t("本机设置已导出"));
 }
 
 async function onImportChange(event: Event): Promise<void> {
@@ -322,9 +328,9 @@ async function onImportChange(event: Event): Promise<void> {
     prefs.prefs = parsed;
     prefs.persist();
     setUiScaleMode(parsed.uiScale);
-    ElMessage.success("设置已恢复");
+    ElMessage.success(t("设置已恢复"));
   } catch {
-    ElMessage.error("文件格式不正确，无法恢复");
+    ElMessage.error(t("文件格式不正确，无法恢复"));
   }
 }
 
@@ -334,7 +340,7 @@ function unmute(conversationId: number): void {
 
 function titleOf(conversationId: number): string {
   const conv = conversation.list.find((item) => item.id === conversationId);
-  if (!conv) return `会话 ${conversationId}`;
+  if (!conv) return t("会话 {id}", { id: conversationId });
   return conversation.titleOf(conv);
 }
 </script>
@@ -349,7 +355,7 @@ function titleOf(conversationId: number): string {
   >
     <div class="settings-window">
       <nav class="settings-nav" data-testid="settings-nav">
-        <div class="settings-nav-title">设置</div>
+        <div class="settings-nav-title">{{ $t("设置") }}</div>
         <button
           v-for="item in sections"
           :key="item.key"
@@ -361,43 +367,43 @@ function titleOf(conversationId: number): string {
           <BaseIcon :name="item.icon" :size="16" />
           {{ item.label }}
         </button>
-        <button type="button" class="rail-close" aria-label="关闭设置" data-testid="settings-close" @click="visible = false">
+        <button type="button" class="rail-close" :aria-label="$t('关闭设置')" data-testid="settings-close" @click="visible = false">
           <BaseIcon name="close" :size="14" />
         </button>
       </nav>
 
       <div class="settings-content" data-testid="settings-content">
         <template v-if="active === 'account'">
-          <h3>账号设置</h3>
-          <p class="settings-sub">登录状态与设备管理，多账号可在此切换。</p>
+          <h3>{{ $t("账号设置") }}</h3>
+          <p class="settings-sub">{{ $t("登录状态与设备管理，多账号可在此切换。") }}</p>
           <div class="settings-card">
             <div class="settings-account-head">
               <UserAvatar :user-id="me?.userId" :avatar-file-id="me?.avatarFileId" :name="displayName" :size="56" />
               <div class="account-meta">
                 <strong data-testid="settings-account-name">{{ displayName }}</strong>
-                <span>账号：{{ me?.account || "—" }}</span>
+                <span>{{ $t("账号") }}：{{ me?.account || "—" }}</span>
               </div>
             </div>
           </div>
 
           <div class="settings-card">
-            <div class="setting-label"><strong>已登录设备</strong><small>同一账号的多端登录会话，可单独退出。</small></div>
+            <div class="setting-label"><strong>{{ $t("已登录设备") }}</strong><small>{{ $t("同一账号的多端登录会话，可单独退出。") }}</small></div>
             <div class="settings-account-list" data-testid="settings-sessions">
               <div v-for="session in sessions" :key="session.deviceId" class="account-item">
                 <BaseIcon name="monitor" :size="18" />
                 <div class="account-name">
                   <strong>{{ session.deviceName || session.deviceId }}</strong>
-                  <span>{{ session.ip || "未知 IP" }} · 最近活跃 {{ formatTime(session.lastActiveAt) }}</span>
+                  <span>{{ session.ip || $t("未知 IP") }} · {{ $t("最近活跃") }} {{ formatTime(session.lastActiveAt) }}</span>
                 </div>
-                <span v-if="session.current" class="current-tag">当前设备</span>
-                <button v-else type="button" class="ghost-button compact" @click="kickSession(session)">退出</button>
+                <span v-if="session.current" class="current-tag">{{ $t("当前设备") }}</span>
+                <button v-else type="button" class="ghost-button compact" @click="kickSession(session)">{{ $t("退出") }}</button>
               </div>
-              <div v-if="!sessionsLoading && sessions.length === 0" class="settings-note">暂无其它登录设备</div>
+              <div v-if="!sessionsLoading && sessions.length === 0" class="settings-note">{{ $t("暂无其它登录设备") }}</div>
             </div>
           </div>
 
           <div class="settings-card">
-            <div class="setting-label"><strong>切换账号</strong><small>账号数据按 userId 隔离保存，切换后自动加载对应记录。</small></div>
+            <div class="setting-label"><strong>{{ $t("切换账号") }}</strong><small>{{ $t("账号数据按 userId 隔离保存，切换后自动加载对应记录。") }}</small></div>
             <div class="settings-account-list" data-testid="settings-accounts">
               <div
                 v-for="account in auth.accounts"
@@ -422,172 +428,178 @@ function titleOf(conversationId: number): string {
                   data-testid="switch-account"
                   @click="switchAccount(account.userId)"
                 >
-                  切换
+                  {{ $t("切换") }}
                 </button>
-                <span v-else class="current-tag">使用中</span>
+                <span v-else class="current-tag">{{ $t("使用中") }}</span>
               </div>
             </div>
             <div class="settings-actions">
               <button type="button" class="ghost-button" data-testid="add-account" @click="addAccount">
                 <BaseIcon name="plus" :size="14" />
-                添加账号
+                {{ $t("添加账号") }}
               </button>
-              <button type="button" class="danger-link" data-testid="settings-logout" @click="logout">退出登录</button>
+              <button type="button" class="danger-link" data-testid="settings-logout" @click="logout">{{ $t("退出登录") }}</button>
             </div>
           </div>
         </template>
 
         <template v-else-if="active === 'notify'">
-          <h3>消息通知</h3>
-          <p class="settings-sub">控制新消息在系统中的提醒方式。</p>
+          <h3>{{ $t("消息通知") }}</h3>
+          <p class="settings-sub">{{ $t("控制新消息在系统中的提醒方式。") }}</p>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-label"><strong>桌面通知</strong><small>需要浏览器授权，窗口最小化时也能收到提醒。</small></div>
+              <div class="setting-label"><strong>{{ $t("桌面通知") }}</strong><small>{{ $t("需要浏览器授权，窗口最小化时也能收到提醒。") }}</small></div>
               <WxSwitch
                 :model-value="prefs.prefs.notify.desktop"
-                aria-label="桌面通知"
+                :aria-label="$t('桌面通知')"
                 data-testid="switch-desktop-notify"
                 @update:model-value="toggleDesktopNotify"
               />
             </div>
             <div class="setting-row">
-              <div class="setting-label"><strong>新消息提示音</strong><small>收到消息时播放提示音。</small></div>
+              <div class="setting-label"><strong>{{ $t("新消息提示音") }}</strong><small>{{ $t("收到消息时播放提示音。") }}</small></div>
               <WxSwitch
                 :model-value="prefs.prefs.notify.sound"
-                aria-label="新消息提示音"
+                :aria-label="$t('新消息提示音')"
                 data-testid="switch-notify-sound"
                 @update:model-value="(v: boolean) => prefs.setNotify({ sound: v })"
               />
             </div>
             <div class="setting-row">
-              <div class="setting-label"><strong>通知显示消息详情</strong><small>关闭后通知只显示“你收到一条新消息”。</small></div>
+              <div class="setting-label"><strong>{{ $t("通知显示消息详情") }}</strong><small>{{ $t("关闭后通知只显示“你收到一条新消息”。") }}</small></div>
               <WxSwitch
                 :model-value="prefs.prefs.notify.preview"
-                aria-label="通知显示消息详情"
+                :aria-label="$t('通知显示消息详情')"
                 data-testid="switch-notify-preview"
                 @update:model-value="(v: boolean) => prefs.setNotify({ preview: v })"
               />
             </div>
           </div>
-          <p class="settings-note">免打扰的会话不会弹出提醒，可在「消息设置」中统一管理。</p>
+          <p class="settings-note">{{ $t("免打扰的会话不会弹出提醒，可在「消息设置」中统一管理。") }}</p>
         </template>
 
         <template v-else-if="active === 'general'">
-          <h3>通用设置</h3>
-          <p class="settings-sub">界面比例与显示偏好，按账号分别保存。</p>
+          <h3>{{ $t("通用设置") }}</h3>
+          <p class="settings-sub">{{ $t("界面比例与显示偏好，按账号分别保存。") }}</p>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-label"><strong>界面缩放</strong><small>自适应会按窗口大小等比缩放，保持字号与间距比例。</small></div>
+              <div class="setting-label"><strong>{{ $t("界面缩放") }}</strong><small>{{ $t("自适应会按窗口大小等比缩放，保持字号与间距比例。") }}</small></div>
               <select
                 class="setting-select"
                 :value="String(prefs.prefs.uiScale)"
                 data-testid="select-ui-scale"
                 @change="setScale(($event.target as HTMLSelectElement).value)"
               >
-                <option value="auto">跟随窗口</option>
+                <option value="auto">{{ $t("跟随窗口") }}</option>
                 <option value="1">100%</option>
                 <option value="1.1">110%</option>
                 <option value="1.25">125%</option>
               </select>
             </div>
             <div class="setting-row">
-              <div class="setting-label"><strong>群聊显示成员昵称</strong><small>关闭后群消息只保留头像。</small></div>
+              <div class="setting-label"><strong>{{ $t("群聊显示成员昵称") }}</strong><small>{{ $t("关闭后群消息只保留头像。") }}</small></div>
               <WxSwitch
                 :model-value="prefs.prefs.showSenderName"
-                aria-label="群聊显示成员昵称"
+                :aria-label="$t('群聊显示成员昵称')"
                 data-testid="switch-show-sender"
                 @update:model-value="prefs.setShowSenderName"
               />
             </div>
             <div class="setting-row">
-              <div class="setting-label"><strong>语言</strong><small>当前仅支持简体中文。</small></div>
-              <select class="setting-select" disabled>
-                <option>简体中文</option>
+              <div class="setting-label"><strong>{{ $t("语言") }}</strong><small>{{ $t("界面显示语言，切换后立即全局生效，默认简体中文。") }}</small></div>
+              <select
+                class="setting-select"
+                :value="locale"
+                data-testid="settings-language-select"
+                :aria-label="$t('语言')"
+                @change="onLocaleChange"
+              >
+                <option v-for="item in localeOptions()" :key="item.code" :value="item.code">{{ item.label }}</option>
               </select>
             </div>
           </div>
         </template>
 
         <template v-else-if="active === 'files'">
-          <h3>文件管理</h3>
-          <p class="settings-sub">聊天文件的自动下载、打开方式和默认保存位置。</p>
+          <h3>{{ $t("文件管理") }}</h3>
+          <p class="settings-sub">{{ $t("聊天文件的自动下载、打开方式和默认保存位置。") }}</p>
           <div class="settings-card">
-            <div class="setting-label"><strong>文件设置</strong><small>与微信桌面端一致，按账号保存。</small></div>
+            <div class="setting-label"><strong>{{ $t("文件设置") }}</strong><small>{{ $t("与微信桌面端一致，按账号保存。") }}</small></div>
             <div class="setting-row">
               <div class="setting-label">
-                <strong>开启文件自动下载（{{ autoDownloadLimitMb }}MB 以内）</strong>
-                <small>收到不超过 {{ autoDownloadLimitMb }}MB 的文件时自动保存到默认保存位置；需先授权一个保存文件夹。</small>
+                <strong>{{ $t("开启文件自动下载（{size}MB 以内）", { size: autoDownloadLimitMb }) }}</strong>
+                <small>{{ $t("收到不超过 {size}MB 的文件时自动保存到默认保存位置；需先授权一个保存文件夹。", { size: autoDownloadLimitMb }) }}</small>
               </div>
               <WxSwitch
                 :model-value="prefs.prefs.files.autoDownload"
-                aria-label="开启文件自动下载"
+                :aria-label="$t('开启文件自动下载')"
                 data-testid="switch-auto-download"
                 @update:model-value="(v: boolean) => prefs.setFiles({ autoDownload: v })"
               />
             </div>
             <div class="setting-row">
               <div class="setting-label">
-                <strong>以只读方式打开聊天中的文件</strong>
-                <small>聊天中的文件仅以只读预览或另存副本打开，不支持在线编辑，也不会回写服务器；该偏好随账号保存。</small>
+                <strong>{{ $t("以只读方式打开聊天中的文件") }}</strong>
+                <small>{{ $t("聊天中的文件仅以只读预览或另存副本打开，不支持在线编辑，也不会回写服务器；该偏好随账号保存。") }}</small>
               </div>
               <WxSwitch
                 :model-value="prefs.prefs.files.openReadonly"
-                aria-label="以只读方式打开聊天中的文件"
+                :aria-label="$t('以只读方式打开聊天中的文件')"
                 data-testid="switch-open-readonly"
                 @update:model-value="(v: boolean) => prefs.setFiles({ openReadonly: v })"
               />
             </div>
           </div>
           <div class="settings-card">
-            <div class="setting-label"><strong>文件管理</strong><small>默认保存位置</small></div>
+            <div class="setting-label"><strong>{{ $t("文件管理") }}</strong><small>{{ $t("默认保存位置") }}</small></div>
             <div class="setting-row">
               <div class="setting-label">
                 <strong data-testid="save-path-label">{{ savePathLabel }}</strong>
-                <small>下载的文件与自动保存的文件会写入该文件夹；未授权时回退到浏览器下载目录。</small>
+                <small>{{ $t("下载的文件与自动保存的文件会写入该文件夹；未授权时回退到浏览器下载目录。") }}</small>
               </div>
               <div class="settings-inline-actions">
-                <button type="button" class="ghost-button compact" data-testid="change-save-path" @click="changeSavePath">更改</button>
-                <button type="button" class="ghost-button compact" data-testid="open-save-folder" @click="openSaveFolder">打开文件夹</button>
+                <button type="button" class="ghost-button compact" data-testid="change-save-path" @click="changeSavePath">{{ $t("更改") }}</button>
+                <button type="button" class="ghost-button compact" data-testid="open-save-folder" @click="openSaveFolder">{{ $t("打开文件夹") }}</button>
               </div>
             </div>
           </div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-label"><strong>聊天文件</strong><small>按会话与时间查看所有图片、视频与文件。</small></div>
-              <button type="button" class="ghost-button compact" data-testid="open-chat-files" @click="goFiles">打开</button>
+              <div class="setting-label"><strong>{{ $t("聊天文件") }}</strong><small>{{ $t("按会话与时间查看所有图片、视频与文件。") }}</small></div>
+              <button type="button" class="ghost-button compact" data-testid="open-chat-files" @click="goFiles">{{ $t("打开") }}</button>
             </div>
             <div class="setting-row">
-              <div class="setting-label"><strong>头像缓存</strong><small>头像使用短期签名地址，清理后会自动重新获取。</small></div>
-              <button type="button" class="ghost-button compact" data-testid="clear-avatar-cache" @click="clearAvatar">清理</button>
+              <div class="setting-label"><strong>{{ $t("头像缓存") }}</strong><small>{{ $t("头像使用短期签名地址，清理后会自动重新获取。") }}</small></div>
+              <button type="button" class="ghost-button compact" data-testid="clear-avatar-cache" @click="clearAvatar">{{ $t("清理") }}</button>
             </div>
           </div>
-          <p class="settings-note">文件按原类型、原内容下载；单个文件上限 100MB，视频上限 500MB，单次最多发送 20 个文件。未选择保存文件夹时由浏览器下载接管；选择后需授权浏览器写入该文件夹。</p>
+          <p class="settings-note">{{ $t("文件按原类型、原内容下载；单个文件上限 100MB，视频上限 500MB，单次最多发送 20 个文件。未选择保存文件夹时由浏览器下载接管；选择后需授权浏览器写入该文件夹。") }}</p>
         </template>
 
         <template v-else-if="active === 'backup'">
-          <h3>备份与恢复</h3>
-          <p class="settings-sub">聊天记录保存在服务端，这里备份的是本机设置与显示偏好。</p>
+          <h3>{{ $t("备份与恢复") }}</h3>
+          <p class="settings-sub">{{ $t("聊天记录保存在服务端，这里备份的是本机设置与显示偏好。") }}</p>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-label"><strong>导出本机设置</strong><small>生成 JSON 文件，包含缩放、通知、免打扰与备注。</small></div>
-              <button type="button" class="ghost-button compact" data-testid="export-settings" @click="exportSettings">导出</button>
+              <div class="setting-label"><strong>{{ $t("导出本机设置") }}</strong><small>{{ $t("生成 JSON 文件，包含缩放、通知、免打扰与备注。") }}</small></div>
+              <button type="button" class="ghost-button compact" data-testid="export-settings" @click="exportSettings">{{ $t("导出") }}</button>
             </div>
             <div class="setting-row">
-              <div class="setting-label"><strong>从文件恢复</strong><small>导入此前导出的 JSON，覆盖当前账号的本机偏好。</small></div>
-              <button type="button" class="ghost-button compact" data-testid="import-settings" @click="importInput?.click()">导入</button>
+              <div class="setting-label"><strong>{{ $t("从文件恢复") }}</strong><small>{{ $t("导入此前导出的 JSON，覆盖当前账号的本机偏好。") }}</small></div>
+              <button type="button" class="ghost-button compact" data-testid="import-settings" @click="importInput?.click()">{{ $t("导入") }}</button>
               <input ref="importInput" class="hidden-input" type="file" accept="application/json" data-testid="import-input" @change="onImportChange" />
             </div>
           </div>
-          <p class="settings-note">换设备登录后，会话与消息会自动同步；本机偏好不会跨设备同步。</p>
+          <p class="settings-note">{{ $t("换设备登录后，会话与消息会自动同步；本机偏好不会跨设备同步。") }}</p>
         </template>
 
         <template v-else-if="active === 'storage'">
-          <h3>存储空间</h3>
-          <p class="settings-sub">本机缓存的估算占用，聊天记录本体保存在服务端。</p>
+          <h3>{{ $t("存储空间") }}</h3>
+          <p class="settings-sub">{{ $t("本机缓存的估算占用，聊天记录本体保存在服务端。") }}</p>
           <div class="settings-card">
             <div class="setting-label">
-              <strong>本机缓存 {{ kb(storageStats.total) }}</strong>
-              <small>当前会话消息 {{ localMessageCount }} 条</small>
+              <strong>{{ $t("本机缓存 {size}", { size: kb(storageStats.total) }) }}</strong>
+              <small>{{ $t("当前会话消息 {count} 条", { count: localMessageCount }) }}</small>
             </div>
             <div class="storage-bar">
               <span
@@ -603,30 +615,30 @@ function titleOf(conversationId: number): string {
               </span>
             </div>
             <div class="settings-actions">
-              <button type="button" class="ghost-button" data-testid="clear-local-cache" @click="clearLocalCache">清理本机缓存</button>
-              <button type="button" class="ghost-button" @click="clearAvatar">清理头像缓存</button>
+              <button type="button" class="ghost-button" data-testid="clear-local-cache" @click="clearLocalCache">{{ $t("清理本机缓存") }}</button>
+              <button type="button" class="ghost-button" @click="clearAvatar">{{ $t("清理头像缓存") }}</button>
             </div>
           </div>
         </template>
 
         <template v-else-if="active === 'message'">
-          <h3>消息设置</h3>
-          <p class="settings-sub">免打扰会话与本机消息缓存。</p>
+          <h3>{{ $t("消息设置") }}</h3>
+          <p class="settings-sub">{{ $t("免打扰会话与本机消息缓存。") }}</p>
           <div class="settings-card">
-            <div class="setting-label"><strong>免打扰会话</strong><small>共 {{ mutedConversations.length }} 个，不弹出提醒但保留未读计数。</small></div>
+            <div class="setting-label"><strong>{{ $t("免打扰会话") }}</strong><small>{{ $t("共 {count} 个，不弹出提醒但保留未读计数。", { count: mutedConversations.length }) }}</small></div>
             <div class="settings-account-list">
               <div v-for="conv in mutedConversations" :key="conv.id" class="account-item">
                 <BaseIcon name="bell" :size="16" />
-                <div class="account-name"><strong>{{ titleOf(conv.id) }}</strong><span>消息免打扰</span></div>
-                <button type="button" class="ghost-button compact" @click="unmute(conv.id)">取消</button>
+                <div class="account-name"><strong>{{ titleOf(conv.id) }}</strong><span>{{ $t("消息免打扰") }}</span></div>
+                <button type="button" class="ghost-button compact" @click="unmute(conv.id)">{{ $t("取消") }}</button>
               </div>
-              <div v-if="mutedConversations.length === 0" class="settings-note">暂无免打扰会话</div>
+              <div v-if="mutedConversations.length === 0" class="settings-note">{{ $t("暂无免打扰会话") }}</div>
             </div>
           </div>
           <div class="settings-card">
             <div class="setting-row">
-              <div class="setting-label"><strong>清空本机消息缓存</strong><small>只清空当前页面缓存，重新进入会话会从服务端重新拉取。</small></div>
-              <button type="button" class="ghost-button compact" data-testid="clear-message-cache" @click="messageStore.reset()">清空</button>
+              <div class="setting-label"><strong>{{ $t("清空本机消息缓存") }}</strong><small>{{ $t("只清空当前页面缓存，重新进入会话会从服务端重新拉取。") }}</small></div>
+              <button type="button" class="ghost-button compact" data-testid="clear-message-cache" @click="messageStore.reset()">{{ $t("清空") }}</button>
             </div>
           </div>
         </template>

@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 
 import type { ConnectionState } from "@/realtime/RealtimeClient";
+import { t } from "@/i18n/locales";
 
 export const useConnectionStore = defineStore("connection", {
   state: () => ({
@@ -14,17 +15,17 @@ export const useConnectionStore = defineStore("connection", {
     statusLabel: (state): string => {
       switch (state.state) {
         case "connecting":
-          return "连接中";
+          return t("连接中");
         case "open":
-          return "已连接";
+          return t("已连接");
         case "reconnecting":
-          return "重连中";
+          return t("重连中");
         case "kicked":
-          return "被踢下线";
+          return t("被踢下线");
         case "closed":
-          return "已断开";
+          return t("已断开");
         default:
-          return "未连接";
+          return t("未连接");
       }
     }
   },

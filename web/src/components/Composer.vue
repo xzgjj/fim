@@ -4,6 +4,7 @@ import { computed, ref } from "vue";
 import BaseIcon from "@/components/BaseIcon.vue";
 import VoiceRecordDialog from "@/components/chat/VoiceRecordDialog.vue";
 import { runtime } from "@/config/runtime";
+import { t } from "@/i18n/locales";
 import { isVideoFile, validateLocalFile } from "@/media/uploader";
 
 export type ComposerMediaKind = "image" | "file" | "video";
@@ -44,11 +45,11 @@ function submit(): void {
   localError.value = "";
   const value = text.value;
   if (value.trim().length === 0) {
-    localError.value = "消息不能为空";
+    localError.value = t("消息不能为空");
     return;
   }
   if (value.length > maxLen.value) {
-    localError.value = `消息不能超过 ${maxLen.value} 个字符`;
+    localError.value = t("消息不能超过 {max} 个字符", { max: maxLen.value });
     return;
   }
   if (props.disabled) return;
@@ -78,7 +79,7 @@ function onFileChange(kind: "image" | "file", event: Event): void {
   if (input) input.value = "";
   if (files.length === 0) return;
   if (files.length > runtime.file.maxCount) {
-    localError.value = `一次最多发送 ${runtime.file.maxCount} 个文件，请打包压缩后发送`;
+    localError.value = t("一次最多发送 {max} 个文件，请打包压缩后发送", { max: runtime.file.maxCount });
     return;
   }
   const resolved = files.map((file) => {
@@ -137,20 +138,20 @@ function onVoiceVisible(value: boolean): void {
   <div class="composer" :class="{ disabled }" data-testid="composer">
     <div v-if="replyTo" class="composer-reply" data-testid="composer-reply">
       <BaseIcon name="reply" :size="14" />
-      <span class="composer-reply-label">回复：{{ replyTo.label }}</span>
-      <button type="button" class="composer-reply-close" aria-label="取消引用" data-testid="cancel-reply" @click="emit('cancel-reply')">
+      <span class="composer-reply-label">{{ $t("回复") }}：{{ replyTo.label }}</span>
+      <button type="button" class="composer-reply-close" :aria-label="$t('取消引用')" data-testid="cancel-reply" @click="emit('cancel-reply')">
         <BaseIcon name="close" :size="13" />
       </button>
     </div>
-    <div class="composer-toolbar" role="toolbar" aria-label="消息工具栏">
+    <div class="composer-toolbar" role="toolbar" :aria-label="$t('消息工具栏')">
       <button
         type="button"
         class="composer-tool"
         :class="{ active: emojiOpen }"
         :disabled="disabled"
-        data-tip="表情"
-        title="表情"
-        aria-label="表情"
+        :data-tip="$t('表情')"
+        :title="$t('表情')"
+        :aria-label="$t('表情')"
         @click="toggleEmoji"
       >
         <BaseIcon name="emoji" :size="21" />
@@ -160,9 +161,9 @@ function onVoiceVisible(value: boolean): void {
         class="composer-tool"
         data-testid="composer-file"
         :disabled="disabled"
-        data-tip="文件"
-        title="文件"
-        aria-label="文件"
+        :data-tip="$t('文件')"
+        :title="$t('文件')"
+        :aria-label="$t('文件')"
         @click="pick('file')"
       >
         <BaseIcon name="file" :size="21" />
@@ -172,9 +173,9 @@ function onVoiceVisible(value: boolean): void {
         class="composer-tool"
         data-testid="composer-image"
         :disabled="disabled"
-        data-tip="图片"
-        title="图片"
-        aria-label="图片"
+        :data-tip="$t('图片')"
+        :title="$t('图片')"
+        :aria-label="$t('图片')"
         @click="pick('image')"
       >
         <BaseIcon name="image" :size="21" />
@@ -185,9 +186,9 @@ function onVoiceVisible(value: boolean): void {
         :class="{ active: voiceOpen }"
         data-testid="composer-voice"
         :disabled="disabled"
-        data-tip="语音"
-        title="语音"
-        aria-label="语音"
+        :data-tip="$t('语音')"
+        :title="$t('语音')"
+        :aria-label="$t('语音')"
         @click="openVoice"
       >
         <BaseIcon name="mic" :size="21" />
@@ -197,9 +198,9 @@ function onVoiceVisible(value: boolean): void {
         class="composer-tool"
         data-testid="composer-video"
         :disabled="disabled || videoCallEnabled === false"
-        data-tip="视频通话"
-        title="视频通话"
-        aria-label="视频通话"
+        :data-tip="$t('视频通话')"
+        :title="$t('视频通话')"
+        :aria-label="$t('视频通话')"
         @click="startVideoCall"
       >
         <BaseIcon name="video-call" :size="21" />
@@ -222,7 +223,7 @@ function onVoiceVisible(value: boolean): void {
       :rows="3"
       :maxlength="maxLen"
       :disabled="disabled"
-      placeholder="输入消息，Enter 发送，Shift+Enter 换行"
+      :placeholder="$t('输入消息，Enter 发送，Shift+Enter 换行')"
       @keydown="onKeydown"
     />
     <div class="composer-footer">
@@ -237,7 +238,7 @@ function onVoiceVisible(value: boolean): void {
         @click="submit"
       >
         <BaseIcon name="send" :size="15" />
-        发送
+        {{ $t("发送") }}
       </button>
     </div>
     <input

@@ -19,6 +19,7 @@ import {
   MSG_TYPE_VOICE,
   type ChatFileDTO
 } from "@/types";
+import { t } from "@/i18n/locales";
 import { errorMessage } from "@/utils/error";
 
 type FileTab = "all" | "image" | "video" | "file" | "voice";
@@ -59,7 +60,7 @@ const filtered = computed(() => {
 const grouped = computed<FileGroup[]>(() => {
   const groups: FileGroup[] = [];
   for (const item of filtered.value) {
-    const label = dayjs(item.createdAt).format("YYYY年MM月");
+    const label = t("YYYY年MM月", {}).replace("YYYY", String(dayjs(item.createdAt).year())).replace("MM", String(dayjs(item.createdAt).month() + 1).padStart(2, "0"));
     const last = groups[groups.length - 1];
     if (last && last.label === label) last.items.push(item);
     else groups.push({ label, items: [item] });
@@ -130,7 +131,7 @@ function conversationOf(item: ChatFileDTO) {
 
 function titleOf(item: ChatFileDTO): string {
   const conv = conversationOf(item);
-  return conv ? conversation.titleOf(conv) : `会话 ${item.conversationId}`;
+  return conv ? conversation.titleOf(conv) : t("会话 {id}", { id: item.conversationId });
 }
 
 function senderLabel(item: ChatFileDTO): string {
@@ -149,10 +150,10 @@ function subtitleOf(item: ChatFileDTO): string {
 function nameOf(item: ChatFileDTO): string {
   const name = stringField(item, "name");
   if (name) return name;
-  if (item.msgType === MSG_TYPE_IMAGE) return "图片消息";
-  if (item.msgType === MSG_TYPE_VIDEO) return "视频消息";
-  if (item.msgType === MSG_TYPE_VOICE) return "语音消息";
-  return "文件";
+  if (item.msgType === MSG_TYPE_IMAGE) return t("图片消息");
+  if (item.msgType === MSG_TYPE_VIDEO) return t("视频消息");
+  if (item.msgType === MSG_TYPE_VOICE) return t("语音消息");
+  return t("文件");
 }
 
 function extensionOf(item: ChatFileDTO): string {
@@ -177,13 +178,13 @@ function badgeLabel(item: ChatFileDTO): string {
   const kind = kindOf(item);
   if (kind === "image") return "IMG";
   if (kind === "video") return "VID";
-  if (kind === "voice") return "语音";
+  if (kind === "voice") return t("语音");
   if (kind === "pdf") return "PDF";
   if (kind === "doc") return "DOC";
   if (kind === "sheet") return "XLS";
   if (kind === "zip") return "ZIP";
   const ext = extensionOf(item);
-  return ext ? ext.slice(0, 4).toUpperCase() : "文件";
+  return ext ? ext.slice(0, 4).toUpperCase() : t("文件");
 }
 
 function formatSize(bytes: number): string {
@@ -227,12 +228,12 @@ onMounted(async () => {
     <AppNav />
     <main class="arch-page" data-testid="files-view">
       <header class="arch-header">
-        <strong class="arch-title">聊天文件</strong>
+        <strong class="arch-title">{{ $t("聊天文件") }}</strong>
         <label class="arch-search">
           <BaseIcon name="search" :size="14" />
-          <input v-model="keyword" type="search" placeholder="搜索文件名" data-testid="files-search" @keyup.enter="onSearch" />
+          <input v-model="keyword" type="search" :placeholder="$t('搜索文件名')" data-testid="files-search" @keyup.enter="onSearch" />
         </label>
-        <button type="button" class="ghost-button compact" data-testid="files-search-submit" @click="onSearch">搜索</button>
+        <button type="button" class="ghost-button compact" data-testid="files-search-submit" @click="onSearch">{{ $t("搜索") }}</button>
       </header>
 
       <div class="arch-body">
@@ -246,21 +247,21 @@ onMounted(async () => {
             @click="tab = item.key"
           >
             <BaseIcon :name="item.icon" :size="15" />
-            {{ item.label }}
+            {{ $t(item.label) }}
           </button>
-          <div class="arch-side-label">筛选</div>
+          <div class="arch-side-label">{{ $t("筛选") }}</div>
           <select v-model.number="conversationFilter" class="arch-side-select" data-testid="files-conversation" @change="onConversationChange">
-            <option :value="0">全部会话</option>
+            <option :value="0">{{ $t("全部会话") }}</option>
             <option v-for="opt in conversationOptions" :key="opt.id" :value="opt.id">{{ opt.title }}</option>
           </select>
         </nav>
 
         <section class="arch-list" data-testid="files-list">
           <div v-if="pageError" class="login-error" data-testid="files-error">{{ pageError }}</div>
-          <div v-if="loading" class="arch-empty">加载中…</div>
+          <div v-if="loading" class="arch-empty">{{ $t("加载中…") }}</div>
           <div v-else-if="!pageError && filtered.length === 0" class="arch-empty" data-testid="files-empty">
             <BaseIcon name="folder" :size="34" />
-            <span>暂无聊天文件</span>
+            <span>{{ $t("暂无聊天文件") }}</span>
           </div>
 
           <template v-for="group in grouped" :key="group.label">
@@ -306,7 +307,7 @@ onMounted(async () => {
                 />
                 <MessageVoice v-else :file-id="numberField(item, 'fileId')" :duration="numberField(item, 'duration') || 0" />
                 <button type="button" class="ghost-button compact" data-testid="file-jump-conversation" @click="openConversation(item.conversationId)">
-                  查看会话
+                  {{ $t("查看会话") }}
                 </button>
               </div>
             </template>
@@ -314,7 +315,7 @@ onMounted(async () => {
 
           <div v-if="hasMore" class="arch-more">
             <button type="button" class="ghost-button" :disabled="loadingMore" data-testid="files-load-more" @click="load(false)">
-              {{ loadingMore ? "加载中…" : "加载更多" }}
+              {{ loadingMore ? $t("加载中…") : $t("加载更多") }}
             </button>
           </div>
         </section>

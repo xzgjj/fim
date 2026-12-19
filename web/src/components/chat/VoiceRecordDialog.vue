@@ -152,69 +152,69 @@ onBeforeUnmount(() => {
     <div class="voice-hud">
       <div v-if="phase === 'requesting'" class="voice-hud-body" data-testid="voice-requesting">
         <div class="voice-hud-rings"><span /><span /><span /></div>
-        <div class="voice-hud-title">正在请求麦克风权限…</div>
-        <div class="voice-hud-hint">请在浏览器地址栏允许使用麦克风</div>
+        <div class="voice-hud-title">{{ $t("正在请求麦克风权限…") }}</div>
+        <div class="voice-hud-hint">{{ $t("请在浏览器地址栏允许使用麦克风") }}</div>
       </div>
 
       <div v-else-if="phase === 'recording'" class="voice-hud-body">
-        <div class="voice-hud-recdot"><i />录音中</div>
+        <div class="voice-hud-recdot"><i />{{ $t("录音中") }}</div>
         <div class="voice-wave big" aria-hidden="true">
           <span v-for="bar in waveBars" :key="bar" :style="{ animationDelay: `${bar * 0.06}s` }" />
         </div>
         <div class="voice-timer" data-testid="voice-timer">{{ elapsed }}s / {{ maxSeconds }}s</div>
-        <div class="voice-hud-hint">松开或点击“停止”结束，最长 {{ maxSeconds }} 秒</div>
+        <div class="voice-hud-hint">{{ $t("松开或点击“停止”结束，最长 {seconds} 秒", { seconds: maxSeconds }) }}</div>
         <div class="voice-hud-actions">
           <button type="button" class="voice-round-button" data-testid="voice-cancel" @click="closeDialog">
             <span class="voice-round-icon danger"><BaseIcon name="close" :size="16" /></span>
-            <span>取消</span>
+            <span>{{ $t("取消") }}</span>
           </button>
           <button type="button" class="voice-round-button" data-testid="voice-stop" @click="stopEarly">
             <span class="voice-round-icon primary"><BaseIcon name="stop" :size="16" /></span>
-            <span>停止</span>
+            <span>{{ $t("停止") }}</span>
           </button>
         </div>
       </div>
 
       <div v-else-if="phase === 'recorded' && recorded" class="voice-hud-body voice-recorded">
-        <div class="voice-hud-title">语音已录好（{{ recorded.duration }} 秒）</div>
+        <div class="voice-hud-title">{{ $t("语音已录好（{seconds} 秒）", { seconds: recorded.duration }) }}</div>
         <audio :src="previewUrl" controls class="voice-preview-audio" data-testid="voice-preview" />
-        <div class="voice-duration" data-testid="voice-duration-label">时长 {{ recorded.duration }} 秒</div>
+        <div class="voice-duration" data-testid="voice-duration-label">{{ $t("时长 {seconds} 秒", { seconds: recorded.duration }) }}</div>
         <div class="voice-hud-actions">
           <button type="button" class="voice-round-button" data-testid="voice-record-again" @click="begin">
             <span class="voice-round-icon neutral"><BaseIcon name="refresh" :size="16" /></span>
-            <span>重录</span>
+            <span>{{ $t("重录") }}</span>
           </button>
           <button type="button" class="voice-round-button" data-testid="voice-send" @click="sendRecording">
             <span class="voice-round-icon primary"><BaseIcon name="send" :size="16" /></span>
-            <span>发送</span>
+            <span>{{ $t("发送") }}</span>
           </button>
           <button type="button" class="voice-round-button" data-testid="voice-cancel" @click="closeDialog">
             <span class="voice-round-icon danger"><BaseIcon name="close" :size="16" /></span>
-            <span>取消</span>
+            <span>{{ $t("取消") }}</span>
           </button>
         </div>
       </div>
 
       <div v-else-if="phase === 'error'" class="voice-hud-body">
-        <div class="voice-hud-title">无法录音</div>
+        <div class="voice-hud-title">{{ $t("无法录音") }}</div>
         <div class="login-error" data-testid="voice-error">{{ errorText }}</div>
         <div class="voice-hud-actions">
           <button type="button" class="voice-round-button" data-testid="voice-retry" @click="begin">
             <span class="voice-round-icon primary"><BaseIcon name="refresh" :size="16" /></span>
-            <span>重试</span>
+            <span>{{ $t("重试") }}</span>
           </button>
           <button type="button" class="voice-round-button" data-testid="voice-cancel" @click="closeDialog">
             <span class="voice-round-icon danger"><BaseIcon name="close" :size="16" /></span>
-            <span>取消</span>
+            <span>{{ $t("取消") }}</span>
           </button>
         </div>
       </div>
 
       <div v-else class="voice-hud-body">
-        <div class="voice-hud-title">语音消息</div>
+        <div class="voice-hud-title">{{ $t("语音消息") }}</div>
         <button type="button" class="voice-round-button" data-testid="voice-cancel" @click="closeDialog">
           <span class="voice-round-icon neutral"><BaseIcon name="close" :size="16" /></span>
-          <span>关闭</span>
+          <span>{{ $t("关闭") }}</span>
         </button>
       </div>
     </div>

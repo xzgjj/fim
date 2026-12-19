@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "@/i18n/locales";
 import { ElDialog, ElMessage, ElMessageBox } from "element-plus";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -151,17 +152,17 @@ async function saveName(): Promise<void> {
   if (gid === null || !canManage.value) return;
   const name = nameDraft.value.trim();
   if (!name) {
-    ElMessage.error("群聊名称不能为空");
+    ElMessage.error(t("群聊名称不能为空"));
     return;
   }
   if ([...name].length > runtime.group.nameMaxLen) {
-    ElMessage.error(`群聊名称不能超过 ${runtime.group.nameMaxLen} 个字符`);
+    ElMessage.error(t("群聊名称不能超过 {max} 个字符", { max: runtime.group.nameMaxLen }));
     return;
   }
   try {
     await groupStore.updateGroup(gid, { name });
     editingName.value = false;
-    ElMessage.success("群聊名称已更新");
+    ElMessage.success(t("群聊名称已更新"));
   } catch (err) {
     reportError(err);
   }
@@ -188,7 +189,7 @@ async function onAvatarChange(event: Event): Promise<void> {
     const uploaded = await fileApi.upload(file, file.name || "group.png", FILE_CATEGORY_IMAGE);
     await groupStore.updateGroup(gid, { avatarFileId: uploaded.fileId });
     invalidateGroupAvatar(gid);
-    ElMessage.success("群头像已更新");
+    ElMessage.success(t("群头像已更新"));
   } catch (err) {
     reportError(err);
   } finally {
@@ -200,7 +201,7 @@ function saveRemark(): void {
   if (!props.conversationId) return;
   prefs.setRemarkForConversation(props.conversationId, conversationItem.value, remark.value);
   editingRemark.value = false;
-  ElMessage.success("备注已保存");
+  ElMessage.success(t("备注已保存"));
 }
 
 function toggleMute(next: boolean): void {
@@ -245,14 +246,14 @@ function toggleInvite(userId: number): void {
 async function confirmInvite(): Promise<void> {
   const gid = props.groupId;
   if (!gid || inviteSelected.value.length === 0) {
-    ElMessage.warning("请选择要添加的好友");
+    ElMessage.warning(t("请选择要添加的好友"));
     return;
   }
   try {
     const added = await groupStore.inviteMembers(gid, inviteSelected.value);
     inviteVisible.value = false;
     await groupStore.fetchMembers(gid);
-    ElMessage.success(added > 0 ? `已添加 ${added} 位成员` : "所选好友均已在群内");
+    ElMessage.success(t(added > 0 ? "已添加 {count} 位成员" : "所选好友均已在群内", { count: added }));
   } catch (err) {
     reportError(err);
   }
@@ -261,17 +262,17 @@ async function confirmInvite(): Promise<void> {
 async function onMemberClick(member: GroupMemberDTO): Promise<void> {
   if (!removing.value || !canManage.value || member.userId === auth.userId) return;
   if (member.role === GROUP_ROLE_OWNER) {
-    ElMessage.warning("不能移出群主");
+    ElMessage.warning(t("不能移出群主"));
     return;
   }
   if (member.role === GROUP_ROLE_ADMIN && !isOwner.value) {
-    ElMessage.warning("只有群主可以移出管理员");
+    ElMessage.warning(t("只有群主可以移出管理员"));
     return;
   }
   const gid = props.groupId;
   if (!gid) return;
   try {
-    await ElMessageBox.confirm(`确定将「${displayName(member)}」移出群聊？`, "移出成员", {
+    await ElMessageBox.confirm(t("确定将「{name}」移出群聊？", { name: displayName(member) }), t("移出成员"), {
       type: "warning"
     });
   } catch {
@@ -280,7 +281,7 @@ async function onMemberClick(member: GroupMemberDTO): Promise<void> {
   try {
     await groupStore.kickMember(gid, member.userId);
     await groupStore.fetchMembers(gid);
-    ElMessage.success("已移出该成员");
+    ElMessage.success(t("已移出该成员"));
   } catch (err) {
     reportError(err);
   }
@@ -290,7 +291,7 @@ async function clearHistory(): Promise<void> {
   const convId = props.conversationId;
   if (!convId) return;
   try {
-    await ElMessageBox.confirm("清空后本机将不再显示该会话的历史消息，服务端记录不受影响。", "清空聊天记录", {
+    await ElMessageBox.confirm(t("清空后本机将不再显示该会话的历史消息，服务端记录不受影响。"), t("清空聊天记录"), {
       type: "warning"
     });
   } catch {
@@ -300,18 +301,18 @@ async function clearHistory(): Promise<void> {
   const maxSeq = bucket?.maxSeq ?? conversationItem.value?.lastSeq ?? 0;
   prefs.clearConversation(convId, maxSeq);
   emit("cleared", convId);
-  ElMessage.success("已清空本机聊天记录");
+  ElMessage.success(t("已清空本机聊天记录"));
 }
 
 async function leaveGroup(): Promise<void> {
   const gid = props.groupId;
   if (!gid) return;
   if (isOwner.value) {
-    ElMessage.warning("群主不能直接退出，请先解散群聊");
+    ElMessage.warning(t("群主不能直接退出，请先解散群聊"));
     return;
   }
   try {
-    await ElMessageBox.confirm("退出后不再接收该群消息，确定退出？", "退出群聊", { type: "warning" });
+    await ElMessageBox.confirm(t("退出后不再接收该群消息，确定退出？"), t("退出群聊"), { type: "warning" });
   } catch {
     return;
   }
@@ -329,7 +330,7 @@ async function disbandGroup(): Promise<void> {
   const gid = props.groupId;
   if (!gid) return;
   try {
-    await ElMessageBox.confirm("解散后群聊不可恢复，确定解散并退出？", "解散群聊", { type: "warning" });
+    await ElMessageBox.confirm(t("解散后群聊不可恢复，确定解散并退出？"), t("解散群聊"), { type: "warning" });
   } catch {
     return;
   }
@@ -351,8 +352,8 @@ async function disbandGroup(): Promise<void> {
         <input
           v-model="searchKeyword"
           type="search"
-          placeholder="搜索群成员"
-          aria-label="搜索群成员"
+          :placeholder="$t('搜索群成员')"
+          :aria-label="$t('搜索群成员')"
           data-testid="group-member-search"
         />
       </div>
@@ -375,7 +376,7 @@ async function disbandGroup(): Promise<void> {
           type="button"
           class="detail-member group-member-empty"
         >
-          <span class="member-name">暂无成员</span>
+          <span class="member-name">{{ $t("暂无成员") }}</span>
         </button>
         <button
           v-if="!searchKeyword"
@@ -385,7 +386,7 @@ async function disbandGroup(): Promise<void> {
           @click="openInvite"
         >
           <span class="detail-member-add"><BaseIcon name="plus" :size="16" /></span>
-          <span class="member-name">添加</span>
+          <span class="member-name">{{ $t("添加") }}</span>
         </button>
         <button
           v-if="!searchKeyword && canManage"
@@ -396,7 +397,7 @@ async function disbandGroup(): Promise<void> {
           @click="removing = !removing"
         >
           <span class="detail-member-add"><BaseIcon name="minus" :size="16" /></span>
-          <span class="member-name">{{ removing ? "选择成员" : "移出" }}</span>
+          <span class="member-name">{{ removing ? $t("选择成员") : $t("移出") }}</span>
         </button>
       </div>
 
@@ -408,7 +409,7 @@ async function disbandGroup(): Promise<void> {
           data-testid="detail-group-name-row"
           @click="canManage && (editingName = !editingName)"
         >
-          <span class="detail-row-label">群聊名称</span>
+          <span class="detail-row-label">{{ $t("群聊名称") }}</span>
           <span class="detail-row-value" data-testid="detail-group-name">
             {{ group.name }}<BaseIcon v-if="canManage" name="chevron" :size="12" />
           </span>
@@ -421,22 +422,22 @@ async function disbandGroup(): Promise<void> {
             data-testid="detail-group-name-input"
             @keyup.enter="saveName"
           />
-          <button type="button" class="ghost-button compact" data-testid="detail-group-name-save" @click="saveName">保存</button>
+          <button type="button" class="ghost-button compact" data-testid="detail-group-name-save" @click="saveName">{{ $t("保存") }}</button>
         </div>
 
         <!-- 群头像紧跟在群聊名称下方；仅群主/管理员可更换 -->
         <div class="detail-row group-avatar-row">
-          <span class="detail-row-label">群头像</span>
+          <span class="detail-row-label">{{ $t("群头像") }}</span>
           <button
             v-if="canManage"
             type="button"
             class="group-avatar-edit compact"
-            :aria-label="uploading ? '群头像上传中' : '更换群头像'"
+            :aria-label="uploading ? $t('群头像上传中') : $t('更换群头像')"
             data-testid="group-avatar-button"
             @click="pickAvatar"
           >
             <GroupAvatar :group-id="group.groupId" :avatar-file-id="groupAvatarId" :name="group.name" :size="36" />
-            <span class="avatar-tip">{{ uploading ? "上传中" : "更换" }}</span>
+            <span class="avatar-tip">{{ uploading ? $t("上传中") : $t("更换") }}</span>
           </button>
           <span v-else class="group-avatar-readonly" data-testid="group-avatar-readonly">
             <GroupAvatar :group-id="group.groupId" :avatar-file-id="groupAvatarId" :name="group.name" :size="36" />
@@ -452,70 +453,70 @@ async function disbandGroup(): Promise<void> {
         </div>
 
         <button type="button" class="detail-row clickable" data-testid="detail-notice-row" @click="noticeVisible = true">
-          <span class="detail-row-label">群公告</span>
-          <span class="detail-row-value">{{ latestNotice?.content || "未设置" }}<BaseIcon name="chevron" :size="12" /></span>
+          <span class="detail-row-label">{{ $t("群公告") }}</span>
+          <span class="detail-row-value">{{ latestNotice?.content || $t("未设置") }}<BaseIcon name="chevron" :size="12" /></span>
         </button>
         <div class="detail-row">
-          <span class="detail-row-label">备注</span>
+          <span class="detail-row-label">{{ $t("备注") }}</span>
           <input
             v-if="editingRemark"
             v-model="remark"
             class="detail-inline-input"
             maxlength="32"
-            placeholder="群聊的备注仅自己可见"
+            :placeholder="$t('群聊的备注仅自己可见')"
             data-testid="detail-remark-input"
             @keyup.enter="saveRemark"
             @blur="saveRemark"
           />
           <button v-else type="button" class="detail-row-value" data-testid="detail-remark-edit" @click="editingRemark = true">
-            {{ remark || "群聊的备注仅自己可见" }}
+            {{ remark || $t("群聊的备注仅自己可见") }}
           </button>
         </div>
         <div class="detail-row">
-          <span class="detail-row-label">我在本群的昵称</span>
+          <span class="detail-row-label">{{ $t("我在本群的昵称") }}</span>
           <span class="detail-row-value" data-testid="detail-my-nickname">
             {{ meMember?.nicknameInGroup || auth.user?.nickname || auth.user?.account }}
           </span>
         </div>
         <button type="button" class="detail-row clickable" data-testid="detail-history-row" @click="openFiles">
-          <span class="detail-row-label">聊天记录</span>
+          <span class="detail-row-label">{{ $t("聊天记录") }}</span>
           <span class="detail-row-value"><BaseIcon name="chevron" :size="12" /></span>
         </button>
       </div>
 
       <div class="detail-section">
         <div class="detail-row">
-          <span class="detail-row-label">显示群成员昵称</span>
+          <span class="detail-row-label">{{ $t("显示群成员昵称") }}</span>
           <WxSwitch
             :model-value="prefs.prefs.showSenderName"
-            aria-label="显示群成员昵称"
+            :aria-label="$t('显示群成员昵称')"
             data-testid="detail-switch-sender-name"
             @update:model-value="prefs.setShowSenderName"
           />
         </div>
         <div class="detail-row">
-          <span class="detail-row-label">消息免打扰</span>
+          <span class="detail-row-label">{{ $t("消息免打扰") }}</span>
           <WxSwitch
             :model-value="muted"
-            aria-label="消息免打扰"
+            :aria-label="$t('消息免打扰')"
             data-testid="detail-switch-mute"
             @update:model-value="toggleMute"
           />
         </div>
         <div class="detail-row">
-          <span class="detail-row-label">置顶聊天</span>
+          <span class="detail-row-label">{{ $t("置顶聊天") }}</span>
           <WxSwitch
             :model-value="pinned"
-            aria-label="置顶聊天"
+            :aria-label="$t('置顶聊天')"
             data-testid="detail-switch-pin"
             @update:model-value="togglePin"
           />
         </div>
         <div class="detail-row">
-          <span class="detail-row-label">保存到通讯录</span>
+          <span class="detail-row-label">{{ $t("保存到通讯录") }}</span>
           <WxSwitch
             :model-value="savedToContacts"
-            aria-label="保存到通讯录"
+            :aria-label="$t('保存到通讯录')"
             data-testid="detail-switch-save-contacts"
             @update:model-value="toggleSaved"
           />
@@ -523,13 +524,13 @@ async function disbandGroup(): Promise<void> {
       </div>
 
       <div class="detail-danger-group">
-        <button type="button" class="detail-danger" data-testid="detail-clear-history" @click="clearHistory">清空聊天记录</button>
-        <button v-if="!isOwner" type="button" class="detail-danger" data-testid="detail-leave-group" @click="leaveGroup">退出群聊</button>
-        <button v-else type="button" class="detail-danger" data-testid="detail-disband-group" @click="disbandGroup">解散群聊</button>
+        <button type="button" class="detail-danger" data-testid="detail-clear-history" @click="clearHistory">{{ $t("清空聊天记录") }}</button>
+        <button v-if="!isOwner" type="button" class="detail-danger" data-testid="detail-leave-group" @click="leaveGroup">{{ $t("退出群聊") }}</button>
+        <button v-else type="button" class="detail-danger" data-testid="detail-disband-group" @click="disbandGroup">{{ $t("解散群聊") }}</button>
       </div>
     </div>
 
-    <ElDialog v-model="noticeVisible" title="群公告" width="420px" data-testid="notice-dialog">
+    <ElDialog v-model="noticeVisible" :title="$t('群公告')" width="420px" data-testid="notice-dialog">
       <GroupNoticePanel
         :group-id="props.groupId ?? 0"
         :can-manage="canManage"
@@ -539,11 +540,11 @@ async function disbandGroup(): Promise<void> {
         publish-test-id="detail-notice-publish"
       />
       <template #footer>
-        <button type="button" class="ghost-button" @click="noticeVisible = false">关闭</button>
+        <button type="button" class="ghost-button" @click="noticeVisible = false">{{ $t("关闭") }}</button>
       </template>
     </ElDialog>
 
-    <ElDialog v-model="inviteVisible" title="添加群成员" width="360px" data-testid="invite-dialog">
+    <ElDialog v-model="inviteVisible" :title="$t('添加群成员')" width="360px" data-testid="invite-dialog">
       <div class="invite-friends" data-testid="invite-candidates">
         <button
           v-for="friend in inviteCandidates"
@@ -558,11 +559,11 @@ async function disbandGroup(): Promise<void> {
           <span class="invite-name">{{ friend.alias || friend.nickname || friend.account }}</span>
           <BaseIcon v-if="inviteSelected.includes(friend.userId)" name="check" :size="14" />
         </button>
-        <div v-if="inviteCandidates.length === 0" class="empty-hint">没有可添加的好友</div>
+        <div v-if="inviteCandidates.length === 0" class="empty-hint">{{ $t("没有可添加的好友") }}</div>
       </div>
       <template #footer>
-        <button type="button" class="ghost-button" @click="inviteVisible = false">取消</button>
-        <button type="button" class="primary-button" data-testid="invite-confirm" @click="confirmInvite">确定</button>
+        <button type="button" class="ghost-button" @click="inviteVisible = false">{{ $t("取消") }}</button>
+        <button type="button" class="primary-button" data-testid="invite-confirm" @click="confirmInvite">{{ $t("确定") }}</button>
       </template>
     </ElDialog>
   </aside>

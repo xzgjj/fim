@@ -1,5 +1,6 @@
 import { fileApi } from "@/api/file";
 import { runtime } from "@/config/runtime";
+import { t } from "@/i18n/locales";
 
 import { ensureSaveDirectory, writeBlobToDirectory } from "./fileStorage";
 
@@ -39,15 +40,15 @@ export async function downloadFile(fileId: number, options: DownloadFileOptions 
   try {
     access = await fileApi.getDownloadAccess(fileId);
   } catch {
-    throw new DownloadError("文件下载链接获取失败，请稍后重试");
+    throw new DownloadError(t("文件下载链接获取失败，请稍后重试"));
   }
-  if (!access.url) throw new DownloadError("文件下载链接无效");
+  if (!access.url) throw new DownloadError(t("文件下载链接无效"));
   const filename = options.filename || access.name || `file-${fileId}`;
   const saved = await writeBlobToDirectory(
     filename,
     async () => {
       const response = await fetch(access.url);
-      if (!response.ok) throw new DownloadError("文件下载失败，请稍后重试");
+      if (!response.ok) throw new DownloadError(t("文件下载失败，请稍后重试"));
       return response.blob();
     },
     { allowPrompt: !options.auto }
@@ -72,7 +73,7 @@ export async function autoDownloadFile(fileId: number, size?: number): Promise<b
       filename,
       async () => {
         const response = await fetch(access.url);
-        if (!response.ok) throw new DownloadError("文件下载失败");
+        if (!response.ok) throw new DownloadError(t("文件下载失败"));
         return response.blob();
       },
       { allowPrompt: false }

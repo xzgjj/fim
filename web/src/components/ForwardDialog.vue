@@ -49,15 +49,15 @@ function confirm(): void {
 <template>
   <ElDialog
     :model-value="modelValue"
-    title="转发给"
+    :title="$t('转发给')"
     width="380px"
     append-to-body
     data-testid="forward-dialog"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="forward-dialog">
-      <ElInput v-model="keyword" placeholder="搜索会话" clearable data-testid="forward-search" />
-      <div class="forward-targets" role="listbox" aria-label="转发目标">
+      <ElInput v-model="keyword" :placeholder="$t('搜索会话')" clearable data-testid="forward-search" />
+      <div class="forward-targets" role="listbox" :aria-label="$t('转发目标')">
         <button
           v-for="item in filtered"
           :key="item.id"
@@ -70,11 +70,11 @@ function confirm(): void {
         >
           {{ item.title }}
         </button>
-        <div v-if="filtered.length === 0" class="forward-empty">没有匹配的会话</div>
+        <div v-if="filtered.length === 0" class="forward-empty">{{ $t("没有匹配的会话") }}</div>
       </div>
     </div>
     <template #footer>
-      <ElButton data-testid="forward-cancel" @click="close">取消</ElButton>
+      <ElButton data-testid="forward-cancel" @click="close">{{ $t("取消") }}</ElButton>
       <ElButton
         type="primary"
         :disabled="selectedId === null"
@@ -82,7 +82,7 @@ function confirm(): void {
         data-testid="forward-confirm"
         @click="confirm"
       >
-        转发
+        {{ $t("转发") }}
       </ElButton>
     </template>
   </ElDialog>

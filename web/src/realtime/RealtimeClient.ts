@@ -1,4 +1,5 @@
 import { runtime, wsEndpoint } from "@/config/runtime";
+import { t } from "@/i18n/locales";
 import { ApiError, ErrorCode, errorMessage } from "@/utils/error";
 import { nextId } from "@/utils/ulid";
 import { decodeFrame, encodeFrame } from "./codec";
@@ -49,7 +50,7 @@ export class RealtimeRequestError extends Error {
 
 export class DisconnectedError extends Error {
   constructor() {
-    super("连接已断开");
+    super(t("连接已断开"));
     this.name = "DisconnectedError";
   }
 }
@@ -270,7 +271,7 @@ export class RealtimeClient {
     this.awaitingPong = false;
     if (frame.cmd === Cmd.kick) {
       const data = dataRecord(frame);
-      this.handleKick(String(data.reason ?? ""), String(data.message ?? "你已被下线"));
+      this.handleKick(String(data.reason ?? ""), String(data.message ?? t("你已被下线")));
       return;
     }
     if (frame.cmd === Cmd.authExpired) {

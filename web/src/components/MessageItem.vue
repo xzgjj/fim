@@ -21,6 +21,7 @@ import {
   MSG_TYPE_VIDEO,
   MSG_TYPE_VOICE
 } from "@/types";
+import { t } from "@/i18n/locales";
 import { formatMessageTime } from "@/utils/time";
 import { messagePreview } from "@/utils/format";
 import { linkifyText } from "@/utils/linkify";
@@ -56,13 +57,13 @@ const emit = defineEmits<{
 const isSelf = computed(() => props.message.senderId === props.selfId);
 
 const avatarUser = computed<ChatUserBrief>(() => {
-  if (isSelf.value) return props.selfUser ?? { userId: props.selfId, nickname: "我" };
+  if (isSelf.value) return props.selfUser ?? { userId: props.selfId, nickname: t("我") };
   if (props.sender) return props.sender;
   if (props.peerUser) return props.peerUser;
-  return { userId: props.message.senderId, nickname: `用户 ${props.message.senderId}` };
+  return { userId: props.message.senderId, nickname: t("用户 {id}", { id: props.message.senderId }) };
 });
 const avatarName = computed(
-  () => avatarUser.value.nickname || avatarUser.value.account || `用户 ${avatarUser.value.userId}`
+  () => avatarUser.value.nickname || avatarUser.value.account || t("用户 {id}", { id: avatarUser.value.userId })
 );
 
 function contentRecord(raw: unknown): Record<string, unknown> {
@@ -109,8 +110,8 @@ const isSystem = computed(() => props.message.msgType === MSG_TYPE_SYSTEM);
 const isRecallTip = computed(() => props.message.msgType === MSG_TYPE_RECALL);
 const recallTipText = computed(() => {
   const operatorId = numberField("operatorId");
-  if (operatorId === props.selfId) return "你撤回了一条消息";
-  return `${avatarName.value}撤回了一条消息`;
+  if (operatorId === props.selfId) return t("你撤回了一条消息");
+  return t("{name}撤回了一条消息", { name: avatarName.value });
 });
 const isText = computed(() => props.message.msgType === MSG_TYPE_TEXT);
 const read = computed(() => isSelf.value && props.peerReadSeq >= props.message.seq && props.message.seq > 0);
@@ -258,11 +259,11 @@ function submitEdit(): void {
   localEditError.value = "";
   const value = editDraft.value;
   if (!value.trim()) {
-    localEditError.value = "消息不能为空";
+    localEditError.value = t("消息不能为空");
     return;
   }
   if (value.length > runtime.msg.textMaxLen) {
-    localEditError.value = `消息不能超过 ${runtime.msg.textMaxLen} 个字符`;
+    localEditError.value = t("消息不能超过 {max} 个字符", { max: runtime.msg.textMaxLen });
     return;
   }
   if (props.editSaving) return;
@@ -277,7 +278,7 @@ function cancelEdit(): void {
 
 <template>
   <div v-if="isRecalled" class="message-row" data-testid="message-recalled">
-    <div class="recalled-tip">消息已撤回</div>
+    <div class="recalled-tip">{{ $t("消息已撤回") }}</div>
   </div>
   <div v-else-if="isSystem" class="message-row" data-testid="message-system">
     <div class="system-tip">{{ text }}</div>
@@ -297,11 +298,11 @@ function cancelEdit(): void {
       <div v-if="!isSelf && showSenderName" class="message-sender-name">{{ avatarName }}</div>
       <div v-if="quotedPreview" class="message-quote" data-testid="message-quote">
         <BaseIcon name="reply" :size="12" />
-        引用：{{ quotedPreview }}
+        {{ $t("引用") }}：{{ quotedPreview }}
       </div>
       <div class="message-bubble-line">
         <div v-if="message.uploading" class="message-bubble upload-bubble" data-testid="upload-bubble">
-          <span class="upload-name">{{ message.uploadName || "上传中" }}</span>
+          <span class="upload-name">{{ message.uploadName || $t("上传中") }}</span>
           <span class="upload-percent" data-testid="upload-progress">{{ uploadProgress }}%</span>
           <progress :value="uploadProgress" max="100" />
           <button
@@ -310,7 +311,7 @@ function cancelEdit(): void {
             data-testid="upload-cancel"
             @click="emit('cancel-upload', message.clientMsgId ?? '')"
           >
-            取消上传
+            {{ $t("取消上传") }}
           </button>
         </div>
         <div v-else-if="isText && editing" class="message-edit-box" data-testid="message-edit-box">
@@ -327,7 +328,7 @@ function cancelEdit(): void {
             {{ editError || localEditError }}
           </div>
           <div class="message-edit-actions">
-            <button type="button" class="message-edit-button" data-testid="message-edit-cancel" @click="cancelEdit">取消</button>
+            <button type="button" class="message-edit-button" data-testid="message-edit-cancel" @click="cancelEdit">{{ $t("取消") }}</button>
             <button
               type="button"
               class="message-edit-button primary"
@@ -335,7 +336,7 @@ function cancelEdit(): void {
               :disabled="editSaving"
               @click="submitEdit"
             >
-              保存
+              {{ $t("保存") }}
             </button>
           </div>
         </div>
@@ -369,22 +370,22 @@ function cancelEdit(): void {
         </div>
         <div v-else class="message-bubble unsupported-bubble" data-testid="message-other">
           <BaseIcon name="file" :size="15" />
-          该消息类型暂不支持查看，请升级客户端
+          {{ $t("该消息类型暂不支持查看，请升级客户端") }}
         </div>
       </div>
       <div class="message-meta">
         <span v-if="timeLabel" class="message-time">{{ timeLabel }}</span>
-        <span v-if="message.editedAt && !isRecalled" class="message-edited" data-testid="message-edited">已编辑</span>
-        <span v-if="message.uploading" data-testid="message-uploading">上传中…</span>
-        <span v-else-if="message.sending" data-testid="message-sending">发送中…</span>
-        <span v-else-if="read" data-testid="message-read">已读</span>
+        <span v-if="message.editedAt && !isRecalled" class="message-edited" data-testid="message-edited">{{ $t("已编辑") }}</span>
+        <span v-if="message.uploading" data-testid="message-uploading">{{ $t("上传中…") }}</span>
+        <span v-else-if="message.sending" data-testid="message-sending">{{ $t("发送中…") }}</span>
+        <span v-else-if="read" data-testid="message-read">{{ $t("已读") }}</span>
         <button
           v-if="message.failed"
           class="message-failed"
           data-testid="retry-message"
           @click="emit('retry', message.clientMsgId ?? '')"
         >
-          发送失败，可重试
+          {{ $t("发送失败，可重试") }}
         </button>
       </div>
     </div>
@@ -399,19 +400,19 @@ function cancelEdit(): void {
         @contextmenu.prevent
       >
         <button v-if="canReply" type="button" role="menuitem" class="message-context-menu-item" data-testid="reply-message" @click="emitReply">
-          回复
+          {{ $t("回复") }}
         </button>
         <button v-if="canForward" type="button" role="menuitem" class="message-context-menu-item" data-testid="forward-message" @click="emitForward">
-          转发
+          {{ $t("转发") }}
         </button>
         <button v-if="canFavorite" type="button" role="menuitem" class="message-context-menu-item" data-testid="favorite-message" @click="emitFavorite">
-          收藏
+          {{ $t("收藏") }}
         </button>
         <button v-if="canDownload" type="button" role="menuitem" class="message-context-menu-item" data-testid="download-message" @click="emitDownload">
-          下载
+          {{ $t("下载") }}
         </button>
         <button v-if="canEdit" type="button" role="menuitem" class="message-context-menu-item" data-testid="edit-message" @click="startEdit">
-          编辑
+          {{ $t("编辑") }}
         </button>
         <button
           v-if="canRecall"
@@ -421,7 +422,7 @@ function cancelEdit(): void {
           data-testid="recall-message"
           @click="emitRecall"
         >
-          撤回
+          {{ $t("撤回") }}
         </button>
       </div>
     </Teleport>

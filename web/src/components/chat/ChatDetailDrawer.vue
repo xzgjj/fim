@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "@/i18n/locales";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, ref, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -40,7 +41,7 @@ const conversationItem = computed(() =>
   conversation.list.find((item) => item.id === props.conversationId)
 );
 const peer = computed(() => conversationItem.value?.peer);
-const peerTitle = computed(() => (conversationItem.value ? conversation.titleOf(conversationItem.value) : "会话"));
+const peerTitle = computed(() => (conversationItem.value ? conversation.titleOf(conversationItem.value) : t("会话")));
 const remark = ref("");
 const editingRemark = ref(false);
 const pinned = computed(() => Boolean(conversationItem.value?.pinned));
@@ -72,7 +73,7 @@ function saveRemark(): void {
   if (!props.conversationId) return;
   prefs.setRemarkForConversation(props.conversationId, conversationItem.value, remark.value);
   editingRemark.value = false;
-  ElMessage.success("备注已保存");
+  ElMessage.success(t("备注已保存"));
 }
 
 function toggleMute(next: boolean): void {
@@ -93,7 +94,7 @@ async function clearHistory(): Promise<void> {
   const convId = props.conversationId;
   if (!convId) return;
   try {
-    await ElMessageBox.confirm("清空后本机将不再显示该会话的历史消息，服务端记录不受影响。", "清空聊天记录", {
+    await ElMessageBox.confirm(t("清空后本机将不再显示该会话的历史消息，服务端记录不受影响。"), t("清空聊天记录"), {
       type: "warning"
     });
   } catch {
@@ -103,7 +104,7 @@ async function clearHistory(): Promise<void> {
   const maxSeq = bucket?.maxSeq ?? conversationItem.value?.lastSeq ?? 0;
   prefs.clearConversation(convId, maxSeq);
   emit("cleared", convId);
-  ElMessage.success("已清空本机聊天记录");
+  ElMessage.success(t("已清空本机聊天记录"));
 }
 
 function startCall(media: "audio" | "video"): void {
@@ -123,63 +124,63 @@ function startCall(media: "audio" | "video"): void {
           :size="64"
         />
         <strong data-testid="detail-peer-name">{{ peerTitle }}</strong>
-        <span>账号：{{ peer?.account || "—" }}</span>
+        <span>{{ $t("账号") }}：{{ peer?.account || "—" }}</span>
         <span v-if="peer?.signature">{{ peer.signature }}</span>
       </div>
 
       <div class="detail-actions">
         <button type="button" class="ghost-button" data-testid="detail-call-audio" @click="startCall('audio')">
-          <BaseIcon name="phone" :size="14" />语音通话
+          <BaseIcon name="phone" :size="14" />{{ $t("语音通话") }}
         </button>
         <button type="button" class="ghost-button" data-testid="detail-call-video" @click="startCall('video')">
-          <BaseIcon name="video" :size="14" />视频通话
+          <BaseIcon name="video" :size="14" />{{ $t("视频通话") }}
         </button>
       </div>
 
       <div class="detail-section">
         <div class="detail-row">
-          <span class="detail-row-label">备注</span>
+          <span class="detail-row-label">{{ $t("备注") }}</span>
           <input
             v-if="editingRemark"
             v-model="remark"
             class="detail-inline-input"
             maxlength="32"
-            placeholder="仅自己可见"
+            :placeholder="$t('仅自己可见')"
             data-testid="detail-peer-remark-input"
             @keyup.enter="saveRemark"
             @blur="saveRemark"
           />
           <button v-else type="button" class="detail-row-value" data-testid="detail-peer-remark-edit" @click="editingRemark = true">
-            {{ remark || "仅自己可见" }}
+            {{ remark || $t("仅自己可见") }}
           </button>
         </div>
         <button type="button" class="detail-row clickable" data-testid="detail-peer-files" @click="openFiles">
-          <span class="detail-row-label">聊天文件</span>
-          <span class="detail-row-value">查看<BaseIcon name="chevron" :size="12" /></span>
+          <span class="detail-row-label">{{ $t("聊天文件") }}</span>
+          <span class="detail-row-value">{{ $t("查看") }}<BaseIcon name="chevron" :size="12" /></span>
         </button>
       </div>
 
       <div class="detail-section">
         <div class="detail-row">
-          <span class="detail-row-label">消息免打扰</span>
+          <span class="detail-row-label">{{ $t("消息免打扰") }}</span>
           <WxSwitch
             :model-value="muted"
-            aria-label="消息免打扰"
+            :aria-label="$t('消息免打扰')"
             data-testid="detail-peer-switch-mute"
             @update:model-value="toggleMute"
           />
         </div>
         <div class="detail-row">
-          <span class="detail-row-label">置顶聊天</span>
+          <span class="detail-row-label">{{ $t("置顶聊天") }}</span>
           <WxSwitch
             :model-value="pinned"
-            aria-label="置顶聊天"
+            :aria-label="$t('置顶聊天')"
             data-testid="detail-peer-switch-pin"
             @update:model-value="togglePin"
           />
         </div>
       </div>
-      <button type="button" class="detail-danger" data-testid="detail-peer-clear-history" @click="clearHistory">清空聊天记录</button>
+      <button type="button" class="detail-danger" data-testid="detail-peer-clear-history" @click="clearHistory">{{ $t("清空聊天记录") }}</button>
     </div>
   </aside>
 </template>

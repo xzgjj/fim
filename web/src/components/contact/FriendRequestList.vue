@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "@/i18n/locales";
 import { ElButton, ElTag, ElMessage } from "element-plus";
 
 import { useContactStore } from "@/stores/contact";
@@ -25,18 +26,18 @@ const STATUS_TEXT: Record<number, string> = {
 };
 
 function displayName(req: FriendRequestDTO): string {
-  if (props.mode === "sent") return req.toNickname || req.toAccount || `用户 ${req.toUserId}`;
-  return req.fromNickname || req.fromAccount || `用户 ${req.fromUserId}`;
+  if (props.mode === "sent") return req.toNickname || req.toAccount || t("用户 {id}", { id: req.toUserId });
+  return req.fromNickname || req.fromAccount || t("用户 {id}", { id: req.fromUserId });
 }
 
 function statusText(status: number): string {
-  return STATUS_TEXT[status] ?? "未知状态";
+  return t(STATUS_TEXT[status] ?? "未知状态");
 }
 
 async function handle(req: FriendRequestDTO, action: "accept" | "reject"): Promise<void> {
   try {
     await contact.handleRequest(req.requestId, action);
-    ElMessage.success(action === "accept" ? "已同意好友申请" : "已拒绝好友申请");
+    ElMessage.success(t(action === "accept" ? "已同意好友申请" : "已拒绝好友申请"));
     emit("changed");
   } catch (err) {
     ElMessage.error(errorMessage(-1, err instanceof Error ? err.message : ""));
@@ -46,7 +47,7 @@ async function handle(req: FriendRequestDTO, action: "accept" | "reject"): Promi
 async function cancel(req: FriendRequestDTO): Promise<void> {
   try {
     await contact.cancelRequest(req.requestId);
-    ElMessage.success("已撤回申请");
+    ElMessage.success(t("已撤回申请"));
     emit("changed");
   } catch (err) {
     ElMessage.error(errorMessage(-1, err instanceof Error ? err.message : ""));
@@ -59,12 +60,12 @@ async function cancel(req: FriendRequestDTO): Promise<void> {
     <div v-for="req in requests" :key="req.requestId" class="request-item" data-testid="friend-request-item">
       <div class="request-main">
         <strong>{{ displayName(req) }}</strong>
-        <span class="request-message">{{ req.message || "请求添加为好友" }}</span>
+        <span class="request-message">{{ req.message || $t("请求添加为好友") }}</span>
       </div>
       <div class="request-actions">
         <template v-if="mode !== 'sent' && req.status === FRIEND_REQUEST_PENDING">
-          <ElButton size="small" type="primary" data-testid="accept-request" @click="handle(req, 'accept')">同意</ElButton>
-          <ElButton size="small" data-testid="reject-request" @click="handle(req, 'reject')">拒绝</ElButton>
+          <ElButton size="small" type="primary" data-testid="accept-request" @click="handle(req, 'accept')">{{ $t("同意") }}</ElButton>
+          <ElButton size="small" data-testid="reject-request" @click="handle(req, 'reject')">{{ $t("拒绝") }}</ElButton>
         </template>
         <ElTag v-else size="small">{{ statusText(req.status) }}</ElTag>
         <ElButton
@@ -74,10 +75,10 @@ async function cancel(req: FriendRequestDTO): Promise<void> {
           data-testid="cancel-request"
           @click="cancel(req)"
         >
-          撤回
+          {{ $t("撤回") }}
         </ElButton>
       </div>
     </div>
-    <div v-if="requests.length === 0" class="empty-hint">暂无好友申请</div>
+    <div v-if="requests.length === 0" class="empty-hint">{{ $t("暂无好友申请") }}</div>
   </div>
 </template>

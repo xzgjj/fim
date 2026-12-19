@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 
 import { resolveAvatarUrl } from "@/avatar/avatarCache";
+import { t } from "@/i18n/locales";
 
 const props = withDefaults(
   defineProps<{
@@ -42,8 +43,8 @@ const PALETTE = ["#5b8def", "#f2994a", "#27ae60", "#9b51e0", "#eb5757", "#2d9cdb
 
 const initials = computed(() => {
   const label = (props.name || "").trim();
-  if (!label) return props.group ? "群" : "?";
-  if (props.group) return "群";
+  if (!label) return props.group ? t("群") : "?";
+  if (props.group) return t("群");
   const first = Array.from(label)[0] ?? "?";
   return first.toUpperCase();
 });

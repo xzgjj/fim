@@ -40,16 +40,16 @@ onBeforeUnmount(() => ringtone.stop());
       </div>
       <div class="incoming-name" data-testid="incoming-caller">{{ callerName }}</div>
       <div class="incoming-media" data-testid="incoming-media">
-        {{ media === "video" ? "邀请你进行视频通话" : "邀请你进行语音通话" }}
+        {{ media === "video" ? $t("邀请你进行视频通话") : $t("邀请你进行语音通话") }}
       </div>
       <div class="incoming-actions">
         <button type="button" class="call-reject" data-testid="incoming-reject" @click="emit('reject')">
           <BaseIcon name="phone" :size="20" />
-          拒绝
+          {{ $t("拒绝") }}
         </button>
         <button type="button" class="call-accept" data-testid="incoming-accept" @click="emit('accept')">
           <BaseIcon :name="media === 'video' ? 'video-call' : 'phone'" :size="20" />
-          接听
+          {{ $t("接听") }}
         </button>
       </div>
     </div>

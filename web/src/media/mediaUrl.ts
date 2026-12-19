@@ -1,9 +1,10 @@
 import { fileApi } from "@/api/file";
 import { runtime } from "@/config/runtime";
+import { t } from "@/i18n/locales";
 import type { FileAccess } from "@/types";
 
 export class MediaUrlError extends Error {
-  constructor(message = "文件加载失败，请重试") {
+  constructor(message = t("文件加载失败，请重试")) {
     super(message);
     this.name = "MediaUrlError";
   }

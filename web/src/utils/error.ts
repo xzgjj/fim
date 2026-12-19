@@ -1,3 +1,5 @@
+import { t } from "@/i18n/locales";
+
 export const ErrorCode = {
   INVALID_PARAM: 10001,
   PAYLOAD_TOO_LARGE: 10002,
@@ -100,9 +102,9 @@ const ERROR_TEXT: Record<number, string> = {
 /** Maps a business error code to user-facing copy; unknown codes fall back. */
 export function errorMessage(code: number, fallback?: string): string {
   const mapped = ERROR_TEXT[code];
-  if (mapped) return mapped;
-  if (fallback && fallback.length > 0) return fallback;
-  return "操作失败";
+  if (mapped) return t(mapped);
+  if (fallback && fallback.length > 0) return t(fallback);
+  return t("操作失败");
 }
 
 export function isApiError(err: unknown): err is ApiError {

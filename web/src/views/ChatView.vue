@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from "@/i18n/locales";
 import { ElMessage } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -83,7 +84,7 @@ const callPeerName = computed(() => {
   const state = callState.value;
   if (state.name === "idle") return "";
   const conv = conversation.list.find((c) => c.peer?.userId === state.peerUserId);
-  return conv ? conversation.titleOf(conv) : `用户 ${state.peerUserId}`;
+  return conv ? conversation.titleOf(conv) : t("用户 {id}", { id: state.peerUserId });
 });
 
 const activeId = computed(() => conversation.activeId);
@@ -106,7 +107,7 @@ const headerTitle = computed(() => {
   const conv = activeConversation.value;
   if (!conv) return "";
   const title = conversation.titleOf(conv);
-  if (title.startsWith("会话 ")) {
+  if (title.startsWith(t("会话 "))) {
     const groupName = groupStore.allGroups.find((g) => g.conversationId === conv.id)?.name;
     if (groupName) return groupName;
   }
@@ -121,7 +122,7 @@ const activeGroupId = computed<number | null>(() => {
 });
 const selfUser = computed(() => ({
   userId: auth.userId,
-  nickname: auth.user?.nickname || auth.user?.account || "我",
+  nickname: auth.user?.nickname || auth.user?.account || t("我"),
   account: auth.user?.account,
   avatarFileId: auth.user?.avatarFileId
 }));
@@ -156,7 +157,7 @@ watch(
   () => groupStore.lastDisbandedGroupId,
   (groupId) => {
     if (groupId === null || activeGroupId.value === null || groupId !== activeGroupId.value) return;
-    ElMessage.warning("群已解散");
+    ElMessage.warning(t("群已解散"));
     manageVisible.value = false;
     conversation.activeId = null;
     void router.push({ name: "groups" });
@@ -326,7 +327,7 @@ async function onComposerMedia(
     }
   } catch (err) {
     if (isUploadCancelled(err)) return;
-    const message = err instanceof Error && err.message ? err.message : "上传失败，请重试";
+    const message = err instanceof Error && err.message ? err.message : t("上传失败，请重试");
     pageError.value = message;
     ElMessage.error(message);
   }
@@ -351,7 +352,7 @@ async function downloadMessage(messageId: number): Promise<void> {
   try {
     await downloadFile(fileId, { filename });
   } catch (err) {
-    ElMessage.error(err instanceof Error && err.message ? err.message : "文件下载失败，请稍后重试");
+    ElMessage.error(err instanceof Error && err.message ? err.message : t("文件下载失败，请稍后重试"));
   }
 }
 
@@ -370,7 +371,7 @@ async function onComposerVoice(payload: { blob: Blob; filename: string; duration
     });
   } catch (err) {
     if (isUploadCancelled(err)) return;
-    const message = err instanceof Error && err.message ? err.message : "上传失败，请重试";
+    const message = err instanceof Error && err.message ? err.message : t("上传失败，请重试");
     pageError.value = message;
     ElMessage.error(message);
   }
@@ -519,7 +520,7 @@ async function favoriteMessage(messageId: number): Promise<void> {
   if (!messageId) return;
   try {
     await addFavorite(messageId);
-    ElMessage.success("已收藏");
+    ElMessage.success(t("已收藏"));
   } catch (err) {
     ElMessage.error(errorMessage(-1, err instanceof Error ? err.message : ""));
   }
@@ -537,7 +538,7 @@ async function confirmForward(targetConversationId: number): Promise<void> {
   forwarding.value = true;
   try {
     await messageStore.forwardMessage(source.id, targetConversationId);
-    ElMessage.success("已转发");
+    ElMessage.success(t("已转发"));
     forwardVisible.value = false;
     forwardTarget.value = null;
   } catch (err) {
@@ -579,15 +580,15 @@ function onDetailLeft(): void {
       <main class="chat-main">
         <header class="chat-header">
           <div class="chat-header-title">
-            <strong data-testid="chat-header-title">{{ headerTitle || "请选择会话" }}</strong>
+            <strong data-testid="chat-header-title">{{ headerTitle || $t("请选择会话") }}</strong>
           </div>
           <div class="chat-header-actions">
             <button
               v-if="isSingleChat"
               type="button"
               class="icon-button"
-              title="语音通话"
-              aria-label="语音通话"
+              :title="$t('语音通话')"
+              :aria-label="$t('语音通话')"
               data-testid="call-audio-button"
               :disabled="!connection.connected || callState.name !== 'idle'"
               @click="startCall('audio')"
@@ -598,8 +599,8 @@ function onDetailLeft(): void {
               v-if="isSingleChat"
               type="button"
               class="icon-button"
-              title="视频通话"
-              aria-label="视频通话"
+              :title="$t('视频通话')"
+              :aria-label="$t('视频通话')"
               data-testid="call-video-button"
               :disabled="!connection.connected || callState.name !== 'idle'"
               @click="startCall('video')"
@@ -611,8 +612,8 @@ function onDetailLeft(): void {
               type="button"
               class="icon-button"
               :class="{ active: isPinned }"
-              :title="isPinned ? '取消置顶' : '置顶会话'"
-              :aria-label="isPinned ? '取消置顶' : '置顶会话'"
+              :title="isPinned ? $t('取消置顶') : $t('置顶会话')"
+              :aria-label="isPinned ? $t('取消置顶') : $t('置顶会话')"
               data-testid="pin-button"
               @click="togglePin"
             >
@@ -622,8 +623,8 @@ function onDetailLeft(): void {
               v-if="activeGroupId !== null"
               type="button"
               class="icon-button"
-              title="群成员管理"
-              aria-label="群成员管理"
+              :title="$t('群成员管理')"
+              :aria-label="$t('群成员管理')"
               data-testid="open-group-manage"
               @click="manageVisible = true"
             >
@@ -634,8 +635,8 @@ function onDetailLeft(): void {
               type="button"
               class="icon-button"
               :class="{ active: detailVisible }"
-              title="聊天信息"
-              aria-label="聊天信息"
+              :title="$t('聊天信息')"
+              :aria-label="$t('聊天信息')"
               data-testid="open-chat-detail"
               @click="detailVisible = !detailVisible"
             >
@@ -686,8 +687,8 @@ function onDetailLeft(): void {
             </template>
             <div v-else class="chat-placeholder">
               <div class="empty-illustration"><BaseIcon name="chat" :size="46" /></div>
-              <strong>选择一个会话开始聊天</strong>
-              <span>从左侧选择好友或群聊，或前往通讯录发起新对话</span>
+              <strong>{{ $t("选择一个会话开始聊天") }}</strong>
+              <span>{{ $t("从左侧选择好友或群聊，或前往通讯录发起新对话") }}</span>
             </div>
           </div>
           <GroupDetailDrawer

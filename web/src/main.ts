@@ -3,6 +3,7 @@ import { watch } from "vue";
 import { createApp } from "vue";
 import "element-plus/dist/index.css";
 
+import { $t } from "@/i18n/locales";
 import App from "./App.vue";
 import { configureHttpHooks } from "./api/http";
 import { installUiScale } from "./composables/uiScale";
@@ -23,6 +24,7 @@ import "./styles/wechat.css";
 async function bootstrap(): Promise<void> {
   await initRuntime();
   const app = createApp(App);
+  app.config.globalProperties.$t = $t;
   const pinia = createPinia();
   app.use(pinia);
 

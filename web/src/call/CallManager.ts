@@ -1,5 +1,6 @@
 import { callApi } from "@/api/call";
 import { runtime } from "@/config/runtime";
+import { t } from "@/i18n/locales";
 import { Cmd } from "@/realtime/frames";
 import { getRealtimeClient } from "@/realtime/instance";
 import type { CallMedia, CallState, IceConfig } from "@/types";
@@ -57,21 +58,21 @@ type ActiveState = Extract<CallState, { callId: string }>;
 export function callReasonText(reason: string | undefined): string {
   switch (reason) {
     case "rejected":
-      return "对方已拒绝";
+      return t("对方已拒绝");
     case "timeout":
-      return "对方无人接听";
+      return t("对方无人接听");
     case "busy":
-      return "对方正在通话中";
+      return t("对方正在通话中");
     case "offline":
-      return "对方不在线";
+      return t("对方不在线");
     case "other_device_accepted":
-      return "已在其他设备接听";
+      return t("已在其他设备接听");
     case "cancelled":
-      return "对方已取消";
+      return t("对方已取消");
     case "connection_failed":
-      return "通话连接失败";
+      return t("通话连接失败");
     case "hangup":
-      return "对方已挂断";
+      return t("对方已挂断");
     default:
       return "";
   }
@@ -163,7 +164,7 @@ export class CallManager {
   private mediaDevices(): MediaDevicesLike {
     if (this.deps.getMediaDevices) return this.deps.getMediaDevices();
     if (typeof navigator === "undefined" || !navigator.mediaDevices) {
-      throw Object.assign(new Error("当前环境不支持音视频通话"), { name: "NotFoundError" });
+      throw Object.assign(new Error(t("当前环境不支持音视频通话")), { name: "NotFoundError" });
     }
     return navigator.mediaDevices;
   }
@@ -302,7 +303,7 @@ export class CallManager {
       return true;
     } catch {
       this.cleanup();
-      this.notify("发起通话失败，请重试");
+      this.notify(t("发起通话失败，请重试"));
       return false;
     }
   }
@@ -343,7 +344,7 @@ export class CallManager {
       this.safeSend(Cmd.callReject, { callId, reason: "declined" });
       this.cleanup();
       this.setState({ name: "idle" });
-      this.notify("接听失败，请重试");
+      this.notify(t("接听失败，请重试"));
     }
   }
 

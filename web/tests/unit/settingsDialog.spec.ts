@@ -13,6 +13,7 @@ vi.mock("vue-router", () => ({ useRouter: () => router }));
 vi.mock("@/api/auth", () => ({ authApi: authApiMock }));
 
 import SettingsDialog from "@/components/settings/SettingsDialog.vue";
+import { setLocale, useI18n } from "@/i18n/locales";
 import { useAuthStore } from "@/stores/auth";
 import { usePreferencesStore } from "@/stores/preferences";
 
@@ -144,5 +145,42 @@ describe("SettingsDialog", () => {
     const wrapper = await mountSettings();
     await wrapper.get('[data-testid="add-account"]').trigger("click");
     expect(router.push).toHaveBeenCalledWith({ name: "login", query: { add: "1" } });
+  });
+
+  it("通用设置提供语言选项：默认中文、仅中文与英文、可扩展注册", async () => {
+    const wrapper = await mountSettings();
+    await wrapper.get('[data-testid="settings-nav-general"]').trigger("click");
+    const select = wrapper.get('[data-testid="settings-language-select"]');
+    expect((select.element as HTMLSelectElement).value).toBe("zh-CN");
+    const options = select.findAll("option");
+    expect(options.map((option) => option.text())).toEqual(["简体中文", "English"]);
+    expect(options.map((option) => option.attributes("value"))).toEqual(["zh-CN", "en-US"]);
+    expect(select.attributes("disabled")).toBeUndefined();
+  });
+
+  it("切换 English 后设置界面与全局文案立即更新并持久化", async () => {
+    const wrapper = await mountSettings();
+    await wrapper.get('[data-testid="settings-nav-general"]').trigger("click");
+    const select = wrapper.get('[data-testid="settings-language-select"]');
+    await select.setValue("en-US");
+    expect(useI18n().locale.value).toBe("en-US");
+    expect(localStorage.getItem("fim.locale.v1")).toBe("en-US");
+    expect(document.documentElement.lang).toBe("en-US");
+    expect(wrapper.get('[data-testid="settings-nav"]').text()).toContain("General");
+    expect(wrapper.get('[data-testid="settings-content"]').text()).toContain("Interface zoom");
+    expect(select.findAll("option").map((option) => option.text())).toEqual(["简体中文", "English"]);
+
+    await select.setValue("zh-CN");
+    expect(wrapper.get('[data-testid="settings-nav"]').text()).toContain("通用设置");
+    expect(localStorage.getItem("fim.locale.v1")).toBe("zh-CN");
+  });
+
+  it("外部切换语言时打开的设置面板同步更新", async () => {
+    const wrapper = await mountSettings();
+    await wrapper.get('[data-testid="settings-nav-general"]').trigger("click");
+    setLocale("en-US");
+    await flushPromises();
+    expect(wrapper.get('[data-testid="settings-nav"]').text()).toContain("Account settings");
+    expect((wrapper.get('[data-testid="settings-language-select"]').element as HTMLSelectElement).value).toBe("en-US");
   });
 });

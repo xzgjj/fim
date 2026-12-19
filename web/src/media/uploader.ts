@@ -1,5 +1,6 @@
 import { fileApi } from "@/api/file";
 import { runtime } from "@/config/runtime";
+import { t } from "@/i18n/locales";
 import { ErrorCode, errorCodeOf, errorMessage } from "@/utils/error";
 
 export type MediaKind = "image" | "file" | "voice" | "video";
@@ -21,25 +22,25 @@ export function isVideoFile(file: Blob): boolean {
 
 /** Local pre-check so oversized files fail fast before opening a request. */
 export function validateLocalFile(file: Blob, kind: MediaKind = "file"): string | undefined {
-  if (file.size <= 0) return "不能上传空文件";
+  if (file.size <= 0) return t("不能上传空文件");
   const video = kind === "video";
   const limit = video ? runtime.file.videoMaxSize : runtime.file.maxSize;
-  if (file.size > limit) return video ? "视频大小超出限制，请压缩后发送" : "文件大小超出限制，请压缩后发送";
+  if (file.size > limit) return video ? t("视频大小超出限制，请压缩后发送") : t("文件大小超出限制，请压缩后发送");
   return undefined;
 }
 
 export function mapUploadError(err: unknown): string {
   const code = errorCodeOf(err);
-  if (code === ErrorCode.FILE_TOO_LARGE) return "文件大小超出限制";
-  if (code === ErrorCode.FILE_TYPE_NOT_ALLOWED) return "不支持的文件类型";
-  if (code === ErrorCode.UPLOAD_FAILED) return "上传失败，请重试";
+  if (code === ErrorCode.FILE_TOO_LARGE) return t("文件大小超出限制");
+  if (code === ErrorCode.FILE_TYPE_NOT_ALLOWED) return t("不支持的文件类型");
+  if (code === ErrorCode.UPLOAD_FAILED) return t("上传失败，请重试");
   if (code !== undefined) return errorMessage(code);
-  return "上传失败，请重试";
+  return t("上传失败，请重试");
 }
 
 export class UploadCancelledError extends Error {
   constructor() {
-    super("上传已取消");
+    super(t("上传已取消"));
     this.name = "UploadCancelledError";
   }
 }
