@@ -36,6 +36,11 @@ func createStoreSingle(t *testing.T, store *model.GormStore, conv *model.Convers
 		newMemberRow(conv.ID*10+2, 0, users[1], at),
 	})
 	mustNoErr(t, err, "CreateSingleConversation")
+	for _, uid := range users {
+		m, mErr := store.GetMember(context.Background(), got.ID, uid)
+		mustNoErr(t, mErr, "GetMember")
+		mustTrue(t, m.LastMessageAt.Equal(got.LastMessageAt), "member tail=%v want %v", m.LastMessageAt, got.LastMessageAt)
+	}
 	return got
 }
 

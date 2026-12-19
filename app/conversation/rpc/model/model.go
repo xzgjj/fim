@@ -99,6 +99,8 @@ type Message struct {
 	CreatedAt      time.Time  `gorm:"column:created_at;type:datetime(3)"`
 	UpdatedAt      time.Time  `gorm:"column:updated_at;type:datetime(3)"`
 	RecalledAt     *time.Time `gorm:"column:recalled_at;type:datetime(3)"`
+	FileRefID      *uint64    `gorm:"column:file_ref_id;type:bigint unsigned GENERATED ALWAYS AS (CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.fileId')) AS UNSIGNED)) STORED;->;index:idx_file_ref"`
+	PosterRefID    *uint64    `gorm:"column:poster_ref_id;type:bigint unsigned GENERATED ALWAYS AS (CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.posterFileId')) AS UNSIGNED)) STORED;->;index:idx_poster_ref"`
 }
 
 // TableName pins the table name.

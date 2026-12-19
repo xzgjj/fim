@@ -19,9 +19,10 @@ func (s *Service) AppendCallRecord(ctx context.Context, req *pb.AppendCallRecord
 	if err := validateCallRecordReq(req); err != nil {
 		return nil, err
 	}
+	now := s.o.Now()
 	conv, err := s.o.Store.CreateSingleConversation(ctx,
-		s.singleConversation(req.CallerID, req.CalleeID),
-		s.singleMembers(req.CallerID, req.CalleeID))
+		s.singleConversation(req.CallerID, req.CalleeID, now),
+		s.singleMembers(req.CallerID, req.CalleeID, now))
 	if err != nil {
 		s.o.Logger.Error("append call record conversation failed", slog.Any("error", err))
 		return nil, errno.New(errno.InternalError, "")

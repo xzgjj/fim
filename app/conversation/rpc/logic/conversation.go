@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"time"
 
 	"fim/app/conversation/rpc/model"
 	"fim/app/conversation/rpc/pb"
@@ -176,7 +177,10 @@ func (s *Service) CreateSingleConversation(ctx context.Context, req *pb.CreateSi
 	if err := s.checkBlockedPair(ctx, req.UserID, req.PeerUserID); err != nil {
 		return nil, err
 	}
-	conv, err := s.o.Store.CreateSingleConversation(ctx, s.singleConversation(req.UserID, req.PeerUserID), s.singleMembers(req.UserID, req.PeerUserID))
+	now := s.o.Now()
+	conv, err := s.o.Store.CreateSingleConversation(ctx,
+		s.singleConversation(req.UserID, req.PeerUserID, now),
+		s.singleMembers(req.UserID, req.PeerUserID, now))
 	if err != nil {
 		s.o.Logger.Error("create single conversation failed", slog.Int64("userId", req.UserID), slog.Any("error", err))
 		return nil, errno.New(errno.InternalError, "")
@@ -208,8 +212,7 @@ func singleUniqueKey(a, b int64) string {
 	return fmt.Sprintf("s:%d:%d", a, b)
 }
 
-func (s *Service) singleConversation(uid, peerID int64) *model.Conversation {
-	now := s.o.Now()
+func (s *Service) singleConversation(uid, peerID int64, now time.Time) *model.Conversation {
 	return &model.Conversation{
 		ID:            uint64(s.o.IDs()),
 		Type:          model.TypeSingle,
@@ -221,10 +224,9 @@ func (s *Service) singleConversation(uid, peerID int64) *model.Conversation {
 	}
 }
 
-func (s *Service) singleMembers(uid, peerID int64) []*model.ConversationMember {
-	now := s.o.Now()
+func (s *Service) singleMembers(uid, peerID int64, now time.Time) []*model.ConversationMember {
 	return []*model.ConversationMember{
-		{ID: uint64(s.o.IDs()), UserID: uint64(uid), Status: model.MemberActive, JoinedAt: now, UpdatedAt: now},
-		{ID: uint64(s.o.IDs()), UserID: uint64(peerID), Status: model.MemberActive, JoinedAt: now, UpdatedAt: now},
+		{ID: uint64(s.o.IDs()), UserID: uint64(uid), Status: model.MemberActive, LastMessageAt: now, JoinedAt: now, UpdatedAt: now},
+		{ID: uint64(s.o.IDs()), UserID: uint64(peerID), Status: model.MemberActive, LastMessageAt: now, JoinedAt: now, UpdatedAt: now},
 	}
 }

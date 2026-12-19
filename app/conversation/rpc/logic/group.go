@@ -48,7 +48,7 @@ func (s *Service) CreateGroupConversation(ctx context.Context, req *pb.CreateGro
 		seen[uid] = true
 		members = append(members, &model.ConversationMember{
 			ID: uint64(s.o.IDs()), UserID: uint64(uid), Status: model.MemberActive,
-			JoinedAt: now, UpdatedAt: now,
+			LastMessageAt: now, JoinedAt: now, UpdatedAt: now,
 		})
 	}
 	if len(members) == 0 {

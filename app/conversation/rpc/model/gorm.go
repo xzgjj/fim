@@ -92,6 +92,9 @@ func (s *GormStore) createConversationWithMembers(ctx context.Context, conv *Con
 		}
 		for _, member := range members {
 			member.ConversationID = result.ID
+			if member.LastMessageAt.IsZero() {
+				member.LastMessageAt = result.LastMessageAt
+			}
 			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(member).Error; err != nil {
 				return err
 			}
@@ -116,9 +119,10 @@ func (s *GormStore) UpsertMemberActive(ctx context.Context, convID, userID uint6
 	var m ConversationMember
 	err := s.db.WithContext(ctx).Where("conversation_id = ? AND user_id = ?", convID, userID).First(&m).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
+		tail := s.conversationTail(ctx, convID, now)
 		return translate(s.db.WithContext(ctx).Create(&ConversationMember{
 			ID: uint64(now.UnixNano()) + userID, ConversationID: convID, UserID: userID,
-			Status: MemberActive, JoinedAt: now, UpdatedAt: now,
+			Status: MemberActive, LastMessageAt: tail, JoinedAt: now, UpdatedAt: now,
 		}).Error)
 	}
 	if err != nil {
@@ -127,8 +131,19 @@ func (s *GormStore) UpsertMemberActive(ctx context.Context, convID, userID uint6
 	if m.Status == MemberActive {
 		return nil
 	}
+	tail := s.conversationTail(ctx, convID, now)
 	return translate(s.db.WithContext(ctx).Model(&ConversationMember{}).Where("id = ?", m.ID).
-		Updates(map[string]any{"status": MemberActive, "updated_at": now}).Error)
+		Updates(map[string]any{"status": MemberActive, "last_message_at": tail, "updated_at": now}).Error)
+}
+
+func (s *GormStore) conversationTail(ctx context.Context, convID uint64, fallback time.Time) time.Time {
+	var tail time.Time
+	err := s.db.WithContext(ctx).Model(&Conversation{}).Where("id = ?", convID).
+		Pluck("last_message_at", &tail).Error
+	if err != nil || tail.IsZero() {
+		return fallback
+	}
+	return tail
 }
 
 // ListMemberIDsPage lists active member ids greater than cursor.

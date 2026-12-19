@@ -147,17 +147,22 @@ func (s *memStore) DisbandGroupConversation(_ context.Context, groupID uint64, n
 }
 
 func (s *memStore) UpsertMemberActive(_ context.Context, convID, userID uint64, now time.Time) error {
+	tail := now
+	if c, ok := s.convs[convID]; ok && !c.LastMessageAt.IsZero() {
+		tail = c.LastMessageAt
+	}
 	key := memberKey2(convID, userID)
 	if m, ok := s.members[key]; ok {
 		if m.Status != model.MemberActive {
 			m.Status = model.MemberActive
+			m.LastMessageAt = tail
 			m.UpdatedAt = now
 		}
 		return nil
 	}
 	s.members[key] = &model.ConversationMember{
 		ID: uint64(now.UnixNano()) + userID, ConversationID: convID, UserID: userID,
-		Status: model.MemberActive, JoinedAt: now, UpdatedAt: now,
+		Status: model.MemberActive, LastMessageAt: tail, JoinedAt: now, UpdatedAt: now,
 	}
 	return nil
 }
