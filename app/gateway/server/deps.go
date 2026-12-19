@@ -100,6 +100,8 @@ type GroupClient interface {
 	MuteMember(ctx context.Context, req *grouppb.MuteMemberReq) (*grouppb.MuteMemberResp, error)
 	SetMuteAll(ctx context.Context, req *grouppb.SetMuteAllReq) (*grouppb.SetMuteAllResp, error)
 	PublishNotice(ctx context.Context, req *grouppb.PublishNoticeReq) (*grouppb.PublishNoticeResp, error)
+	UpdateNotice(ctx context.Context, req *grouppb.UpdateNoticeReq) (*grouppb.UpdateNoticeResp, error)
+	DeleteNotice(ctx context.Context, req *grouppb.DeleteNoticeReq) (*grouppb.DeleteNoticeResp, error)
 	ListNotices(ctx context.Context, req *grouppb.ListNoticesReq) (*grouppb.ListNoticesResp, error)
 	DisbandGroup(ctx context.Context, req *grouppb.DisbandGroupReq) (*grouppb.DisbandGroupResp, error)
 }

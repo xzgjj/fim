@@ -77,6 +77,12 @@ export const groupApi = {
   publishNotice(groupId: number, content: string): Promise<{ notice: GroupNoticeDTO }> {
     return http.post<{ notice: GroupNoticeDTO }>(`/groups/${groupId}/notices`, { content });
   },
+  updateNotice(groupId: number, noticeId: number, content: string): Promise<{ notice: GroupNoticeDTO }> {
+    return http.put<{ notice: GroupNoticeDTO }>(`/groups/${groupId}/notices/${noticeId}`, { content });
+  },
+  deleteNotice(groupId: number, noticeId: number): Promise<Record<string, never>> {
+    return http.delete<Record<string, never>>(`/groups/${groupId}/notices/${noticeId}`);
+  },
   notices(groupId: number, page = 1, pageSize?: number): Promise<ListResult<GroupNoticeDTO>> {
     const query = new URLSearchParams({ page: String(page) });
     if (pageSize !== undefined) query.set("pageSize", String(pageSize));

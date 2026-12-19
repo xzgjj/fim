@@ -1244,9 +1244,29 @@ export class MockBackend {
       if (!isOwner) return envelopeErr(50004, "无操作权限");
       const content = String(body.content ?? "").trim();
       if (!content) return envelopeErr(10001, "公告不能为空");
+      if (this.groupNotices.filter((n) => n.groupId === group.groupId).length >= 2) {
+        return envelopeErr(50011, "群公告最多保留 2 条，请编辑或删除旧公告");
+      }
       const notice = { noticeId: ++this.noticeSeq, groupId: group.groupId, publisherId: userId, content, createdAt: nowMs() };
-      this.groupNotices.push(notice);
+      this.groupNotices.unshift(notice);
       return envelopeOk({ notice });
+    }
+    const noticeMatch = /^\/groups\/\d+\/notices\/(\d+)$/.exec(path);
+    if (noticeMatch) {
+      if (!isOwner) return envelopeErr(50004, "无操作权限");
+      const noticeId = Number(noticeMatch[1]);
+      const index = this.groupNotices.findIndex((n) => n.noticeId === noticeId && n.groupId === group.groupId);
+      if (index < 0) return envelopeErr(50012, "群公告不存在或已删除");
+      if (method === "PUT") {
+        const content = String(body.content ?? "").trim();
+        if (!content) return envelopeErr(10001, "公告不能为空");
+        this.groupNotices[index]!.content = content;
+        return envelopeOk({ notice: this.groupNotices[index] });
+      }
+      if (method === "DELETE") {
+        this.groupNotices.splice(index, 1);
+        return envelopeOk({});
+      }
     }
     if (path.endsWith("/join-requests") && method === "POST") {
       const existing = this.joinRequests.find((r) => r.groupId === group.groupId && r.userId === userId && r.status === 0);

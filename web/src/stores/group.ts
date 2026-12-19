@@ -154,11 +154,23 @@ export const useGroupStore = defineStore("group", {
       await this.fetchGroup(groupId);
     },
     async fetchNotices(groupId: number): Promise<void> {
+      if (!(groupId > 0)) return;
       const page = await groupApi.notices(groupId, 1, runtime.page.maxSize);
       this.notices = page.items;
     },
     async publishNotice(groupId: number, content: string): Promise<void> {
+      if (!(groupId > 0)) return;
       await groupApi.publishNotice(groupId, content);
+      await this.fetchNotices(groupId);
+    },
+    async updateNotice(groupId: number, noticeId: number, content: string): Promise<void> {
+      if (!(groupId > 0) || !(noticeId > 0)) return;
+      await groupApi.updateNotice(groupId, noticeId, content);
+      await this.fetchNotices(groupId);
+    },
+    async deleteNotice(groupId: number, noticeId: number): Promise<void> {
+      if (!(groupId > 0) || !(noticeId > 0)) return;
+      await groupApi.deleteNotice(groupId, noticeId);
       await this.fetchNotices(groupId);
     },
     async refreshCurrentGroup(): Promise<void> {

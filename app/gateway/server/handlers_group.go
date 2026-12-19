@@ -408,6 +408,47 @@ func (a *App) handlePublishNotice(w http.ResponseWriter, r *http.Request) {
 	response.Write(w, r, map[string]any{"notice": resp.Notice}, nil)
 }
 
+func (a *App) handleUpdateNotice(w http.ResponseWriter, r *http.Request) {
+	uid, gid, ok := a.groupPathCaller(w, r)
+	if !ok {
+		return
+	}
+	noticeID, err := pathID(r, "noticeId")
+	if err != nil {
+		response.Write(w, r, nil, err)
+		return
+	}
+	var body publishNoticeReq
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	resp, rpcErr := a.group.UpdateNotice(r.Context(), &grouppb.UpdateNoticeReq{
+		OperatorID: uid, GroupID: gid, NoticeID: noticeID, Content: body.Content,
+	})
+	if a.rpcFailed(w, r, "group.UpdateNotice", rpcErr) {
+		return
+	}
+	response.Write(w, r, map[string]any{"notice": resp.Notice}, nil)
+}
+
+func (a *App) handleDeleteNotice(w http.ResponseWriter, r *http.Request) {
+	uid, gid, ok := a.groupPathCaller(w, r)
+	if !ok {
+		return
+	}
+	noticeID, err := pathID(r, "noticeId")
+	if err != nil {
+		response.Write(w, r, nil, err)
+		return
+	}
+	if _, rpcErr := a.group.DeleteNotice(r.Context(), &grouppb.DeleteNoticeReq{
+		OperatorID: uid, GroupID: gid, NoticeID: noticeID,
+	}); a.rpcFailed(w, r, "group.DeleteNotice", rpcErr) {
+		return
+	}
+	response.Write(w, r, map[string]any{}, nil)
+}
+
 func (a *App) handleListGroupNotices(w http.ResponseWriter, r *http.Request) {
 	uid, gid, ok := a.groupPathCaller(w, r)
 	if !ok {

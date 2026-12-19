@@ -32,6 +32,8 @@ const (
 	EventMuteAll         = "group.mute_all"
 	EventDisbanded       = "group.disbanded"
 	EventNoticePublished = "group.notice.published"
+	EventNoticeUpdated   = "group.notice.updated"
+	EventNoticeDeleted   = "group.notice.deleted"
 	EventJoinApplied     = "group.join.applied"
 	EventJoinRejected    = "group.join.rejected"
 	EventBanned          = "group.banned"

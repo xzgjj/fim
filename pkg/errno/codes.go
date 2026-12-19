@@ -47,6 +47,8 @@ const (
 	OwnerCannotLeave      Code = 50008
 	CannotOperateOwner    Code = 50009
 	JoinRequestNotFound   Code = 50010
+	NoticeLimitExceeded   Code = 50011
+	NoticeNotFound        Code = 50012
 
 	FileTooLarge       Code = 60001
 	FileTypeNotAllowed Code = 60002
@@ -100,6 +102,8 @@ var definitions = []Meta{
 	{OwnerCannotLeave, "OwnerCannotLeave", "群主不能直接退群"},
 	{CannotOperateOwner, "CannotOperateOwner", "不能操作群主"},
 	{JoinRequestNotFound, "JoinRequestNotFound", "入群申请不存在或已处理"},
+	{NoticeLimitExceeded, "NoticeLimitExceeded", "群公告最多保留 2 条，请编辑或删除旧公告"},
+	{NoticeNotFound, "NoticeNotFound", "群公告不存在或已删除"},
 	{FileTooLarge, "FileTooLarge", "文件超过大小限制"},
 	{FileTypeNotAllowed, "FileTypeNotAllowed", "文件类型不允许"},
 	{FileNotFound, "FileNotFound", "文件不存在或无访问权限"},

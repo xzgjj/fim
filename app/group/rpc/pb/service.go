@@ -27,6 +27,8 @@ type GroupServer interface {
 	MuteMember(ctx context.Context, req *MuteMemberReq) (*MuteMemberResp, error)
 	SetMuteAll(ctx context.Context, req *SetMuteAllReq) (*SetMuteAllResp, error)
 	PublishNotice(ctx context.Context, req *PublishNoticeReq) (*PublishNoticeResp, error)
+	UpdateNotice(ctx context.Context, req *UpdateNoticeReq) (*UpdateNoticeResp, error)
+	DeleteNotice(ctx context.Context, req *DeleteNoticeReq) (*DeleteNoticeResp, error)
 	ListNotices(ctx context.Context, req *ListNoticesReq) (*ListNoticesResp, error)
 	DisbandGroup(ctx context.Context, req *DisbandGroupReq) (*DisbandGroupResp, error)
 	CheckSendPermission(ctx context.Context, req *CheckSendPermissionReq) (*CheckSendPermissionResp, error)
@@ -62,6 +64,8 @@ var GroupServiceDesc = grpc.ServiceDesc{
 		{MethodName: "MuteMember", Handler: rpcx.UnaryHandler(newMuteMemberResp, GroupServer.MuteMember)},
 		{MethodName: "SetMuteAll", Handler: rpcx.UnaryHandler(newSetMuteAllResp, GroupServer.SetMuteAll)},
 		{MethodName: "PublishNotice", Handler: rpcx.UnaryHandler(newPublishNoticeResp, GroupServer.PublishNotice)},
+		{MethodName: "UpdateNotice", Handler: rpcx.UnaryHandler(newUpdateNoticeResp, GroupServer.UpdateNotice)},
+		{MethodName: "DeleteNotice", Handler: rpcx.UnaryHandler(newDeleteNoticeResp, GroupServer.DeleteNotice)},
 		{MethodName: "ListNotices", Handler: rpcx.UnaryHandler(newListNoticesResp, GroupServer.ListNotices)},
 		{MethodName: "DisbandGroup", Handler: rpcx.UnaryHandler(newDisbandGroupResp, GroupServer.DisbandGroup)},
 		{MethodName: "CheckSendPermission", Handler: rpcx.UnaryHandler(newCheckSendPermissionResp, GroupServer.CheckSendPermission)},
@@ -90,6 +94,8 @@ func newSetMemberRoleResp() *SetMemberRoleResp             { return &SetMemberRo
 func newMuteMemberResp() *MuteMemberResp                   { return &MuteMemberResp{} }
 func newSetMuteAllResp() *SetMuteAllResp                   { return &SetMuteAllResp{} }
 func newPublishNoticeResp() *PublishNoticeResp             { return &PublishNoticeResp{} }
+func newUpdateNoticeResp() *UpdateNoticeResp               { return &UpdateNoticeResp{} }
+func newDeleteNoticeResp() *DeleteNoticeResp               { return &DeleteNoticeResp{} }
 func newListNoticesResp() *ListNoticesResp                 { return &ListNoticesResp{} }
 func newDisbandGroupResp() *DisbandGroupResp               { return &DisbandGroupResp{} }
 func newCheckSendPermissionResp() *CheckSendPermissionResp { return &CheckSendPermissionResp{} }

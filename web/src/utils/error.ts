@@ -10,6 +10,7 @@ export const ErrorCode = {
   MESSAGE_NOT_FOUND: 40003,
   RECALL_EXPIRED: 40004,
   NOT_GROUP_CONVERSATION: 40005,
+  FAVORITE_NOT_FOUND: 40006,
   FILE_TOO_LARGE: 60001,
   FILE_TYPE_NOT_ALLOWED: 60002,
   FILE_NOT_FOUND: 60003,
@@ -34,6 +35,8 @@ export const ErrorCode = {
   OWNER_CANNOT_LEAVE: 50008,
   CANNOT_OPERATE_OWNER: 50009,
   JOIN_REQUEST_NOT_FOUND: 50010,
+  NOTICE_LIMIT_EXCEEDED: 50011,
+  NOTICE_NOT_FOUND: 50012,
   INTERNAL_ERROR: 80001,
   RATE_LIMITED: 90001
 } as const;
@@ -68,6 +71,7 @@ const ERROR_TEXT: Record<number, string> = {
   [ErrorCode.NOT_CONVERSATION_MEMBER]: "你不在该会话中",
   [ErrorCode.MESSAGE_NOT_FOUND]: "消息不存在",
   [ErrorCode.RECALL_EXPIRED]: "超过可撤回时间",
+  [ErrorCode.FAVORITE_NOT_FOUND]: "收藏不存在或已删除",
   [ErrorCode.CANNOT_ADD_SELF]: "不能添加自己为好友",
   [ErrorCode.ALREADY_FRIENDS]: "你们已经是好友",
   [ErrorCode.FRIEND_REQUEST_NOT_FOUND]: "好友申请不存在或已处理",
@@ -83,6 +87,8 @@ const ERROR_TEXT: Record<number, string> = {
   [ErrorCode.OWNER_CANNOT_LEAVE]: "群主不能退出群聊，请先转让或解散群",
   [ErrorCode.CANNOT_OPERATE_OWNER]: "不能操作群主",
   [ErrorCode.JOIN_REQUEST_NOT_FOUND]: "入群申请不存在或已处理",
+  [ErrorCode.NOTICE_LIMIT_EXCEEDED]: "群公告最多保留 2 条，请编辑或删除旧公告",
+  [ErrorCode.NOTICE_NOT_FOUND]: "群公告不存在或已删除",
   [ErrorCode.INTERNAL_ERROR]: "服务暂不可用，请稍后重试",
   [ErrorCode.RATE_LIMITED]: "操作过于频繁"
 };

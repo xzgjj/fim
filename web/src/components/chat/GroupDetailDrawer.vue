@@ -9,6 +9,7 @@ import BaseIcon from "@/components/BaseIcon.vue";
 import GroupAvatar from "@/components/GroupAvatar.vue";
 import UserAvatar from "@/components/UserAvatar.vue";
 import WxSwitch from "@/components/WxSwitch.vue";
+import GroupNoticePanel from "@/components/group/GroupNoticePanel.vue";
 import { runtime } from "@/config/runtime";
 import { validateLocalFile } from "@/media/uploader";
 import { useAuthStore } from "@/stores/auth";
@@ -76,7 +77,6 @@ const editingRemark = ref(false);
 const nameDraft = ref("");
 const searchKeyword = ref("");
 const noticeVisible = ref(false);
-const noticeDraft = ref("");
 const removing = ref(false);
 const avatarInput = ref<HTMLInputElement | null>(null);
 const uploading = ref(false);
@@ -220,27 +220,6 @@ async function togglePin(next: boolean): Promise<void> {
 function toggleSaved(next: boolean): void {
   if (!props.groupId) return;
   prefs.setGroupSaved(props.groupId, next);
-}
-
-async function publishNotice(): Promise<void> {
-  const gid = props.groupId;
-  if (!gid || !canManage.value) return;
-  const content = noticeDraft.value.trim();
-  if (!content) {
-    ElMessage.error("公告内容不能为空");
-    return;
-  }
-  if ([...content].length > runtime.group.noticeMaxLen) {
-    ElMessage.error(`公告不能超过 ${runtime.group.noticeMaxLen} 个字符`);
-    return;
-  }
-  try {
-    await groupStore.publishNotice(gid, content);
-    noticeDraft.value = "";
-    ElMessage.success("公告已发布");
-  } catch (err) {
-    reportError(err);
-  }
 }
 
 async function openInvite(): Promise<void> {
@@ -551,25 +530,16 @@ async function disbandGroup(): Promise<void> {
     </div>
 
     <ElDialog v-model="noticeVisible" title="群公告" width="420px" data-testid="notice-dialog">
-      <div class="notice-list" data-testid="detail-notice-list">
-        <div v-for="notice in groupStore.notices" :key="notice.noticeId" class="notice-item">
-          <div>{{ notice.content }}</div>
-          <small>{{ new Date(notice.createdAt).toLocaleString() }}</small>
-        </div>
-        <div v-if="groupStore.notices.length === 0" class="empty-hint">暂无公告</div>
-      </div>
-      <textarea
-        v-if="canManage"
-        v-model="noticeDraft"
-        class="detail-inline-input notice-textarea"
-        rows="3"
-        :maxlength="runtime.group.noticeMaxLen"
-        placeholder="发布新的群公告"
-        data-testid="detail-notice-input"
+      <GroupNoticePanel
+        :group-id="props.groupId ?? 0"
+        :can-manage="canManage"
+        prefix="detail-notice"
+        list-test-id="detail-notice-list"
+        input-test-id="detail-notice-input"
+        publish-test-id="detail-notice-publish"
       />
       <template #footer>
         <button type="button" class="ghost-button" @click="noticeVisible = false">关闭</button>
-        <button v-if="canManage" type="button" class="primary-button" data-testid="detail-notice-publish" @click="publishNotice">发布</button>
       </template>
     </ElDialog>
 

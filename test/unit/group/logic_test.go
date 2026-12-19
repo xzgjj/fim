@@ -457,6 +457,43 @@ func (s *memStore) InsertNotice(_ context.Context, n *model.GroupNotice) error {
 	return nil
 }
 
+func (s *memStore) CountNotices(_ context.Context, gid uint64) (int64, error) {
+	var count int64
+	for _, n := range s.notices {
+		if n.GroupID == gid {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (s *memStore) GetNotice(_ context.Context, gid, noticeID uint64) (*model.GroupNotice, error) {
+	n, ok := s.notices[noticeID]
+	if !ok || n.GroupID != gid {
+		return nil, model.ErrNotFound
+	}
+	cp := *n
+	return &cp, nil
+}
+
+func (s *memStore) UpdateNotice(_ context.Context, gid, noticeID uint64, content string) error {
+	n, ok := s.notices[noticeID]
+	if !ok || n.GroupID != gid {
+		return model.ErrNotFound
+	}
+	n.Content = content
+	return nil
+}
+
+func (s *memStore) DeleteNotice(_ context.Context, gid, noticeID uint64) error {
+	n, ok := s.notices[noticeID]
+	if !ok || n.GroupID != gid {
+		return model.ErrNotFound
+	}
+	delete(s.notices, noticeID)
+	return nil
+}
+
 func (s *memStore) ListNotices(_ context.Context, gid uint64, offset, limit int) ([]model.GroupNotice, error) {
 	var out []model.GroupNotice
 	for _, n := range s.notices {
@@ -923,6 +960,48 @@ func TestMuteAndCheckSendPermission(t *testing.T) {
 	ids, err := h.svc.ListMemberIDs(t.Context(), &groupb.ListMemberIDsReq{GroupID: gid})
 	gFine(t, err, "member ids")
 	gAssert(t, len(ids.UserIDs) == 3, "member ids=%+v", ids)
+}
+
+func TestNoticeLimitEditDelete(t *testing.T) {
+	h := newHarness(t)
+	gid := h.createGroup(t, 1, []int64{2, 3, 4}, "群")
+	resp1, err := h.svc.PublishNotice(t.Context(), &groupb.PublishNoticeReq{OperatorID: 1, GroupID: gid, Content: "第一条"})
+	gFine(t, err, "publish first")
+	resp2, err := h.svc.PublishNotice(t.Context(), &groupb.PublishNoticeReq{OperatorID: 1, GroupID: gid, Content: "第二条"})
+	gFine(t, err, "publish second")
+	_, err = h.svc.PublishNotice(t.Context(), &groupb.PublishNoticeReq{OperatorID: 1, GroupID: gid, Content: "第三条"})
+	gWantCode(t, err, errno.NoticeLimitExceeded, "third notice should hit limit")
+
+	_, err = h.svc.UpdateNotice(t.Context(), &groupb.UpdateNoticeReq{OperatorID: 2, GroupID: gid, NoticeID: resp1.Notice.NoticeID, Content: "x"})
+	gWantCode(t, err, errno.GroupPermissionDenied, "member cannot edit notice")
+	_, err = h.svc.UpdateNotice(t.Context(), &groupb.UpdateNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: resp1.Notice.NoticeID, Content: " "})
+	gWantCode(t, err, errno.InvalidParam, "blank edit")
+	_, err = h.svc.UpdateNotice(t.Context(), &groupb.UpdateNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: 999999, Content: "x"})
+	gWantCode(t, err, errno.NoticeNotFound, "missing notice edit")
+	_, err = h.svc.UpdateNotice(t.Context(), &groupb.UpdateNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: 0, Content: "x"})
+	gWantCode(t, err, errno.InvalidParam, "invalid notice id")
+
+	updated, err := h.svc.UpdateNotice(t.Context(), &groupb.UpdateNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: resp1.Notice.NoticeID, Content: "  修改后的第一条  "})
+	gFine(t, err, "edit notice")
+	gAssert(t, updated.Notice.Content == "修改后的第一条" && updated.Notice.NoticeID == resp1.Notice.NoticeID, "updated=%+v", updated.Notice)
+	gAssert(t, h.lastEvent().EventType == logic.EventNoticeUpdated, "update event=%s", h.lastEvent().EventType)
+
+	_, err = h.svc.DeleteNotice(t.Context(), &groupb.DeleteNoticeReq{OperatorID: 3, GroupID: gid, NoticeID: resp2.Notice.NoticeID})
+	gWantCode(t, err, errno.GroupPermissionDenied, "member cannot delete")
+	_, err = h.svc.DeleteNotice(t.Context(), &groupb.DeleteNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: 999999})
+	gWantCode(t, err, errno.NoticeNotFound, "missing notice delete")
+	_, err = h.svc.DeleteNotice(t.Context(), &groupb.DeleteNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: resp1.Notice.NoticeID})
+	gFine(t, err, "delete notice")
+	gAssert(t, h.lastEvent().EventType == logic.EventNoticeDeleted, "delete event=%s", h.lastEvent().EventType)
+	_, err = h.svc.DeleteNotice(t.Context(), &groupb.DeleteNoticeReq{OperatorID: 1, GroupID: gid, NoticeID: resp1.Notice.NoticeID})
+	gWantCode(t, err, errno.NoticeNotFound, "double delete")
+
+	resp3, err := h.svc.PublishNotice(t.Context(), &groupb.PublishNoticeReq{OperatorID: 1, GroupID: gid, Content: "删除后可发布"})
+	gFine(t, err, "publish after delete")
+	gAssert(t, resp3.Notice.Content == "删除后可发布", "third=%+v", resp3.Notice)
+	list, err := h.svc.ListNotices(t.Context(), &groupb.ListNoticesReq{ViewerID: 2, GroupID: gid})
+	gFine(t, err, "list notices")
+	gAssert(t, len(list.Items) == 2, "notices should keep two: %+v", list.Items)
 }
 
 func TestNoticesAdminAndEventThreshold(t *testing.T) {

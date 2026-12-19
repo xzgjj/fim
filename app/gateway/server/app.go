@@ -105,6 +105,8 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodPost, "/api/v1/groups/{id}/join-requests", true, a.handleApplyJoinGroup},
 		{http.MethodGet, "/api/v1/groups/{id}/notices", true, a.handleListGroupNotices},
 		{http.MethodPost, "/api/v1/groups/{id}/notices", true, a.handlePublishNotice},
+		{http.MethodPut, "/api/v1/groups/{id}/notices/{noticeId}", true, a.handleUpdateNotice},
+		{http.MethodDelete, "/api/v1/groups/{id}/notices/{noticeId}", true, a.handleDeleteNotice},
 		{http.MethodGet, "/api/v1/groups/{id}/avatar", true, a.handleGetGroupAvatar},
 		{http.MethodGet, "/api/v1/groups/{id}", true, a.handleGetGroup},
 		{http.MethodPut, "/api/v1/groups/{id}", true, a.handleUpdateGroup},

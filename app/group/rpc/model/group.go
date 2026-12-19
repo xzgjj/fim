@@ -161,6 +161,10 @@ type Store interface {
 	ListJoinRequestsSent(ctx context.Context, userID uint64, status *int8, offset, limit int) ([]JoinRequestRow, error)
 
 	InsertNotice(ctx context.Context, n *GroupNotice) error
+	CountNotices(ctx context.Context, groupID uint64) (int64, error)
+	GetNotice(ctx context.Context, groupID, noticeID uint64) (*GroupNotice, error)
+	UpdateNotice(ctx context.Context, groupID, noticeID uint64, content string) error
+	DeleteNotice(ctx context.Context, groupID, noticeID uint64) error
 	ListNotices(ctx context.Context, groupID uint64, offset, limit int) ([]GroupNotice, error)
 }
 
@@ -428,6 +432,47 @@ func (s *GormStore) ListJoinRequestsSent(ctx context.Context, userID uint64, sta
 // InsertNotice inserts a notice.
 func (s *GormStore) InsertNotice(ctx context.Context, n *GroupNotice) error {
 	return translate(s.db.WithContext(ctx).Create(n).Error)
+}
+
+// CountNotices returns how many notices a group currently holds.
+func (s *GormStore) CountNotices(ctx context.Context, groupID uint64) (int64, error) {
+	var count int64
+	err := s.db.WithContext(ctx).Model(&GroupNotice{}).Where("group_id = ?", groupID).Count(&count).Error
+	return count, translate(err)
+}
+
+// GetNotice loads one notice scoped to its group.
+func (s *GormStore) GetNotice(ctx context.Context, groupID, noticeID uint64) (*GroupNotice, error) {
+	var n GroupNotice
+	if err := s.db.WithContext(ctx).Where("id = ? AND group_id = ?", noticeID, groupID).First(&n).Error; err != nil {
+		return nil, translate(err)
+	}
+	return &n, nil
+}
+
+// UpdateNotice replaces notice content; missing rows map to ErrNotFound.
+func (s *GormStore) UpdateNotice(ctx context.Context, groupID, noticeID uint64, content string) error {
+	res := s.db.WithContext(ctx).Model(&GroupNotice{}).Where("id = ? AND group_id = ?", noticeID, groupID).
+		Update("content", content)
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// DeleteNotice removes one notice; missing rows map to ErrNotFound.
+func (s *GormStore) DeleteNotice(ctx context.Context, groupID, noticeID uint64) error {
+	res := s.db.WithContext(ctx).Where("id = ? AND group_id = ?", noticeID, groupID).Delete(&GroupNotice{})
+	if res.Error != nil {
+		return translate(res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // ListNotices pages notices newest first.
