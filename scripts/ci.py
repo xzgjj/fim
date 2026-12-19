@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -876,12 +878,16 @@ def check_quality(report: Report, policy: dict) -> None:
     go_bin = shutil.which("go")
     wsl_go = "" if os.environ.get("FIM_CI_NATIVE_GO") else find_wsl_go()
     if go_bin or wsl_go:
-        def run_go_tool(tool: str, args: list[str], local_bin: str | None) -> subprocess.CompletedProcess:
+        def run_go_tool(tool: str, args: list[str], local_bin: str | None, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+            env_extra = extra_env or {}
             if wsl_go and not os.environ.get("FIM_CI_NATIVE_GO"):
                 wsl_root = "/mnt/" + ROOT.drive[0].lower() + ROOT.as_posix()[2:]
                 wsl_go_path = find_wsl_gopath(wsl_root)
+                env_prefix = "".join(
+                    f"{k}={shlex.quote(v)} " for k, v in sorted(env_extra.items())
+                )
                 cmd = (
-                    f"cd {shlex.quote(wsl_root)} && env "
+                    f"cd {shlex.quote(wsl_root)} && env {env_prefix}"
                     "PATH=/usr/local/bin:/usr/bin:/bin "
                     f"GOPATH={shlex.quote(wsl_go_path)} "
                     f"GOMODCACHE={shlex.quote(wsl_go_path + '/pkg/mod')} "
@@ -892,9 +898,12 @@ def check_quality(report: Report, policy: dict) -> None:
                     cwd=ROOT, capture_output=True, text=True,
                     encoding="utf-8", errors="replace",
                 )
+            env = dict(os.environ)
+            env.update(env_extra)
             return subprocess.run(
                 [local_bin or tool, *args],
                 cwd=ROOT, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", env=env,
             )
 
         gofmt = "gofmt" if wsl_go else shutil.which("gofmt")
@@ -926,12 +935,34 @@ def check_quality(report: Report, policy: dict) -> None:
             ]
             commands = go_tests.get("commands") or [go_tests.get("args", default_args)]
             for test_args in commands:
-                proc = run_go_tool("go", ["test", *test_args], go_bin)
-                if proc.returncode != 0:
-                    output = (proc.stdout + proc.stderr).strip()
-                    report.fail(f"go tests failed ({' '.join(test_args)}): {output[-800:]}")
-                else:
-                    report.info("go tests passed (" + " ".join(test_args) + ")")
+                is_integration = "-tags=integration" in test_args
+                temp_db = None
+                extra_env: dict[str, str] | None = None
+                if is_integration:
+                    temp_db, dsn, reason = create_temp_mysql_db()
+                    if not dsn:
+                        report.fail(
+                            "integration tests require a temporary MySQL database: "
+                            + reason
+                        )
+                        continue
+                    extra_env = {
+                        "FIM_TEST_MYSQL_DSN": dsn,
+                        "FIM_CI_REQUIRE_MYSQL": "1",
+                    }
+                try:
+                    proc = run_go_tool("go", ["test", *test_args], go_bin, extra_env)
+                    if proc.returncode != 0:
+                        output = (proc.stdout + proc.stderr).strip()
+                        report.fail(f"go tests failed ({' '.join(test_args)}): {output[-800:]}")
+                    else:
+                        if is_integration:
+                            report.info("go tests passed (integration, temp database " + str(temp_db) + ")")
+                        else:
+                            report.info("go tests passed (" + " ".join(test_args) + ")")
+                finally:
+                    if is_integration:
+                        drop_temp_mysql_db(report, temp_db)
     else:
         report.skip("Go toolchain not installed locally; build/vet skipped")
 
@@ -1276,6 +1307,93 @@ def check_sql_baseline(report: Report) -> None:
     finally:
         _run_mysql(cmd, env, drop_all)
 
+
+_TEMP_DBS: dict[str, tuple[list[str], dict[str, str] | None, str | None]] = {}
+
+
+def _mysql_admin_identity(cmd: list[str], env: dict[str, str] | None) -> tuple[str, str, bool]:
+    """Return (user, password, needs_ephemeral_user) for the admin mysql client."""
+    if env is not None and "MYSQL_PWD" in env:
+        user = os.environ.get("FIM_CI_MYSQL_USER") or os.environ.get("FIM_SQL_MYSQL_USER", "root")
+        password = os.environ.get("FIM_CI_MYSQL_PASSWORD") or env.get("MYSQL_PWD", "root")
+        return user, password, False
+    if any(arg == "-h" for arg in cmd):
+        return "root", os.environ.get("FIM_SQL_MYSQL_PASSWORD", "root"), False
+    # Local socket root (e.g. WSL auth_socket) cannot be used over TCP, so an
+    # ephemeral account scoped to the temporary database is created instead.
+    return "", "", True
+
+
+def create_temp_mysql_db() -> tuple[str, str, str]:
+    """Create a throwaway database for integration tests and return (name, DSN, reason).
+
+    Local socket MySQL gets an ephemeral user limited to the temp database;
+    TCP MySQL (CI) reuses FIM_CI_MYSQL_*/FIM_SQL_MYSQL_* credentials. The
+    database and user are removed by drop_temp_mysql_db after the test command.
+    """
+    name = f"{SQL_VERIFY_PREFIX}it_{os.getpid()}_{int(time.time() * 1000) % 100000}"
+    host = os.environ.get("FIM_CI_MYSQL_HOST") or os.environ.get("FIM_SQL_MYSQL_HOST", "127.0.0.1")
+    port = os.environ.get("FIM_CI_MYSQL_PORT") or os.environ.get("FIM_SQL_MYSQL_PORT", "3306")
+    try:
+        cmd, env = _mysql_command("")
+    except RuntimeError as exc:
+        return name, "", str(exc)
+    if not cmd:
+        return name, "", "mysql client unavailable"
+    user, password, ephemeral = _mysql_admin_identity(cmd, env)
+    sql = f"CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"
+    temp_user = None
+    if ephemeral:
+        temp_user = f"ci_{name[-24:]}"
+        password = hashlib.sha256(f"{name}:{time.time_ns()}".encode()).hexdigest()[:24]
+        sql += (
+            f"CREATE USER '{temp_user}'@'127.0.0.1' IDENTIFIED BY '{password}';\n"
+            f"CREATE USER '{temp_user}'@'localhost' IDENTIFIED BY '{password}';\n"
+            f"GRANT ALL PRIVILEGES ON `{name}`.* TO '{temp_user}'@'127.0.0.1';\n"
+            f"GRANT ALL PRIVILEGES ON `{name}`.* TO '{temp_user}'@'localhost';\n"
+            "FLUSH PRIVILEGES;\n"
+        )
+        user = temp_user
+    proc = _run_mysql(cmd, env, sql)
+    if proc.returncode != 0:
+        if temp_user:
+            _cleanup_temp_mysql(cmd, env, name, temp_user)
+        return name, "", f"create database failed: {(proc.stderr or proc.stdout).strip()[:300]}"
+    _TEMP_DBS[name] = (cmd, env, temp_user)
+    dsn = (
+        f"{user}:{password}@tcp({host}:{port})/{name}"
+        "?charset=utf8mb4&parseTime=True&loc=Local"
+    )
+    return name, dsn, ""
+
+
+def _cleanup_temp_mysql(cmd: list[str], env: dict[str, str] | None, name: str, temp_user: str | None) -> None:
+    sql = f"DROP DATABASE IF EXISTS `{name}`;\n"
+    if temp_user:
+        sql += (
+            f"DROP USER IF EXISTS '{temp_user}'@'127.0.0.1';\n"
+            f"DROP USER IF EXISTS '{temp_user}'@'localhost';\n"
+            "FLUSH PRIVILEGES;\n"
+        )
+    _run_mysql(cmd, env, sql)
+
+
+def drop_temp_mysql_db(report: Report, name: str | None) -> None:
+    """Drop the temporary integration database (and ephemeral user) created for tests."""
+    if not name:
+        return
+    entry = _TEMP_DBS.pop(name, None)
+    if entry is None:
+        return
+    cmd, env, temp_user = entry
+    proc = _run_mysql(cmd, env, f"DROP DATABASE IF EXISTS `{name}`;\n")
+    if proc.returncode != 0:
+        report.fail(
+            f"failed to drop temporary integration database {name}: "
+            + (proc.stderr or proc.stdout).strip()[:200]
+        )
+    if temp_user:
+        _cleanup_temp_mysql(cmd, env, name, temp_user)
 
 def check_memory(report: Report, policy: dict) -> None:
     mem = policy["memory"]
