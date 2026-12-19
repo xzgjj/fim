@@ -450,17 +450,13 @@ func (s *GormStore) GetNotice(ctx context.Context, groupID, noticeID uint64) (*G
 	return &n, nil
 }
 
-// UpdateNotice replaces notice content; missing rows map to ErrNotFound.
+// UpdateNotice replaces notice content. Existence is checked by the caller
+// inside the same transaction; MySQL reports 0 affected rows for identical
+// content, so RowsAffected must not be treated as a missing row here.
 func (s *GormStore) UpdateNotice(ctx context.Context, groupID, noticeID uint64, content string) error {
 	res := s.db.WithContext(ctx).Model(&GroupNotice{}).Where("id = ? AND group_id = ?", noticeID, groupID).
 		Update("content", content)
-	if res.Error != nil {
-		return translate(res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return translate(res.Error)
 }
 
 // DeleteNotice removes one notice; missing rows map to ErrNotFound.
