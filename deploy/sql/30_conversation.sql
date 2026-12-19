@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS message_archive (
   ) STORED,
   archived_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
-  KEY idx_archive_conv_seq (conversation_id, seq),
+  UNIQUE KEY uk_archive_conv_seq (conversation_id, seq),
   KEY idx_archive_created (created_at, id),
   KEY idx_archive_file_ref (file_ref_id),
   KEY idx_archive_poster_ref (poster_ref_id)

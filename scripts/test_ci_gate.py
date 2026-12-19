@@ -43,6 +43,7 @@ class SqlBaselineValidationTests(unittest.TestCase):
                 "CREATE TABLE IF NOT EXISTS message_archive",
                 "file_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS",
                 "poster_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS",
+                "UNIQUE KEY uk_archive_conv_seq (conversation_id, seq)",
                 "archived_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)",
             ):
                 self.assertIn(needle, text)

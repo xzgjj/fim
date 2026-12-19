@@ -3,7 +3,7 @@
 -- 归档触发与执行方案：
 -- 1. 触发条件：message 热表超过 1000 万行或最老消息 created_at 超过 180 天（可按产品保留期调整）。
 -- 2. 迁移批次：低峰期按 (created_at, id) 游标每批 1000 条；同事务先 INSERT IGNORE 到 message_archive，
---    再按 id + created_at < cutoff 删除热表对应行，并校验两边 RowsAffected 相等。
+--    仅按已确认写入归档表的 id 且 created_at < cutoff 删除热表对应行，并校验两边归档集合一致。
 -- 3. 一致性：收藏表 user_favorite 保存消息快照，不受搬迁影响；归档表保留 file_ref_id/poster_ref_id，
 --    启用归档历史查询前需让 IsFileReferenced/CanAccessFile 同时覆盖 message_archive。
 -- 4. 冷存储：归档表保留 2 年后导出对象存储并清理；任务使用最小权限账号，不持有长事务。
@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS message_archive (
   ) STORED,
   archived_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
-  KEY idx_archive_conv_seq (conversation_id, seq),
+  UNIQUE KEY uk_archive_conv_seq (conversation_id, seq),
   KEY idx_archive_created (created_at, id),
   KEY idx_archive_file_ref (file_ref_id),
   KEY idx_archive_poster_ref (poster_ref_id)
