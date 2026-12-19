@@ -121,7 +121,7 @@ func adminPageParams(r *http.Request) (string, int32, int32, *int32) {
 }
 
 func adminPathID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := strconv.ParseInt(pathParam(r, "id"), 10, 64)
 	if err != nil || id <= 0 {
 		response.Write(w, r, nil, errno.New(errno.InvalidParam, name+" 不合法"))
 		return 0, false
@@ -243,7 +243,7 @@ func (a *App) handleAdminSetConfig(w http.ResponseWriter, r *http.Request) {
 	if !a.requireSystem(w, r) {
 		return
 	}
-	key := r.PathValue("key")
+	key := pathParam(r, "key")
 	var req struct {
 		Value       json.RawMessage `json:"value"`
 		Description string          `json:"description"`
@@ -262,7 +262,7 @@ func (a *App) handleAdminDeleteConfig(w http.ResponseWriter, r *http.Request) {
 	if !a.requireSystem(w, r) {
 		return
 	}
-	resp, err := a.system.DeleteConfig(r.Context(), &syspb.DeleteConfigReq{Key: r.PathValue("key")})
+	resp, err := a.system.DeleteConfig(r.Context(), &syspb.DeleteConfigReq{Key: pathParam(r, "key")})
 	if a.rpcFailed(w, r, "system.DeleteConfig", err) {
 		return
 	}
@@ -314,7 +314,7 @@ func (a *App) handleAdminUpdateAnnouncement(w http.ResponseWriter, r *http.Reque
 	if !a.requireSystem(w, r) {
 		return
 	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := strconv.ParseInt(pathParam(r, "id"), 10, 64)
 	if err != nil || id <= 0 {
 		response.Write(w, r, nil, errno.New(errno.InvalidParam, "id 不合法"))
 		return
