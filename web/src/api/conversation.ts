@@ -44,6 +44,9 @@ export const conversationApi = {
   recall(messageId: number): Promise<{ messageId: number; recalledAt: number }> {
     return http.post<{ messageId: number; recalledAt: number }>(`/messages/${messageId}/recall`);
   },
+  editMessage(messageId: number, content: { text: string }): Promise<MessageDTO> {
+    return http.post<MessageDTO>(`/messages/${messageId}/edit`, { content });
+  },
   getMessage(messageId: number): Promise<MessageDTO> {
     return http.get<MessageDTO>(`/messages/${messageId}`);
   },

@@ -191,6 +191,7 @@ export class MockBackend {
   readonly joinRequests: Array<{ requestId: number; groupId: number; userId: number; message: string; status: number; createdAt: number }> = [];
   readonly favorites: StoredFavorite[] = [];
   readonly recallExpiredIds = new Set<number>();
+  readonly editExpiredIds = new Set<number>();
   private friendSeq = 0;
   private groupSeq = 0;
   private noticeSeq = 0;
@@ -240,19 +241,29 @@ export class MockBackend {
     await context.routeWebSocket(/\/ws/, (route) => this.attachSocket(route));
   }
 
-  /** Marks the latest message with matching text as older than the 24h recall window. */
-  expireRecallByText(text: string): number {
+  /** Marks the latest message with matching text as older than the 24h edit window. */
+  expireEditByText(text: string): number {
+    const messageId = this.findLatestTextMessageId(text);
+    if (messageId > 0) this.editExpiredIds.add(messageId);
+    return messageId;
+  }
+
+  private findLatestTextMessageId(text: string): number {
     for (const conv of this.conversations) {
       for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
         const message = conv.messages[i]!;
         const content = message.content as Record<string, unknown> | undefined;
-        if (message.msgType === 1 && content && typeof content === "object" && content.text === text) {
-          this.recallExpiredIds.add(message.id);
-          return message.id;
-        }
+        if (message.msgType === 1 && content && typeof content === "object" && content.text === text) return message.id;
       }
     }
     return 0;
+  }
+
+  /** Marks the latest message with matching text as older than the 24h recall window. */
+  expireRecallByText(text: string): number {
+    const messageId = this.findLatestTextMessageId(text);
+    if (messageId > 0) this.recallExpiredIds.add(messageId);
+    return messageId;
   }
 
   duplicateLastPush(conversationId = 100): void {
@@ -469,6 +480,7 @@ export class MockBackend {
     }
     if (cmd === "msg.send") this.handleWsSend(conn, reqId, data);
     else if (cmd === "msg.recall") this.handleWsRecall(conn, reqId, data);
+    else if (cmd === "msg.edit") this.handleWsEdit(conn, reqId, data);
     else if (cmd === "msg.read") this.handleWsRead(conn, reqId, data);
     else if (cmd === "conv.pin") this.handleWsPin(conn, reqId, data);
     else if (cmd === "msg.sync") this.handleWsSync(conn, reqId, data);
@@ -713,6 +725,58 @@ export class MockBackend {
     for (const memberId of conv.members) {
       if (memberId === conn.userId) continue;
       this.sendToUser(memberId, { cmd: "msg.recall", ts: nowMs(), data: payload });
+    }
+    this.broadcastConvUpdate(conv);
+  }
+
+  private applyMockEdit(
+    conv: StoredConversation,
+    message: StoredMessage,
+    userId: number,
+    rawContent: unknown
+  ): { error?: { code: number; message: string }; payload?: Json; message?: StoredMessage } {
+    if (message.senderId !== userId) return { error: { code: 40008, message: "仅本人消息可编辑" } };
+    if (message.status === 1) return { error: { code: 40008, message: "已撤回消息不可编辑" } };
+    if (message.msgType !== 1) return { error: { code: 40008, message: "仅文本消息可编辑" } };
+    if (this.editExpiredIds.has(message.id)) return { error: { code: 40007, message: "超过24小时不可编辑" } };
+    const content = isRecord(rawContent) ? rawContent : {};
+    const text = typeof content.text === "string" ? content.text : "";
+    if (!text.trim()) return { error: { code: 10001, message: "消息内容不能为空" } };
+    if (text.length > runtime.msg.textMaxLen) return { error: { code: 10001, message: "消息文本超长" } };
+    const editedAt = nowMs();
+    message.content = { text };
+    message.editedAt = editedAt;
+    return {
+      message,
+      payload: {
+        conversationId: conv.id,
+        messageId: message.id,
+        operatorId: userId,
+        editedAt,
+        message: this.messageDto(message)
+      }
+    };
+  }
+
+  private handleWsEdit(conn: Conn, reqId: string | undefined, data: Json): void {
+    const messageId = Number(data.messageId);
+    const found = this.findMessage(messageId);
+    if (!found) {
+      this.sendToConn(conn, { cmd: "error", reqId, ts: nowMs(), data: { code: 40003, message: "消息不存在" } });
+      return;
+    }
+    const { conv, message } = found;
+    if (!this.isMember(conv, conn.userId)) return;
+    const result = this.applyMockEdit(conv, message, conn.userId, data.content);
+    if (result.error) {
+      this.sendToConn(conn, { cmd: "error", reqId, ts: nowMs(), data: result.error });
+      return;
+    }
+    const payload = result.payload!;
+    this.sendToConn(conn, { cmd: "msg.edit", reqId, ts: nowMs(), data: payload });
+    for (const memberId of conv.members) {
+      if (memberId === conn.userId) continue;
+      this.sendToUser(memberId, { cmd: "msg.edit", ts: nowMs(), data: payload });
     }
     this.broadcastConvUpdate(conv);
   }
@@ -1628,6 +1692,16 @@ export class MockBackend {
       }
       this.broadcastConvUpdate(found.conv);
       return envelopeOk({ messageId, recalledAt: payload.recalledAt });
+    }
+    if (method === "POST" && action === "edit") {
+      const result = this.applyMockEdit(found.conv, found.message, userId, body.content);
+      if (result.error) return envelopeErr(result.error.code, result.error.message);
+      for (const memberId of found.conv.members) {
+        if (memberId === userId) continue;
+        this.sendToUser(memberId, { cmd: "msg.edit", ts: nowMs(), data: result.payload });
+      }
+      this.broadcastConvUpdate(found.conv);
+      return envelopeOk(this.messageDto(found.message));
     }
     if (method === "POST" && action === "forward") {
       const source = found.message;

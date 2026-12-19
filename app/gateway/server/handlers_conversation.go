@@ -278,6 +278,36 @@ func (a *App) handleRecallMessageREST(w http.ResponseWriter, r *http.Request) {
 	response.Write(w, r, map[string]int64{"messageId": resp.MessageID, "recalledAt": resp.RecalledAt}, nil)
 }
 
+type editMessageReq struct {
+	Content json.RawMessage `json:"content"`
+}
+
+func (a *App) handleEditMessageREST(w http.ResponseWriter, r *http.Request) {
+	c, msgID, ok := a.convCallerID(w, r)
+	if !ok {
+		return
+	}
+	var req editMessageReq
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	resp, rpcErr := a.conv.EditMessage(r.Context(), &convpb.EditMessageReq{
+		UserID: c.userID, MessageID: msgID, Content: req.Content,
+	})
+	if a.rpcFailed(w, r, "conversation.EditMessage", rpcErr) {
+		return
+	}
+	if resp.Message != nil {
+		response.Write(w, r, resp.Message, nil)
+		return
+	}
+	msgResp, rpcErr := a.conv.GetMessage(r.Context(), &convpb.GetMessageReq{UserID: c.userID, MessageID: msgID})
+	if a.rpcFailed(w, r, "conversation.GetMessage", rpcErr) {
+		return
+	}
+	response.Write(w, r, msgResp.Message, nil)
+}
+
 func (a *App) handleGetMessageREST(w http.ResponseWriter, r *http.Request) {
 	c, msgID, ok := a.convCallerID(w, r)
 	if !ok {

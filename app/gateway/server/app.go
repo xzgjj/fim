@@ -120,6 +120,7 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodPut, "/api/v1/conversations/{id}/pin", true, a.handlePinConversation},
 		{http.MethodDelete, "/api/v1/conversations/{id}", true, a.handleDeleteConversation},
 		{http.MethodPost, "/api/v1/messages/{id}/recall", true, a.handleRecallMessageREST},
+		{http.MethodPost, "/api/v1/messages/{id}/edit", true, a.handleEditMessageREST},
 		{http.MethodPost, "/api/v1/messages/{id}/forward", true, a.handleForwardMessage},
 		{http.MethodGet, "/api/v1/messages/{id}", true, a.handleGetMessageREST},
 		{http.MethodPost, "/api/v1/files/upload", true, a.handleUploadFile},

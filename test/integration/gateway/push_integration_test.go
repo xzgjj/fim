@@ -51,6 +51,9 @@ func (c *intConvClient) SendMessage(_ context.Context, req *convpb.SendMessageRe
 func (c *intConvClient) RecallMessage(context.Context, *convpb.RecallMessageReq) (*convpb.RecallMessageResp, error) {
 	return &convpb.RecallMessageResp{}, nil
 }
+func (c *intConvClient) EditMessage(context.Context, *convpb.EditMessageReq) (*convpb.EditMessageResp, error) {
+	return &convpb.EditMessageResp{}, nil
+}
 func (c *intConvClient) MarkRead(context.Context, *convpb.MarkReadReq) (*convpb.MarkReadResp, error) {
 	return &convpb.MarkReadResp{}, nil
 }

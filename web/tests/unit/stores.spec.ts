@@ -511,4 +511,50 @@ describe("message store reliability", () => {
     await expect(messages.sendText(10, "x".repeat(runtime.msg.textMaxLen + 1))).rejects.toThrow("消息内容过长");
     expect(messages.sortedMessages(10)).toHaveLength(0);
   });
+
+  it("edits text via WS and refreshes message plus conversation preview", async () => {
+    const { conv, messages } = setup();
+    const original = msg(1, 1, { senderId: 1, content: { text: "before" } });
+    conv.upsertConversation({ id: 10, type: 1, lastSeq: 1, lastMessageId: 1, lastMessage: original });
+    messages.receiveMessage(10, original);
+    const rt = stubRealtime();
+    const edited = { ...original, content: { text: "after" }, editedAt: 1234 };
+    rt.request.mockResolvedValue({ cmd: Cmd.msgEdit, data: { message: edited } } as Frame);
+    await messages.editText(10, 1, "after");
+    expect(rt.request).toHaveBeenCalledWith(Cmd.msgEdit, { messageId: 1, content: { text: "after" } });
+    expect(messages.buckets[10]?.byId.get(1)?.content).toEqual({ text: "after" });
+    expect(messages.buckets[10]?.byId.get(1)?.editedAt).toBe(1234);
+    expect(conv.list[0]?.lastMessage?.content).toEqual({ text: "after" });
+    expect(conv.list[0]?.lastMessage?.editedAt).toBe(1234);
+  });
+
+  it("shows the 24h edit rejection from WS without falling back to REST", async () => {
+    const { conv, messages } = setup();
+    conv.upsertConversation({ id: 10, type: 1, lastSeq: 1 });
+    messages.receiveMessage(10, msg(1, 1, { senderId: 1, content: { text: "before" } }));
+    const rt = stubRealtime();
+    rt.request.mockRejectedValue(new RealtimeRequestError(ErrorCode.EDIT_EXPIRED, "超过24小时不可编辑"));
+    const rest = vi.spyOn(conversationApi, "editMessage");
+    await expect(messages.editText(10, 1, "late")).rejects.toThrow("超过24小时不可编辑");
+    expect(rest).not.toHaveBeenCalled();
+    expect(messages.buckets[10]?.byId.get(1)?.content).toEqual({ text: "before" });
+    expect(messages.buckets[10]?.byId.get(1)?.editedAt).toBeUndefined();
+  });
+
+  it("falls back to REST edit when WS edit fails and validates local input", async () => {
+    const { conv, messages } = setup();
+    conv.upsertConversation({ id: 10, type: 1, lastSeq: 1 });
+    const original = msg(1, 1, { senderId: 1, content: { text: "before" } });
+    messages.receiveMessage(10, original);
+    const rt = stubRealtime();
+    rt.request.mockRejectedValue(new Error("WS down"));
+    const rest = vi.spyOn(conversationApi, "editMessage").mockResolvedValue({
+      ...original, content: { text: "fallback" }, editedAt: 5678
+    });
+    await messages.editText(10, 1, "fallback");
+    expect(rest).toHaveBeenCalledWith(1, { text: "fallback" });
+    expect(messages.buckets[10]?.byId.get(1)?.editedAt).toBe(5678);
+    await expect(messages.editText(10, 1, "   ")).rejects.toThrow("消息不能为空");
+    await expect(messages.editText(10, 1, "x".repeat(runtime.msg.textMaxLen + 1))).rejects.toThrow("消息内容过长");
+  });
 });

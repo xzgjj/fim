@@ -55,6 +55,9 @@ const messageStore = useMessageStore();
 const prefs = usePreferencesStore();
 const router = useRouter();
 const pageError = ref("");
+const editingMessageId = ref<number | null>(null);
+const editSaving = ref(false);
+const editError = ref("");
 const manageVisible = ref(false);
 const detailVisible = ref(false);
 let callManager: CallManager | undefined;
@@ -427,6 +430,8 @@ onMounted(async () => {
 
 async function selectConversation(conversationId: number): Promise<void> {
   pageError.value = "";
+  editingMessageId.value = null;
+  editError.value = "";
   replyTarget.value = null;
   conversation.select(conversationId);
   try {
@@ -465,6 +470,32 @@ async function recall(messageId: number): Promise<void> {
     await messageStore.recall(activeId.value, messageId);
   } catch (err) {
     pageError.value = errorMessage(-1, err instanceof Error ? err.message : "");
+  }
+}
+
+function startEdit(messageId: number): void {
+  editingMessageId.value = messageId;
+  editError.value = "";
+  pageError.value = "";
+}
+
+function cancelEdit(): void {
+  editingMessageId.value = null;
+  editError.value = "";
+}
+
+async function submitEdit(payload: { messageId: number; text: string }): Promise<void> {
+  if (activeId.value === null || editSaving.value) return;
+  editSaving.value = true;
+  editError.value = "";
+  pageError.value = "";
+  try {
+    await messageStore.editText(activeId.value, payload.messageId, payload.text);
+    editingMessageId.value = null;
+  } catch (err) {
+    editError.value = errorMessage(-1, err instanceof Error ? err.message : "");
+  } finally {
+    editSaving.value = false;
   }
 }
 
@@ -632,9 +663,15 @@ function onDetailLeft(): void {
                 :peer-read-seq="peerReadSeq"
                 :has-more="hasMore"
                 :loading-more="loadingMore"
+                :editing-message-id="editingMessageId"
+                :edit-saving="editSaving"
+                :edit-error="editError"
                 @load-more="loadMore"
                 @retry="retry"
                 @recall="recall"
+                @start-edit="startEdit"
+                @submit-edit="submitEdit"
+                @cancel-edit="cancelEdit"
                 @cancel-upload="cancelUpload"
                 @reply="setReplyTarget"
                 @favorite="favoriteMessage"

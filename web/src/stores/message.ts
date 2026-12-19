@@ -211,6 +211,9 @@ export const useMessageStore = defineStore("message", {
         case Cmd.msgRecall:
           this.applyRecall(data);
           break;
+        case Cmd.msgEdit:
+          this.applyEdit(data);
+          break;
         case Cmd.msgRead:
           this.applyRead(data);
           break;
@@ -245,6 +248,19 @@ export const useMessageStore = defineStore("message", {
       const existing = conv.list.find((c) => c.id === conversationId);
       if (existing?.lastMessage && existing.lastMessage.id === messageId) {
         existing.lastMessage = { ...existing.lastMessage, status: MSG_STATUS_RECALLED };
+      }
+    },
+    applyEdit(data: Record<string, unknown>): void {
+      const message = data.message;
+      if (!message || typeof message !== "object") return;
+      const dto = message as MessageDTO;
+      if (typeof dto.id !== "number" || typeof dto.conversationId !== "number") return;
+      const bucket = this.ensureBucket(dto.conversationId);
+      mergeServerMessage(bucket, dto);
+      const conv = useConversationStore();
+      const existing = conv.list.find((c) => c.id === dto.conversationId);
+      if (existing?.lastMessage && existing.lastMessage.id === dto.id) {
+        existing.lastMessage = { ...existing.lastMessage, ...dto };
       }
     },
     applyRead(data: Record<string, unknown>): void {
@@ -503,6 +519,23 @@ export const useMessageStore = defineStore("message", {
         await conversationApi.recall(messageId);
       }
       this.applyRecall({ conversationId, messageId, operatorId: useAuthStore().userId });
+    },
+    async editText(conversationId: number, messageId: number, text: string): Promise<void> {
+      if (!text.trim()) throw new Error("消息不能为空");
+      if (text.length > runtime.msg.textMaxLen) throw new Error("消息内容过长");
+      let updated: MessageDTO | undefined;
+      try {
+        const frame = await getRealtimeClient().request(Cmd.msgEdit, { messageId, content: { text } });
+        const message = dataOf(frame).message;
+        if (message && typeof message === "object") updated = message as MessageDTO;
+      } catch (err) {
+        // 业务拒绝（如超过 24 小时不可编辑）直接回传界面，不再降级重试 REST。
+        if (err instanceof RealtimeRequestError) throw err;
+        updated = await conversationApi.editMessage(messageId, { text });
+      }
+      if (updated && typeof updated.id === "number" && typeof updated.conversationId === "number") {
+        this.applyEdit({ message: updated });
+      }
     },
     async forwardMessage(sourceMessageId: number, targetConversationId: number): Promise<void> {
       if (sourceMessageId <= 0) throw new Error("消息无效");

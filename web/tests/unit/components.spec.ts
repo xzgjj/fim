@@ -118,7 +118,7 @@ describe("MessageItem rendering and safety", () => {
     const menu = wrapper.find('[data-testid="message-context-menu"]');
     expect(menu.exists()).toBe(true);
     expect(menu.attributes("role")).toBe("menu");
-    expect(menu.findAll('[role="menuitem"]').map((item) => item.text())).toEqual(["回复", "转发", "收藏", "撤回"]);
+    expect(menu.findAll('[role="menuitem"]').map((item) => item.text())).toEqual(["回复", "转发", "收藏", "编辑", "撤回"]);
 
     await wrapper.find('[data-testid="reply-message"]').trigger("click");
     expect(wrapper.emitted("reply")).toEqual([[21]]);
@@ -139,6 +139,40 @@ describe("MessageItem rendering and safety", () => {
     expect(wrapper.find('[data-testid="message-context-menu"]').exists()).toBe(false);
   });
 
+  it("supports inline edit, edit validation and the edited marker", async () => {
+    const wrapper = mount(MessageItem, {
+      props: {
+        message: local({ id: 31, senderId: 1, content: { text: "before" }, editedAt: 1234 }),
+        selfId: 1,
+        peerReadSeq: 0,
+        editing: true
+      },
+      global: { stubs: { Teleport: true, BaseIcon: true } }
+    });
+    expect(wrapper.find('[data-testid="message-edited"]').text()).toBe("已编辑");
+    const input = wrapper.find('[data-testid="message-edit-input"]');
+    expect((input.element as HTMLTextAreaElement).value).toBe("before");
+
+    await input.setValue("   ");
+    await wrapper.find('[data-testid="message-edit-save"]').trigger("click");
+    expect(wrapper.find('[data-testid="message-edit-error"]').text()).toBe("消息不能为空");
+    expect(wrapper.emitted("submit-edit")).toBeUndefined();
+
+    await input.setValue("after");
+    await wrapper.find('[data-testid="message-edit-save"]').trigger("click");
+    expect(wrapper.emitted("submit-edit")).toEqual([[{ messageId: 31, text: "after" }]]);
+    await wrapper.find('[data-testid="message-edit-cancel"]').trigger("click");
+    expect(wrapper.emitted("cancel-edit")).toEqual([[]]);
+
+    const saving = mount(MessageItem, {
+      props: { message: local({ id: 32, senderId: 1, content: { text: "x" } }), selfId: 1, peerReadSeq: 0, editing: true, editSaving: true, editError: "超过24小时不可编辑" },
+      global: { stubs: { Teleport: true, BaseIcon: true } }
+    });
+    expect(saving.find('[data-testid="message-edit-error"]').text()).toBe("超过24小时不可编辑");
+    await saving.find('[data-testid="message-edit-save"]').trigger("click");
+    expect(saving.emitted("submit-edit")).toBeUndefined();
+  });
+
   it("omits recall for peer messages and shows no menu on recalled or tip rows", async () => {
     const peer = mount(MessageItem, {
       props: { message: local({ id: 22, senderId: 2 }), selfId: 1, peerReadSeq: 0 },
@@ -147,6 +181,7 @@ describe("MessageItem rendering and safety", () => {
     await peer.find('[data-testid="message-row"]').trigger("contextmenu", { clientX: 15, clientY: 15 });
     expect(peer.find('[data-testid="message-context-menu"]').exists()).toBe(true);
     expect(peer.find('[data-testid="recall-message"]').exists()).toBe(false);
+    expect(peer.find('[data-testid="edit-message"]').exists()).toBe(false);
     const recalled = mount(MessageItem, {
       props: { message: local({ id: 23, status: 1 }), selfId: 1, peerReadSeq: 0 },
       global: { stubs: { Teleport: true } }

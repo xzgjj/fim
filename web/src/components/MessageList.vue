@@ -17,6 +17,9 @@ const props = defineProps<{
   peerUser?: ChatUserBrief;
   senderMap?: Record<number, ChatUserBrief>;
   showSenderName?: boolean;
+  editingMessageId?: number | null;
+  editSaving?: boolean;
+  editError?: string;
 }>();
 
 const emit = defineEmits<{
@@ -28,6 +31,9 @@ const emit = defineEmits<{
   (e: "favorite", messageId: number): void;
   (e: "forward", messageId: number): void;
   (e: "download", messageId: number): void;
+  (e: "start-edit", messageId: number): void;
+  (e: "submit-edit", payload: { messageId: number; text: string }): void;
+  (e: "cancel-edit"): void;
 }>();
 
 const scroller = ref<HTMLElement | null>(null);
@@ -157,8 +163,14 @@ watch(
           :peer-user="peerUser"
           :sender="senderMap?.[msg.senderId]"
           :show-sender-name="showSenderName"
+          :editing="editingMessageId === msg.id"
+          :edit-saving="editSaving"
+          :edit-error="editingMessageId === msg.id ? editError : ''"
           @retry="emit('retry', $event)"
           @recall="emit('recall', $event)"
+          @start-edit="emit('start-edit', $event)"
+          @submit-edit="emit('submit-edit', $event)"
+          @cancel-edit="emit('cancel-edit')"
           @cancel-upload="emit('cancel-upload', $event)"
           @reply="emit('reply', $event)"
           @favorite="emit('favorite', $event)"

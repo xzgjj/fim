@@ -52,6 +52,7 @@ type fakeConvClient struct {
 	lastRead       *convpb.MarkReadReq
 	lastPin        *convpb.PinConversationReq
 	lastRecall     *convpb.RecallMessageReq
+	lastEdit       *convpb.EditMessageReq
 	lastGet        *convpb.GetMessageReq
 	lastCallRecord *convpb.AppendCallRecordReq
 	lastListMsg    *convpb.ListMessagesReq
@@ -66,6 +67,7 @@ type fakeConvClient struct {
 	readErr        error
 	pinErr         error
 	recallErr      error
+	editErr        error
 	getErr         error
 	deleteErr      error
 	message        *imdto.MessageDTO
@@ -87,6 +89,17 @@ func (f *fakeConvClient) RecallMessage(_ context.Context, req *convpb.RecallMess
 		return nil, f.recallErr
 	}
 	return &convpb.RecallMessageResp{MessageID: req.MessageID, ConversationID: 5, OperatorID: req.UserID, RecalledAt: 1800}, nil
+}
+
+func (f *fakeConvClient) EditMessage(_ context.Context, req *convpb.EditMessageReq) (*convpb.EditMessageResp, error) {
+	f.lastEdit = req
+	if f.editErr != nil {
+		return nil, f.editErr
+	}
+	dto := imdto.MessageDTO{ID: req.MessageID, ConversationID: 5, Seq: 7, SenderID: req.UserID, MsgType: 1, Content: req.Content, EditedAt: 1800}
+	return &convpb.EditMessageResp{
+		MessageID: req.MessageID, ConversationID: 5, OperatorID: req.UserID, EditedAt: 1800, Message: &dto,
+	}, nil
 }
 
 func (f *fakeConvClient) MarkRead(_ context.Context, req *convpb.MarkReadReq) (*convpb.MarkReadResp, error) {
@@ -337,6 +350,13 @@ func TestGatewayConversationRESTStateChanges(t *testing.T) {
 	mustTrue(t, env.Code == 0, "recall: %+v", env)
 	mustTrue(t, conv.lastRecall.MessageID == 100 && conv.lastRecall.UserID == 1, "recall req=%+v", conv.lastRecall)
 
+	env = parseEnv(t, h.do(http.MethodPost, "/api/v1/messages/100/edit", map[string]any{"content": map[string]string{"text": "edited"}}, auth))
+	mustTrue(t, env.Code == 0, "edit: %+v", env)
+	mustTrue(t, conv.lastEdit.MessageID == 100 && conv.lastEdit.UserID == 1 && string(conv.lastEdit.Content) == `{"text":"edited"}`, "edit req=%+v", conv.lastEdit)
+	var edited imdto.MessageDTO
+	decodeData(t, env, &edited)
+	mustTrue(t, edited.ID == 100 && edited.EditedAt == 1800 && string(edited.Content) == `{"text":"edited"}`, "edit data=%+v", edited)
+
 	env = parseEnv(t, h.do(http.MethodGet, "/api/v1/messages/100", nil, auth))
 	mustTrue(t, env.Code == 0, "get message: %+v", env)
 
@@ -384,6 +404,7 @@ func TestGatewayConversationRESTRPCErrorMapping(t *testing.T) {
 		{func() { conv.readErr = errno.New(errno.Forbidden, "") }, http.MethodPost, "/api/v1/conversations/5/read", map[string]any{"readSeq": 1}, errno.Forbidden},
 		{func() { conv.pinErr = errno.New(errno.InvalidParam, "") }, http.MethodPut, "/api/v1/conversations/5/pin", map[string]any{"pinned": true}, errno.InvalidParam},
 		{func() { conv.recallErr = errno.New(errno.RecallExpired, "") }, http.MethodPost, "/api/v1/messages/100/recall", nil, errno.RecallExpired},
+		{func() { conv.editErr = errno.New(errno.EditExpired, "") }, http.MethodPost, "/api/v1/messages/100/edit", map[string]any{"content": map[string]string{"text": "x"}}, errno.EditExpired},
 		{func() { conv.getErr = errno.New(errno.MessageNotFound, "") }, http.MethodGet, "/api/v1/messages/100", nil, errno.MessageNotFound},
 		{func() { conv.deleteErr = errno.New(errno.GroupPermissionDenied, "") }, http.MethodDelete, "/api/v1/conversations/5", nil, errno.GroupPermissionDenied},
 		{func() {}, http.MethodGet, "/api/v1/users/2/presence", nil, errno.InternalError},
@@ -447,6 +468,15 @@ func TestGatewayWSHandleFrameSendRecallRead(t *testing.T) {
 	mustTrue(t, f.Cmd == wsproto.CmdMsgRecall, "recall frame: %+v", f)
 	mustTrue(t, data["messageId"].(float64) == 100 && data["operatorId"].(float64) == 1, "recall data: %v", data)
 	mustTrue(t, data["recalledAt"].(float64) == 1800, "recall data: %v", data)
+
+	out = h.app.HandleFrame(ctx, 1, "d1", wsFrame(t, wsproto.CmdMsgEdit, "r2e", map[string]any{
+		"messageId": 100, "content": map[string]string{"text": "edited"},
+	}))
+	f, data = mustOneFrame(t, out)
+	mustTrue(t, f.Cmd == wsproto.CmdMsgEdit && f.ReqID == "r2e", "edit frame: %+v", f)
+	mustTrue(t, data["messageId"].(float64) == 100 && data["operatorId"].(float64) == 1 && data["editedAt"].(float64) == 1800, "edit data: %v", data)
+	mustTrue(t, data["message"].(map[string]any)["editedAt"].(float64) == 1800, "edit message: %v", data["message"])
+	mustTrue(t, conv.lastEdit.MessageID == 100 && conv.lastEdit.UserID == 1, "edit req: %+v", conv.lastEdit)
 
 	out = h.app.HandleFrame(ctx, 1, "d1", wsFrame(t, wsproto.CmdMsgRead, "r3", map[string]any{"conversationId": 5, "readSeq": 6}))
 	f, data = mustOneFrame(t, out)

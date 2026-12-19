@@ -42,6 +42,7 @@ export interface MessageDTO {
   replyToId?: number;
   status: number;
   createdAt: number;
+  editedAt?: number;
 }
 
 /** UI projection of a message; only `sending`/`failed` are client-only. */

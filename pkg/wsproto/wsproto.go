@@ -32,6 +32,7 @@ const (
 	CmdMsgAck         = "msg.ack"
 	CmdMsgPush        = "msg.push"
 	CmdMsgRecall      = "msg.recall"
+	CmdMsgEdit        = "msg.edit"
 	CmdMsgRead        = "msg.read"
 	CmdMsgSync        = "msg.sync"
 	CmdConvPin        = "conv.pin"
@@ -56,7 +57,7 @@ const (
 var knownCmds = map[string]struct{}{
 	CmdPing: {}, CmdPong: {}, CmdError: {}, CmdKick: {},
 	CmdServerReconnect: {}, CmdAuthExpired: {},
-	CmdMsgSend: {}, CmdMsgAck: {}, CmdMsgPush: {}, CmdMsgRecall: {},
+	CmdMsgSend: {}, CmdMsgAck: {}, CmdMsgPush: {}, CmdMsgRecall: {}, CmdMsgEdit: {},
 	CmdMsgRead: {}, CmdMsgSync: {}, CmdConvPin: {}, CmdConvUpdate: {},
 	CmdPresenceUpdate: {}, CmdTyping: {},
 	CmdFriendApply: {}, CmdFriendAccept: {}, CmdFriendDelete: {}, CmdGroupNotify: {},

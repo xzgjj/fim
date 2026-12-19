@@ -53,6 +53,7 @@ type UserClient interface {
 type ConversationClient interface {
 	SendMessage(ctx context.Context, req *convpb.SendMessageReq) (*convpb.SendMessageResp, error)
 	RecallMessage(ctx context.Context, req *convpb.RecallMessageReq) (*convpb.RecallMessageResp, error)
+	EditMessage(ctx context.Context, req *convpb.EditMessageReq) (*convpb.EditMessageResp, error)
 	MarkRead(ctx context.Context, req *convpb.MarkReadReq) (*convpb.MarkReadResp, error)
 	SyncMessages(ctx context.Context, req *convpb.SyncMessagesReq) (*convpb.SyncMessagesResp, error)
 	ListMessages(ctx context.Context, req *convpb.ListMessagesReq) (*convpb.ListMessagesResp, error)

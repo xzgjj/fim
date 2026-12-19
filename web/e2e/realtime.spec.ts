@@ -86,6 +86,48 @@ test("recall beyond 24 hours reports the limit and keeps the message", async ({ 
   await closePair(alice.context, bob.context);
 });
 
+test("edit text within 24 hours syncs both sides and marks the bubble as edited", async ({ browser }) => {
+  const { backend, alice, bob } = await setupPair(browser);
+  await sendMessage(alice.page, "draft message");
+  await expect(exactText(bob.page, "draft message")).toHaveCount(1);
+
+  // 对方的消息不能编辑（右键菜单不出现编辑项）。
+  await (await rowFor(bob.page, "draft message")).click({ button: "right" });
+  await expect(bob.page.getByTestId("message-context-menu")).toBeVisible();
+  await expect(bob.page.getByTestId("edit-message")).toHaveCount(0);
+  await bob.page.keyboard.press("Escape");
+
+  await messageAction(await rowFor(alice.page, "draft message"), "edit-message");
+  const editInput = alice.page.getByTestId("message-edit-input");
+  await expect(editInput).toHaveValue("draft message");
+  await editInput.fill("edited message");
+  await alice.page.getByTestId("message-edit-save").click();
+
+  await expect(exactText(alice.page, "edited message")).toHaveCount(1);
+  await expect(exactText(alice.page, "draft message")).toHaveCount(0);
+  await expect((await rowFor(alice.page, "edited message")).getByTestId("message-edited")).toBeVisible();
+  await expect(exactText(bob.page, "edited message")).toHaveCount(1);
+  await expect(exactText(bob.page, "draft message")).toHaveCount(0);
+  await expect((await rowFor(bob.page, "edited message")).getByTestId("message-edited")).toBeVisible();
+
+  // 超过 24 小时的编辑被拒绝并保留原文。
+  await sendMessage(alice.page, "too old to edit");
+  await expect(exactText(bob.page, "too old to edit")).toHaveCount(1);
+  expect(backend.expireEditByText("too old to edit")).toBeGreaterThan(0);
+  await messageAction(await rowFor(alice.page, "too old to edit"), "edit-message");
+  await alice.page.getByTestId("message-edit-input").fill("late change");
+  await alice.page.getByTestId("message-edit-save").click();
+  await expect(alice.page.getByTestId("message-edit-error")).toHaveText("超过24小时不可编辑");
+  await expect(alice.page.getByTestId("message-edit-input")).toBeVisible();
+
+  await alice.page.getByTestId("message-edit-cancel").click();
+  await expect(exactText(alice.page, "too old to edit")).toHaveCount(1);
+  await expect(exactText(alice.page, "late change")).toHaveCount(0);
+  await expect(exactText(bob.page, "too old to edit")).toHaveCount(1);
+
+  await closePair(alice.context, bob.context);
+});
+
 test("ACK timeout resends the same frame/clientMsgId without duplicate bubbles", async ({ browser }) => {
   const { backend, alice, bob } = await setupPair(browser);
   backend.dropNextSendAck = true;

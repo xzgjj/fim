@@ -789,6 +789,56 @@ select {
 .message-context-menu-item.danger:hover {
   background: #fff5f5;
 }
+.message-edited {
+  color: #a0a0a0;
+}
+.message-edit-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 220px;
+  padding: 8px;
+  border: 1px solid #d9d9d9;
+  border-radius: 8px;
+  background: #fff;
+}
+.message-edit-input {
+  width: 100%;
+  min-height: 48px;
+  border: none;
+  outline: none;
+  resize: vertical;
+  font: inherit;
+  color: #222;
+  background: transparent;
+}
+.message-edit-error {
+  color: var(--danger);
+  font-size: 12px;
+}
+.message-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.message-edit-button {
+  padding: 4px 12px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  background: #fff;
+  color: #333;
+  font-size: 12px;
+  cursor: pointer;
+}
+.message-edit-button.primary {
+  border-color: #07c160;
+  background: #07c160;
+  color: #fff;
+}
+.message-edit-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
 .system-tip,
 .recalled-tip {
   align-self: center;

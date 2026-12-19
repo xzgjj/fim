@@ -10,6 +10,7 @@ export const Cmd = {
   msgAck: "msg.ack",
   msgPush: "msg.push",
   msgRecall: "msg.recall",
+  msgEdit: "msg.edit",
   msgRead: "msg.read",
   msgSync: "msg.sync",
   convPin: "conv.pin",
@@ -37,6 +38,7 @@ export type CmdName = (typeof Cmd)[keyof typeof Cmd];
 export const RESPONSE_CMD: Record<string, string> = {
   [Cmd.msgSend]: Cmd.msgAck,
   [Cmd.msgRecall]: Cmd.msgRecall,
+  [Cmd.msgEdit]: Cmd.msgEdit,
   [Cmd.msgRead]: Cmd.msgRead,
   [Cmd.convPin]: Cmd.convUpdate
 };

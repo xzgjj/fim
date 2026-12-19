@@ -38,6 +38,17 @@ type RecallPayload struct {
 	Seq            int64   `json:"seq"`
 }
 
+// EditPayload is the message.edited payload.
+type EditPayload struct {
+	ConversationID int64                     `json:"conversationId"`
+	MemberIDs      []int64                   `json:"memberIds"`
+	MessageID      int64                     `json:"messageId"`
+	OperatorID     int64                     `json:"operatorId"`
+	EditedAt       int64                     `json:"editedAt"`
+	Conversation   imdto.ConversationSummary `json:"conversation"`
+	Message        imdto.MessageDTO          `json:"message"`
+}
+
 // ReadPayload is the conv.read payload.
 type ReadPayload struct {
 	ConversationID int64   `json:"conversationId"`
@@ -165,6 +176,8 @@ func (t *Translator) translateConversation(ctx context.Context, ev *Envelope) ([
 	switch ev.EventType {
 	case "message.recalled":
 		return t.translateRecall(ctx, ev)
+	case "message.edited":
+		return t.translateEdit(ctx, ev)
 	case "conv.read":
 		return t.translateRead(ctx, ev)
 	case "conv.pin":
@@ -193,6 +206,33 @@ func (t *Translator) translateRecall(ctx context.Context, ev *Envelope) ([]Actio
 		"conversation": map[string]any{"id": p.ConversationID, "lastSeq": p.Seq},
 	})
 	return fanout(recipients, recall, conv), nil
+}
+
+func (t *Translator) translateEdit(ctx context.Context, ev *Envelope) ([]Action, error) {
+	var p EditPayload
+	if err := json.Unmarshal(ev.Payload, &p); err != nil {
+		return nil, err
+	}
+	recipients, err := t.conversationRecipients(ctx, p.ConversationID, p.MemberIDs, p.OperatorID)
+	if err != nil {
+		return nil, err
+	}
+	edit := mustFrame(wsproto.CmdMsgEdit, map[string]any{
+		"conversationId": p.ConversationID, "messageId": p.MessageID,
+		"operatorId": p.OperatorID, "editedAt": p.EditedAt, "message": p.Message,
+	})
+	// Only the latest message changes the conversation list preview.
+	if p.Conversation.LastMessageID != p.MessageID {
+		return fanout(recipients, edit), nil
+	}
+	conv := mustFrame(wsproto.CmdConvUpdate, map[string]any{
+		"conversation": map[string]any{
+			"id": p.ConversationID, "lastSeq": p.Conversation.LastSeq,
+			"lastMessageId": p.Conversation.LastMessageID, "lastMessageAt": p.Conversation.LastMessageAt,
+			"lastMessage": p.Message,
+		},
+	})
+	return fanout(recipients, edit, conv), nil
 }
 
 func (t *Translator) translateRead(ctx context.Context, ev *Envelope) ([]Action, error) {

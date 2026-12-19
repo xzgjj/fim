@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 import BaseIcon from "@/components/BaseIcon.vue";
+import { runtime } from "@/config/runtime";
 import MessageCallRecord from "@/components/chat/MessageCallRecord.vue";
 import MessageFile from "@/components/chat/MessageFile.vue";
 import MessageImage from "@/components/chat/MessageImage.vue";
@@ -34,6 +35,9 @@ const props = defineProps<{
   peerUser?: ChatUserBrief;
   sender?: ChatUserBrief;
   showSenderName?: boolean;
+  editing?: boolean;
+  editSaving?: boolean;
+  editError?: string;
 }>();
 
 const emit = defineEmits<{
@@ -44,6 +48,9 @@ const emit = defineEmits<{
   (e: "favorite", messageId: number): void;
   (e: "forward", messageId: number): void;
   (e: "download", messageId: number): void;
+  (e: "start-edit", messageId: number): void;
+  (e: "submit-edit", payload: { messageId: number; text: string }): void;
+  (e: "cancel-edit"): void;
 }>();
 
 const isSelf = computed(() => props.message.senderId === props.selfId);
@@ -117,6 +124,28 @@ const canRecall = computed(
     !props.message.failed &&
     props.message.id > 0
 );
+const canEdit = computed(
+  () =>
+    isSelf.value &&
+    isText.value &&
+    !isRecalled.value &&
+    !props.message.sending &&
+    !props.message.uploading &&
+    !props.message.failed &&
+    props.message.id > 0
+);
+const editDraft = ref("");
+const localEditError = ref("");
+watch(
+  () => props.editing,
+  (active) => {
+    if (active) {
+      editDraft.value = text.value;
+      localEditError.value = "";
+    }
+  },
+  { immediate: true }
+);
 const uploadProgress = computed(() => Math.min(100, Math.max(0, props.message.uploadProgress ?? 0)));
 const quotedPreview = computed(() =>
   props.quotedMessage ? messagePreview(props.quotedMessage.msgType, props.quotedMessage.content) : ""
@@ -141,7 +170,7 @@ const canDownload = computed(
 );
 const textSegments = computed(() => linkifyText(text.value));
 const hasActions = computed(
-  () => canReply.value || canFavorite.value || canForward.value || canRecall.value || canDownload.value
+  () => canReply.value || canFavorite.value || canForward.value || canEdit.value || canRecall.value || canDownload.value
 );
 
 const menuOpen = ref(false);
@@ -157,7 +186,7 @@ function onContextMenu(event: MouseEvent): void {
   event.preventDefault();
   if (!hasActions.value) return;
   const width = 148;
-  const height = 220;
+  const height = 260;
   menuX.value = Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8));
   menuY.value = Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8));
   menuOpen.value = true;
@@ -218,6 +247,32 @@ function emitDownload(): void {
   closeMenu();
   emit("download", props.message.id);
 }
+
+function startEdit(): void {
+  closeMenu();
+  localEditError.value = "";
+  emit("start-edit", props.message.id);
+}
+
+function submitEdit(): void {
+  localEditError.value = "";
+  const value = editDraft.value;
+  if (!value.trim()) {
+    localEditError.value = "消息不能为空";
+    return;
+  }
+  if (value.length > runtime.msg.textMaxLen) {
+    localEditError.value = `消息不能超过 ${runtime.msg.textMaxLen} 个字符`;
+    return;
+  }
+  if (props.editSaving) return;
+  emit("submit-edit", { messageId: props.message.id, text: value });
+}
+
+function cancelEdit(): void {
+  localEditError.value = "";
+  emit("cancel-edit");
+}
 </script>
 
 <template>
@@ -258,6 +313,32 @@ function emitDownload(): void {
             取消上传
           </button>
         </div>
+        <div v-else-if="isText && editing" class="message-edit-box" data-testid="message-edit-box">
+          <textarea
+            v-model="editDraft"
+            class="message-edit-input"
+            data-testid="message-edit-input"
+            :maxlength="runtime.msg.textMaxLen"
+            rows="2"
+            @keydown.enter.exact.prevent="submitEdit"
+            @keydown.esc.prevent="cancelEdit"
+          />
+          <div v-if="editError || localEditError" class="message-edit-error" data-testid="message-edit-error">
+            {{ editError || localEditError }}
+          </div>
+          <div class="message-edit-actions">
+            <button type="button" class="message-edit-button" data-testid="message-edit-cancel" @click="cancelEdit">取消</button>
+            <button
+              type="button"
+              class="message-edit-button primary"
+              data-testid="message-edit-save"
+              :disabled="editSaving"
+              @click="submitEdit"
+            >
+              保存
+            </button>
+          </div>
+        </div>
         <div v-else-if="isText" class="message-bubble" data-testid="message-text"><template v-for="(segment, index) in textSegments" :key="index"><a
               v-if="segment.type === 'link'"
               class="message-link"
@@ -293,6 +374,7 @@ function emitDownload(): void {
       </div>
       <div class="message-meta">
         <span v-if="timeLabel" class="message-time">{{ timeLabel }}</span>
+        <span v-if="message.editedAt && !isRecalled" class="message-edited" data-testid="message-edited">已编辑</span>
         <span v-if="message.uploading" data-testid="message-uploading">上传中…</span>
         <span v-else-if="message.sending" data-testid="message-sending">发送中…</span>
         <span v-else-if="read" data-testid="message-read">已读</span>
@@ -327,6 +409,9 @@ function emitDownload(): void {
         </button>
         <button v-if="canDownload" type="button" role="menuitem" class="message-context-menu-item" data-testid="download-message" @click="emitDownload">
           下载
+        </button>
+        <button v-if="canEdit" type="button" role="menuitem" class="message-context-menu-item" data-testid="edit-message" @click="startEdit">
+          编辑
         </button>
         <button
           v-if="canRecall"

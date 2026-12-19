@@ -220,6 +220,29 @@ func TestTranslatorConversationEvents(t *testing.T) {
 	expectPushCmd(t, acts[0].Frame, wsproto.CmdMsgRecall)
 	expectPushCmd(t, acts[1].Frame, wsproto.CmdConvUpdate)
 
+	editedDTO := imdto.MessageDTO{ID: 8, ConversationID: 5, Seq: 8, SenderID: 1, MsgType: 1, Content: []byte(`{"text":"new"}`), EditedAt: 1234}
+	editLast := mustEnvelope(t, "e2e", "message.edited", push.EditPayload{
+		ConversationID: 5, MemberIDs: []int64{1, 2}, MessageID: 8, OperatorID: 1, EditedAt: 1234,
+		Conversation: imdto.ConversationSummary{ID: 5, LastSeq: 8, LastMessageID: 8, LastMessageAt: 1000}, Message: editedDTO,
+	})
+	acts, err = tr.Translate(ctx, push.TopicConversation, &editLast)
+	mustNoErr(t, err, "edit last")
+	mustTrue(t, len(acts) == 4, "edit last actions=%d", len(acts))
+	fe, de := frameCmd(t, acts[0].Frame)
+	mustTrue(t, fe.Cmd == wsproto.CmdMsgEdit && de["messageId"].(float64) == 8 && de["editedAt"].(float64) == 1234, "edit frame: %+v %v", fe, de)
+	mustTrue(t, de["message"].(map[string]any)["editedAt"].(float64) == 1234, "edit message=%v", de["message"])
+	expectPushCmd(t, acts[1].Frame, wsproto.CmdConvUpdate)
+
+	editOlder := mustEnvelope(t, "e2o", "message.edited", push.EditPayload{
+		ConversationID: 5, MemberIDs: []int64{1, 2}, MessageID: 8, OperatorID: 1, EditedAt: 1234,
+		Conversation: imdto.ConversationSummary{ID: 5, LastSeq: 9, LastMessageID: 9, LastMessageAt: 2000}, Message: editedDTO,
+	})
+	acts, err = tr.Translate(ctx, push.TopicConversation, &editOlder)
+	mustNoErr(t, err, "edit older")
+	mustTrue(t, len(acts) == 2, "edit older actions=%d", len(acts))
+	expectPushCmd(t, acts[0].Frame, wsproto.CmdMsgEdit)
+	expectPushCmd(t, acts[1].Frame, wsproto.CmdMsgEdit)
+
 	read := mustEnvelope(t, "e3", "conv.read", push.ReadPayload{ConversationID: 5, MemberIDs: []int64{1, 2}, UserID: 2, ReadSeq: 7})
 	acts, err = tr.Translate(ctx, push.TopicConversation, &read)
 	mustNoErr(t, err, "read")
@@ -275,6 +298,7 @@ func TestTranslatorMalformedPayloadsReturnError(t *testing.T) {
 	cases := []struct{ topic, eventType string }{
 		{push.TopicMessage, "message.created"},
 		{push.TopicConversation, "message.recalled"},
+		{push.TopicConversation, "message.edited"},
 		{push.TopicConversation, "conv.read"},
 		{push.TopicConversation, "conv.pin"},
 		{push.TopicConversation, "conv.deleted"},
