@@ -889,6 +889,11 @@ export class MockBackend {
     const url = new URL(request.url());
     const path = url.pathname.replace(/^\/api\/v1/, "");
     const method = request.method();
+    const downloadMatch = /^\/files\/(\d+)\/download$/.exec(path);
+    if (method === "GET" && downloadMatch) {
+      await this.restDownloadFile(route, Number(downloadMatch[1]!));
+      return;
+    }
     let body: Json = {};
     let upload: ParsedUpload | undefined;
     const contentType = request.headers()["content-type"] ?? "";
@@ -913,6 +918,31 @@ export class MockBackend {
     }
     const result = this.dispatchRest({ method, path, query: url.searchParams, body, upload, route });
     await route.fulfill({ status: result.status, contentType: "application/json", body: result.body });
+    return;
+  }
+
+  private async restDownloadFile(route: Route, fileId: number): Promise<void> {
+    if (this.authUser(route) === undefined) {
+      const result = envelopeErr(20001, "未登录");
+      await route.fulfill({ status: result.status, contentType: "application/json", body: result.body });
+      return;
+    }
+    const file = this.files.find((f) => f.fileId === fileId);
+    if (!file) {
+      const result = envelopeErr(60003, "文件不存在");
+      await route.fulfill({ status: result.status, contentType: "application/json", body: result.body });
+      return;
+    }
+    const bytes = file.bytes ?? Buffer.from("mock-file");
+    const fallbackName = file.name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+    await route.fulfill({
+      status: 200,
+      headers: {
+        "Content-Type": file.mime || "application/octet-stream",
+        "Content-Disposition": `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(file.name)}`
+      },
+      body: bytes
+    });
   }
 
   private dispatchRest(req: {

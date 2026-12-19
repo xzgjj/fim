@@ -98,6 +98,87 @@ function businessError(code: number, message = "") {
   });
 }
 
+function rawResponse(status: number, contentType: string, body: string): Response {
+  return {
+    status,
+    ok: status >= 200 && status < 300,
+    headers: { get: (name: string) => (name.toLowerCase() === "content-type" ? contentType : null) },
+    clone: () => rawResponse(status, contentType, body),
+    json: async () => JSON.parse(body) as unknown,
+    blob: async () => new Blob([body])
+  } as Response;
+}
+
+describe("http raw download", () => {
+  let refresh: Mock<() => Promise<boolean>>;
+  let onSessionExpired: Mock<() => void>;
+  let token: string;
+
+  beforeEach(() => {
+    token = "access-1";
+    refresh = vi.fn<() => Promise<boolean>>(async () => true);
+    onSessionExpired = vi.fn<() => void>();
+    configureHttpHooks({
+      getAccessToken: () => token,
+      getDeviceId: () => "device-1",
+      refresh,
+      onSessionExpired
+    });
+  });
+
+  afterEach(() => {
+    resetHttpHooks();
+    vi.unstubAllGlobals();
+  });
+
+  it("fetches binary bytes with auth headers and skips JSON envelope parsing", async () => {
+    const pdf = rawResponse(200, "application/pdf", "%PDF-1.7");
+    const fetchMock = vi.fn(async () => pdf);
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await http.download("/files/8/download");
+    expect(response).toBe(pdf);
+    expect(fetchMock).toHaveBeenCalledWith(`${runtime.apiBaseUrl}/files/8/download`, {
+      method: "GET",
+      headers: { Authorization: "Bearer access-1", "X-Device-Id": "device-1" },
+      signal: undefined
+    });
+  });
+
+  it("refreshes once on HTTP 401 and replays with the new token", async () => {
+    const unauthorized = rawResponse(401, "application/json", JSON.stringify({ code: 20001, message: "未登录" }));
+    const file = rawResponse(200, "application/pdf", "%PDF-1.7");
+    const calls: Array<{ headers: Record<string, string> }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: { headers?: Record<string, string> }) => {
+        calls.push({ headers: init?.headers ?? {} });
+        return calls.length === 1 ? unauthorized : file;
+      })
+    );
+    refresh.mockImplementation(async () => {
+      token = "access-2";
+      return true;
+    });
+    await expect(http.download("/files/8/download")).resolves.toBe(file);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.headers.Authorization).toBe("Bearer access-2");
+  });
+
+  it("rejects JSON error envelopes from the download endpoint with ApiError", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        rawResponse(200, "application/json", JSON.stringify({ code: ErrorCode.FILE_NOT_FOUND, message: "" }))
+      )
+    );
+    await expect(http.download("/files/999/download")).rejects.toMatchObject({
+      code: ErrorCode.FILE_NOT_FOUND,
+      message: "文件不存在或已失效"
+    });
+  });
+});
+
 describe("http wrapper", () => {
   let calls: RecordedConfig[];
   let refresh: Mock<() => Promise<boolean>>;
@@ -119,6 +200,7 @@ describe("http wrapper", () => {
 
   afterEach(() => {
     resetHttpHooks();
+    vi.unstubAllGlobals();
     hoisted.transport = undefined;
   });
 

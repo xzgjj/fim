@@ -21,6 +21,10 @@ export const fileApi = {
   getDownloadAccess(fileId: number): Promise<FileAccess> {
     return http.get<FileAccess>(`/files/${fileId}?download=1`);
   },
+  /** Streams bytes through the gateway with original Content-Disposition. */
+  download(fileId: number, options?: { signal?: AbortSignal }): Promise<Response> {
+    return http.download(`/files/${fileId}/download`, options);
+  },
   deleteFile(fileId: number): Promise<{ fileId: number }> {
     return http.delete<{ fileId: number }>(`/files/${fileId}`);
   }

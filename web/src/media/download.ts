@@ -17,8 +17,9 @@ export class DownloadError extends Error {
   }
 }
 
-function triggerBrowserDownload(url: string, filename: string): void {
+function triggerBlobDownload(blob: Blob, filename: string): void {
   if (typeof document === "undefined") return;
+  const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = filename;
@@ -27,13 +28,27 @@ function triggerBrowserDownload(url: string, filename: string): void {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
+  // The click synchronously starts the browser download; keep the blob URL alive briefly.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function fetchFileBlob(fileId: number): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fileApi.download(fileId);
+  } catch {
+    throw new DownloadError(t("文件下载失败，请稍后重试"));
+  }
+  if (!response.ok) throw new DownloadError(t("文件下载失败，请稍后重试"));
+  return response.blob();
 }
 
 /**
- * 下载聊天文件并尽量保留原始文件名与字节：
- * 1. 先向后端申请带 Content-Disposition: attachment 的签名地址；
+ * 下载聊天文件并保留原始文件名、扩展名与字节：
+ * 1. 从文件服务读取原始文件名；
  * 2. 已配置默认保存文件夹时直接写入该文件夹；
- * 3. 否则交给浏览器按签名地址另存。
+ * 3. 否则通过同源下载接口取回字节，再由浏览器按原始文件名另存，
+ *    不依赖对象存储的跨域 Content-Disposition。
  */
 export async function downloadFile(fileId: number, options: DownloadFileOptions = {}): Promise<void> {
   let access;
@@ -42,20 +57,14 @@ export async function downloadFile(fileId: number, options: DownloadFileOptions 
   } catch {
     throw new DownloadError(t("文件下载链接获取失败，请稍后重试"));
   }
-  if (!access.url) throw new DownloadError(t("文件下载链接无效"));
   const filename = options.filename || access.name || `file-${fileId}`;
-  const saved = await writeBlobToDirectory(
-    filename,
-    async () => {
-      const response = await fetch(access.url);
-      if (!response.ok) throw new DownloadError(t("文件下载失败，请稍后重试"));
-      return response.blob();
-    },
-    { allowPrompt: !options.auto }
-  );
+  const saved = await writeBlobToDirectory(filename, () => fetchFileBlob(fileId), {
+    allowPrompt: !options.auto
+  });
   if (saved) return;
   if (options.auto) return;
-  triggerBrowserDownload(access.url, filename);
+  const blob = await fetchFileBlob(fileId);
+  triggerBlobDownload(blob, filename);
 }
 
 /**
@@ -67,17 +76,8 @@ export async function autoDownloadFile(fileId: number, size?: number): Promise<b
   if (!(await ensureSaveDirectory())) return false;
   try {
     const access = await fileApi.getDownloadAccess(fileId);
-    if (!access.url) return false;
     const filename = access.name || `file-${fileId}`;
-    return await writeBlobToDirectory(
-      filename,
-      async () => {
-        const response = await fetch(access.url);
-        if (!response.ok) throw new DownloadError(t("文件下载失败"));
-        return response.blob();
-      },
-      { allowPrompt: false }
-    );
+    return await writeBlobToDirectory(filename, () => fetchFileBlob(fileId), { allowPrompt: false });
   } catch {
     return false;
   }

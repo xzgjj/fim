@@ -17,6 +17,7 @@ vi.mock("@/api/file", () => ({
     upload: vi.fn(),
     getAccess: vi.fn(),
     getDownloadAccess: vi.fn(),
+    download: vi.fn(),
     deleteFile: vi.fn()
   }
 }));
@@ -50,17 +51,46 @@ function localMessage(overrides: Partial<LocalMessage> = {}): LocalMessage {
   };
 }
 
+const originalCreateObjectURL = URL.createObjectURL;
+const originalRevokeObjectURL = URL.revokeObjectURL;
+
+function fakeDownloadResponse(body = "file-bytes"): Response {
+  return { ok: true, blob: async () => new Blob([body]) } as Response;
+}
+
 beforeEach(() => {
   mediaUrlResolver.clear();
   resetFileManagerState();
   vi.mocked(fileApi.getAccess).mockReset();
   vi.mocked(fileApi.getDownloadAccess).mockReset();
+  vi.mocked(fileApi.download).mockReset();
   vi.mocked(fileApi.getAccess).mockImplementation(async (fileId: number) => access(fileId));
   vi.mocked(fileApi.getDownloadAccess).mockImplementation(async (fileId: number) => downloadAccess(fileId));
+  vi.mocked(fileApi.download).mockResolvedValue(fakeDownloadResponse());
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn(() => "blob:mock-download")
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn()
+  });
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: originalCreateObjectURL
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    writable: true,
+    value: originalRevokeObjectURL
+  });
 });
 
 describe("rich media components", () => {
@@ -105,7 +135,13 @@ describe("rich media components", () => {
     await wrapper.find('[data-testid="image-download"]').trigger("click");
     await flushPromises();
     expect(fileApi.getDownloadAccess).toHaveBeenCalledWith(5);
-    expect(clicks).toEqual([{ href: "https://oss.test/5?download=1", download: "IMG_0001.HEIC" }]);
+    expect(fileApi.download).toHaveBeenCalledWith(5);
+    expect(clicks).toEqual([{ href: "blob:mock-download", download: "IMG_0001.HEIC" }]);
+
+    vi.mocked(fileApi.download).mockRejectedValueOnce(new Error("network"));
+    await wrapper.find('[data-testid="image-download"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="image-download-error"]').text()).toBe("文件下载失败，请稍后重试");
 
     vi.mocked(fileApi.getDownloadAccess).mockRejectedValueOnce(new Error("network"));
     await wrapper.find('[data-testid="image-download"]').trigger("click");
@@ -134,7 +170,7 @@ describe("rich media components", () => {
     expect(text.find('[data-testid="download-message"]').exists()).toBe(false);
   });
 
-  it("MessageFile shows metadata and downloads through a signed URL", async () => {
+  it("MessageFile shows metadata and downloads through the same-origin endpoint", async () => {
     const clicks: Array<{ href: string; download: string }> = [];
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
       clicks.push({ href: this.getAttribute("href") ?? "", download: this.download });
@@ -145,7 +181,8 @@ describe("rich media components", () => {
     await wrapper.find('[data-testid="file-download"]').trigger("click");
     await flushPromises();
     expect(fileApi.getDownloadAccess).toHaveBeenCalledWith(8);
-    expect(clicks).toEqual([{ href: "https://oss.test/8?download=1", download: "report.pdf" }]);
+    expect(fileApi.download).toHaveBeenCalledWith(8);
+    expect(clicks).toEqual([{ href: "blob:mock-download", download: "report.pdf" }]);
 
     // The whole card is clickable like WeChat's file bubble.
     const card = wrapper.find('[data-testid="message-file"]');

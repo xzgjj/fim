@@ -110,6 +110,10 @@ describe("Composer media entry points", () => {
     expect((emitted[2]?.[0] as { file: File }).file.name).toBe("clip.mov");
     expect(wrapper.find('[data-testid="composer-file-input"]').attributes("multiple")).toBeDefined();
     expect(wrapper.find('[data-testid="composer-image-input"]').attributes("accept")).toContain(".heic");
+    const fileAccept = wrapper.find('[data-testid="composer-file-input"]').attributes("accept") ?? "";
+    for (const ext of [".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".md", ".html", ".exe", ".rar", ".7z", ".mp3", ".wav"]) {
+      expect(fileAccept).toContain(ext);
+    }
 
     const many = Array.from({ length: runtime.file.maxCount + 1 }, (_, index) => new File(["x"], `f${index}.txt`));
     await fileInputEventList(wrapper, "composer-file-input", many);

@@ -16,6 +16,7 @@ vi.mock("@/api/file", () => ({
     upload: vi.fn(),
     getAccess: vi.fn(),
     getDownloadAccess: vi.fn(),
+    download: vi.fn(),
     deleteFile: vi.fn()
   }
 }));
@@ -69,6 +70,13 @@ function installPicker(handle: FakeDirectory | undefined): ReturnType<typeof vi.
   return picker;
 }
 
+const originalCreateObjectURL = URL.createObjectURL;
+const originalRevokeObjectURL = URL.revokeObjectURL;
+
+function fakeDownloadResponse(body = "original-bytes"): Response {
+  return { ok: true, blob: async () => new Blob([body]) } as Response;
+}
+
 beforeEach(() => {
   resetFileManagerState();
   vi.mocked(fileApi.getDownloadAccess).mockReset();
@@ -80,31 +88,52 @@ beforeEach(() => {
     url: `https://oss.test/${fileId}?download=1`,
     expiresAt: Date.now() + 3_600_000
   }));
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => ({
-      ok: true,
-      blob: async () => new Blob(["original-bytes"])
-    }))
-  );
+  vi.mocked(fileApi.download).mockReset();
+  vi.mocked(fileApi.download).mockResolvedValue(fakeDownloadResponse());
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn(() => "blob:mock-download")
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn()
+  });
 });
 
 afterEach(() => {
   resetFileManagerState();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: originalCreateObjectURL
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    writable: true,
+    value: originalRevokeObjectURL
+  });
   delete (window as unknown as { showDirectoryPicker?: unknown }).showDirectoryPicker;
 });
 
 describe("文件下载链路", () => {
-  it("无授权文件夹时通过带附件处置的签名地址另存", async () => {
+  it("无授权文件夹时通过同源下载接口取回原始字节并按原文件名另存", async () => {
     const clicks: Array<{ href: string; download: string }> = [];
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
       clicks.push({ href: this.getAttribute("href") ?? "", download: this.download });
     });
     await downloadFile(11, { filename: "pc设备.docx" });
     expect(fileApi.getDownloadAccess).toHaveBeenCalledWith(11);
-    expect(clicks).toEqual([{ href: "https://oss.test/11?download=1", download: "pc设备.docx" }]);
+    expect(fileApi.download).toHaveBeenCalledWith(11);
+    expect(clicks).toEqual([{ href: "blob:mock-download", download: "pc设备.docx" }]);
+  });
+
+  it("下载接口返回非 2xx 时抛出可展示的 DownloadError", async () => {
+    vi.mocked(fileApi.download).mockResolvedValueOnce({ ok: false } as Response);
+    await expect(downloadFile(16)).rejects.toThrow("文件下载失败，请稍后重试");
   });
 
   it("下载接口失败时抛出可展示的 DownloadError", async () => {
@@ -140,6 +169,7 @@ describe("文件下载链路", () => {
     await pickSaveDirectory();
     expect(await autoDownloadFile(15, 300 * 1024 * 1024)).toBe(false);
     expect(await autoDownloadFile(15, 1024)).toBe(true);
+    expect(fileApi.download).toHaveBeenCalledWith(15);
     expect(directory.written.has("pc设备.docx")).toBe(true);
   });
 

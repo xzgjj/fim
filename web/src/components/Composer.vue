@@ -30,7 +30,7 @@ const EMOJIS = ["😀", "😄", "😊", "😉", "😍", "🤔", "👍", "👏", 
 const IMAGE_ACCEPT =
   ".jpg,.jpeg,.png,.gif,.webp,.bmp,.avif,.heic,.heif,.tif,.tiff,image/jpeg,image/png,image/gif,image/webp,image/bmp,image/avif,image/heic,image/heif,image/tiff";
 const FILE_ACCEPT =
-  ".doc,.docx,.xls,.xlsx,.ppt,.pptx,.pdf,.txt,.md,.csv,.rtf,.zip,.mp4,.m4v,.mov,.webm,.mkv,.avi,.wmv,.flv,.3gp,.mpg,.mpeg,.ts";
+  ".doc,.docx,.xls,.xlsx,.ppt,.pptx,.pdf,.txt,.md,.csv,.rtf,.html,.zip,.rar,.7z,.exe,.mp3,.wav,.ogg,.oga,.opus,.m4a,.aac,.mp4,.m4v,.mov,.webm,.mkv,.avi,.wmv,.flv,.3gp,.mpg,.mpeg,.ts";
 
 const text = ref("");
 const localError = ref("");

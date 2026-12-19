@@ -188,6 +188,55 @@ test("文件与图片按原文件名和原文下载，文件管理设置持久�
   }
 });
 
+test("新增文件类型可发送并按原文件名与扩展名下载", async ({ browser }) => {
+  const { alice, bob, close } = await createLoggedPages(browser);
+  try {
+    const uploads = [
+      { name: "说明.md", mimeType: "text/markdown", body: "# 标题\n正文" },
+      { name: "manual.pdf", mimeType: "application/pdf", body: "%PDF-1.7\nbody" },
+      { name: "sheet.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", body: "PK\u0003\u0004xlsx" },
+      { name: "slides.pptx", mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation", body: "PK\u0003\u0004pptx" },
+      { name: "setup.exe", mimeType: "application/x-msdownload", body: "MZ\u0090\u0000payload" },
+      { name: "bundle.rar", mimeType: "application/vnd.rar", body: "Rar!\u001a\u0007\u0000payload" },
+      { name: "archive.7z", mimeType: "application/x-7z-compressed", body: "7z\u00bc\u00af\u0027\u001craw" },
+      { name: "page.html", mimeType: "text/html", body: "<!DOCTYPE html><html></html>" },
+      { name: "song.mp3", mimeType: "audio/mpeg", body: "ID3music" },
+      { name: "voice.wav", mimeType: "audio/wav", body: "RIFF1234WAVEdata" }
+    ];
+    await alice.getByTestId("composer-file-input").setInputFiles(
+      uploads.map((item) => ({ name: item.name, mimeType: item.mimeType, buffer: Buffer.from(item.body, "binary") }))
+    );
+    await expect(bob.getByTestId("message-file").filter({ hasText: "voice.wav" })).toBeVisible({ timeout: 10_000 });
+    for (const item of uploads) {
+      await expect(bob.getByTestId("message-file").filter({ hasText: item.name })).toBeVisible();
+    }
+
+    const pdfDownloadPromise = bob.waitForEvent("download");
+    await bob
+      .getByTestId("message-file")
+      .filter({ hasText: "manual.pdf" })
+      .getByTestId("file-download")
+      .click();
+    const pdfDownload = await pdfDownloadPromise;
+    expect(pdfDownload.suggestedFilename()).toBe("manual.pdf");
+    const pdfStream = await pdfDownload.createReadStream();
+    const pdfChunks: Buffer[] = [];
+    for await (const chunk of pdfStream) pdfChunks.push(Buffer.from(chunk));
+    expect(Buffer.concat(pdfChunks).toString("binary")).toBe("%PDF-1.7\nbody");
+
+    const exeDownloadPromise = bob.waitForEvent("download");
+    await bob
+      .getByTestId("message-file")
+      .filter({ hasText: "setup.exe" })
+      .getByTestId("file-download")
+      .click();
+    const exeDownload = await exeDownloadPromise;
+    expect(exeDownload.suggestedFilename()).toBe("setup.exe");
+  } finally {
+    await close();
+  }
+});
+
 test("一对一视频通话出口链路：来电接听、静音切换、挂断与通话记录", async ({ browser }) => {
   const { alice, bob, close } = await createLoggedPages(browser);
   try {
