@@ -46,6 +46,18 @@ func (m *MySQLStore) DeleteOrphanMembers(ctx context.Context) (int64, error) {
 LEFT JOIN conversation c ON c.id = m.conversation_id WHERE c.id IS NULL`)
 }
 
+// OrphanMessages counts message rows whose conversation no longer exists.
+func (m *MySQLStore) OrphanMessages(ctx context.Context) (int64, error) {
+	return m.count(ctx, `SELECT COUNT(*) FROM message m
+LEFT JOIN conversation c ON c.id = m.conversation_id WHERE c.id IS NULL`)
+}
+
+// DeleteOrphanMessages removes message rows without a conversation.
+func (m *MySQLStore) DeleteOrphanMessages(ctx context.Context) (int64, error) {
+	return m.exec(ctx, `DELETE m FROM message m
+LEFT JOIN conversation c ON c.id = m.conversation_id WHERE c.id IS NULL`)
+}
+
 // TailMismatches counts member list rows with a stale tail timestamp.
 func (m *MySQLStore) TailMismatches(ctx context.Context) (int64, error) {
 	return m.count(ctx, `SELECT COUNT(*) FROM conversation_member m

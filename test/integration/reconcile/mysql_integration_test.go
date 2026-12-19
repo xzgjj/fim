@@ -101,7 +101,7 @@ func seedITData(t *testing.T) {
 	t2 := t1.Add(time.Hour)
 	rawExec(t, `INSERT INTO conversation (id, type, unique_key, last_message_at) VALUES (9000001, 1, 'it:c1', ?)`, t2)
 	rawExec(t, `INSERT INTO conversation_member (id, conversation_id, user_id, last_message_at) VALUES (9000001, 9000001, 1, ?), (9000002, 9000999, 2, ?)`, t1, t1)
-	rawExec(t, `INSERT INTO message (id, conversation_id, seq, sender_id, content) VALUES (9000001, 9000001, 1, 1, JSON_OBJECT('fileId', 9000001, 'posterFileId', 9000002)), (9000002, 9000001, 2, 1, JSON_OBJECT('fileId', 9000003))`)
+	rawExec(t, `INSERT INTO message (id, conversation_id, seq, sender_id, content) VALUES (9000001, 9000001, 1, 1, JSON_OBJECT('fileId', 9000001, 'posterFileId', 9000002)), (9000002, 9000001, 2, 1, JSON_OBJECT('fileId', 9000003)), (9000003, 9000999, 1, 1, JSON_OBJECT('fileId', 9000004))`)
 	rawExec(t, `INSERT INTO file_object (id, status) VALUES (9000001, 0), (9000002, 1)`)
 	rawExec(t, `INSERT INTO group_info (id, group_no, member_count) VALUES (9000001, 'itg1', 99)`)
 	rawExec(t, `INSERT INTO group_member (id, group_id, user_id, status) VALUES (9000001, 9000001, 1, 0), (9000002, 9000001, 2, 0), (9000003, 9000001, 3, 1)`)
@@ -116,7 +116,7 @@ func TestMySQLReconcileAuditAndFix(t *testing.T) {
 		t.Fatalf("Audit: %v", err)
 	}
 	want := map[string]int64{
-		"conversation.orphan_members": 1, "conversation.tail_mismatch": 1,
+		"conversation.orphan_members": 1, "conversation.orphan_messages": 1, "conversation.tail_mismatch": 1,
 		"file_refs.deleted_referenced": 1, "file_refs.missing": 1,
 		"group.member_count_mismatch": 1, "user.friend_asymmetry": 1,
 	}
@@ -153,6 +153,9 @@ func verifyFixedIT(t *testing.T) {
 	var orphans, count int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM conversation_member WHERE id = 9000002`).Scan(&orphans); err != nil || orphans != 0 {
 		t.Fatalf("orphan member still present=%d err=%v", orphans, err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM message WHERE id = 9000003`).Scan(&orphans); err != nil || orphans != 0 {
+		t.Fatalf("orphan message still present=%d err=%v", orphans, err)
 	}
 	var tail time.Time
 	if err := db.QueryRow(`SELECT last_message_at FROM conversation_member WHERE id = 9000001`).Scan(&tail); err != nil {

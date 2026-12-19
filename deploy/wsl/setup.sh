@@ -60,10 +60,16 @@ install_kafka_and_minio() {
   rm -rf "${tmp}"
 }
 
+render_unit_file() {
+  local unit="$1"
+  sed -e "s|@FIM_ROOT@|${REPO_ROOT}|g" -e "s|@FIM_ETC@|${ETC_DIR}|g" \
+    "${REPO_ROOT}/deploy/systemd/${unit}" > "/etc/systemd/system/${unit}"
+}
+
 render_systemd_units() {
   log "rendering systemd units into /etc/systemd/system"
   mkdir -p "${ETC_DIR}/keys"
-  local unit
+  local name
   local units
   if [[ "${GROUP}" == "core" ]]; then
     units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-file fim-gateway)
@@ -71,10 +77,10 @@ render_systemd_units() {
     units=(fim-mysql fim-redis fim-etcd fim-user fim-auth fim-group fim-conversation fim-file fim-gateway fim-kafka fim-minio fim-coturn)
   fi
   for name in "${units[@]}"; do
-    unit="${REPO_ROOT}/deploy/systemd/${name}.service"
-    sed -e "s|@FIM_ROOT@|${REPO_ROOT}|g" -e "s|@FIM_ETC@|${ETC_DIR}|g" \
-      "${unit}" > "/etc/systemd/system/${name}.service"
+    render_unit_file "${name}.service"
   done
+  render_unit_file fim-reconcile.service
+  render_unit_file fim-reconcile.timer
   systemctl daemon-reload
 }
 
@@ -139,6 +145,12 @@ FIM_OSS_ENDPOINT=127.0.0.1:9000
 FIM_OSS_ACCESS_KEY=${MINIO_ROOT_USER}
 FIM_OSS_SECRET_KEY=${MINIO_ROOT_PASSWORD}
 EOF
+  cat > "${ETC_DIR}/reconcile.env" <<EOF
+FIM_CONVERSATION_DB_DSN=fim_conversation:${conv_pw}@tcp(127.0.0.1:3306)/fim_conversation?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
+FIM_GROUP_DB_DSN=fim_group:${group_pw}@tcp(127.0.0.1:3306)/fim_group?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
+FIM_USER_DB_DSN=fim_user:${user_pw}@tcp(127.0.0.1:3306)/fim_user?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
+FIM_FILE_DB_DSN=fim_file:${file_pw}@tcp(127.0.0.1:3306)/fim_file?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
+EOF
   if [[ "${GROUP}" == "full" ]]; then
     cat > "${ETC_DIR}/minio.env" <<EOF
 MINIO_ROOT_USER=${MINIO_ROOT_USER}
@@ -178,7 +190,8 @@ init_kafka() {
 enable_units() {
   log "enabling FIM units"
   local units=(fim-mysql.service fim-redis.service fim-etcd.service \
-    fim-auth.service fim-user.service fim-group.service fim-conversation.service fim-file.service fim-gateway.service)
+    fim-auth.service fim-user.service fim-group.service fim-conversation.service fim-file.service fim-gateway.service \
+    fim-reconcile.timer)
   if [[ "${GROUP}" == "full" ]]; then
     units+=(fim-kafka.service fim-minio.service fim-coturn.service)
   fi

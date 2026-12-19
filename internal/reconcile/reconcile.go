@@ -12,6 +12,8 @@ import (
 type Conversations interface {
 	OrphanMembers(ctx context.Context) (int64, error)
 	DeleteOrphanMembers(ctx context.Context) (int64, error)
+	OrphanMessages(ctx context.Context) (int64, error)
+	DeleteOrphanMessages(ctx context.Context) (int64, error)
 	TailMismatches(ctx context.Context) (int64, error)
 	SyncMemberTails(ctx context.Context) (int64, error)
 	FileRefIDs(ctx context.Context) ([]uint64, error)
@@ -86,6 +88,13 @@ func (s *Service) auditConversations(ctx context.Context, fix bool, rep *Report)
 		check: "conversation.orphan_members", fixable: true, fix: fix,
 		detail: "conversation_member rows without a conversation row",
 		count:  c.OrphanMembers, repair: c.DeleteOrphanMembers,
+	}); err != nil {
+		return err
+	}
+	if err := addFinding(ctx, rep, findingSpec{
+		check: "conversation.orphan_messages", fixable: true, fix: fix,
+		detail: "message rows without a conversation row",
+		count:  c.OrphanMessages, repair: c.DeleteOrphanMessages,
 	}); err != nil {
 		return err
 	}

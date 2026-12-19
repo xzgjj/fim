@@ -36,5 +36,6 @@ while read -r unit; do
   systemctl start "${unit}.service"
 done < <(start_order "${GROUP}")
 
+systemctl start fim-reconcile.timer 2>/dev/null || true
 log "group=${GROUP} started. Check: bash deploy/wsl/status.sh --group ${GROUP}"
 log "For full group: bash deploy/sql/kafka-topics.sh after Kafka is healthy"
