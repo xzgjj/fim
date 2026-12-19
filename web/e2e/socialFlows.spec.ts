@@ -49,19 +49,20 @@ test("好友出口链路：搜索、申请、撤回、同意、在线状态与�
   await alice.getByRole("tab", { name: "好友" }).click();
   const carolRow = alice.getByTestId("friend-item").filter({ hasText: "Carol" });
   await expect(carolRow).toBeVisible();
-  await expect(carolRow.getByTestId("friend-online-dot")).toHaveClass(/open/);
+  await expect(carolRow.getByTestId("friend-online-dot")).toHaveCount(0);
   await carolContext.close();
-  await expect(carolRow.getByTestId("friend-online-dot")).toHaveClass(/closed/);
+  await expect(carolRow.getByTestId("friend-online-dot")).toHaveCount(0);
 
   const carolAgainContext = await browser.newContext();
   await backend.install(carolAgainContext);
   const carolAgain = await carolAgainContext.newPage();
   await loginAs(carolAgain, "carol");
-  await expect(carolRow.getByTestId("friend-online-dot")).toHaveClass(/open/);
+  await expect(carolRow.getByTestId("friend-online-dot")).toHaveCount(0);
 
   await carolRow.getByTestId("open-chat").click();
   await expect(alice.getByTestId("chat-view")).toBeVisible();
   await expect(alice.getByTestId("chat-header-title")).toHaveText("Carol");
+  await expect(alice.locator(".chat-header .status-dot")).toHaveCount(0);
   await sendMessage(alice, "你好 Carol");
   await expect(alice.getByTestId("message-text").filter({ hasText: "你好 Carol" })).toBeVisible();
 

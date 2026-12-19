@@ -76,9 +76,6 @@ function reportError(err: unknown, fallback = "操作失败"): void {
   else ElMessage.error(text);
 }
 
-function isOnline(friend: FriendDTO): boolean {
-  return contact.onlineMap[friend.userId] ?? friend.online;
-}
 
 function effectiveRemarkOf(friend: FriendDTO): string {
   return remarkOfContact(prefs.prefs, friend.userId, conversation.list);
@@ -326,7 +323,6 @@ onMounted(() => {
                       :name="displayName(friend)"
                       :size="40"
                     />
-                    <span :class="['status-dot friend-dot', isOnline(friend) ? 'open' : 'closed']" data-testid="friend-online-dot" />
                   </div>
                   <div class="friend-text">
                     <strong class="friend-name">{{ displayName(friend) }}</strong>
@@ -428,10 +424,6 @@ onMounted(() => {
             <div class="contact-account">账号：{{ selected.account }}</div>
             <div v-if="remarkOf(selected)" class="contact-meta" data-testid="contact-remark">备注：{{ remarkOf(selected) }}</div>
             <div v-if="selectedProfile?.signature" class="contact-signature">{{ selectedProfile.signature }}</div>
-            <div class="contact-status">
-              <span :class="['status-dot', isOnline(selected) ? 'open' : 'closed']" />
-              {{ isOnline(selected) ? "在线" : "离线" }}
-            </div>
             <div class="contact-card-actions">
               <button type="button" class="primary-button" data-testid="detail-open-chat" @click="openSingleChat(selected)">
                 <BaseIcon name="chat" :size="16" />
@@ -445,7 +437,7 @@ onMounted(() => {
         <div v-else class="empty-detail">
           <BaseIcon name="contacts" :size="42" />
           <strong>选择联系人查看资料</strong>
-          <span>可以查看头像、账号、在线状态并发起聊天</span>
+          <span>可以查看头像、账号并发起聊天</span>
         </div>
       </main>
     </div>

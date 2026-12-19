@@ -382,9 +382,8 @@ func TestPresenceOpenPublishesAndNotifiesFriend(t *testing.T) {
 	loop := newIntLoop(t, rdb, gwB.hub, "gw-b", nil, &push.Translator{Friends: intFriends{42: {99}}}, prod)
 	ctx := context.Background()
 	intNoErr(t, loop.Handle(ctx, evMsg), "handle presence")
-	frame := expectFrame(t, friendConn, wsproto.CmdPresenceUpdate, 2*time.Second)
-	data := frameMap(t, frame)
-	intMust(t, data["userId"].(float64) == 42 && data["online"] == true, "presence.update data: %v", data)
+	// 在线状态隐藏：好友连接不再收到 presence.update，但内部 presence 仍正常跟踪（线上事件已产生）。
+	assertNoPresenceFrame(t, friendConn, 120*time.Millisecond)
 	assertNoPresenceFrame(t, targetConn, 120*time.Millisecond)
 }
 

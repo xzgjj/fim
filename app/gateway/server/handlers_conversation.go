@@ -331,6 +331,12 @@ func (a *App) handleGetPresence(w http.ResponseWriter, r *http.Request) {
 		response.Write(w, r, nil, err)
 		return
 	}
+	if targetID != caller.UserID {
+		// Other users' online status is hidden by product policy: never query
+		// presence or expose online / lastActiveAt to peers.
+		response.Write(w, r, PresenceState{UserID: targetID, Hidden: true}, nil)
+		return
+	}
 	if a.presence == nil {
 		response.Write(w, r, PresenceState{UserID: targetID}, nil)
 		return

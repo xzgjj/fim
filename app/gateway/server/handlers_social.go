@@ -4,12 +4,9 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/redis/go-redis/v9"
-
 	"fim/app/gateway/response"
 	userpb "fim/app/user/rpc/pb"
 	"fim/pkg/errno"
-	"fim/pkg/redisx"
 )
 
 type publicUserView struct {
@@ -123,43 +120,16 @@ func (a *App) handleListFriends(w http.ResponseWriter, r *http.Request) {
 	if a.rpcFailed(w, r, "user.ListFriends", rpcErr) {
 		return
 	}
-	ids := make([]int64, 0, len(resp.Items))
-	for _, f := range resp.Items {
-		ids = append(ids, f.UserID)
-	}
-	online := a.presenceBatch(r, ids)
+	// 在线状态已隐藏：好友列表不再查询或暴露任何人的在线状态。
 	items := make([]friendViewItem, 0, len(resp.Items))
 	for _, f := range resp.Items {
 		items = append(items, friendViewItem{
 			UserID: f.UserID, Account: f.Account, Nickname: f.Nickname,
-			AvatarFileID: f.AvatarFileID, Alias: f.Alias, Online: online[f.UserID],
+			AvatarFileID: f.AvatarFileID, Alias: f.Alias, Online: false,
 			BlockedByMe: f.BlockedByMe,
 		})
 	}
 	response.Write(w, r, map[string]any{"items": items, "hasMore": resp.HasMore}, nil)
-}
-
-// presenceBatch checks im:presence:{id} for all friends in one Redis pipeline.
-func (a *App) presenceBatch(r *http.Request, ids []int64) map[int64]bool {
-	out := make(map[int64]bool, len(ids))
-	if a.rdb == nil || len(ids) == 0 {
-		return out
-	}
-	pipe := a.rdb.Pipeline()
-	cmds := make([]*redis.IntCmd, 0, len(ids))
-	for _, id := range ids {
-		cmds = append(cmds, pipe.Exists(r.Context(), redisx.PresenceKey(id)))
-	}
-	if _, err := pipe.Exec(r.Context()); err != nil {
-		a.logger.Warn("presence batch failed", "error", err)
-		return out
-	}
-	for i, c := range cmds {
-		if n, err := c.Result(); err == nil && n > 0 {
-			out[ids[i]] = true
-		}
-	}
-	return out
 }
 
 func (a *App) handleListFriendRequests(w http.ResponseWriter, r *http.Request) {

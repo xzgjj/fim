@@ -237,9 +237,7 @@ func (f fakePresence) QueryPresence(_ context.Context, callerID, targetID int64)
 		return server.PresenceState{}, f.err
 	}
 	st := f.state
-	if st.UserID == 0 {
-		st.UserID = targetID
-	}
+	st.UserID = targetID
 	return st, nil
 }
 
@@ -368,11 +366,19 @@ func TestGatewayConversationRESTStateChanges(t *testing.T) {
 func TestGatewayPresenceREST(t *testing.T) {
 	h, _ := newGWConv(t, &fakeConvClient{}, fakePresence{state: server.PresenceState{UserID: 2, Online: true, LastActiveAt: 123}})
 	auth := h.authed(t, 1, 77)
+	// 其他用户的在线状态隐藏：即使底层在线，也只返回 hidden 占位且不泄露 online/lastActiveAt。
 	env := parseEnv(t, h.do(http.MethodGet, "/api/v1/users/2/presence", nil, auth))
 	mustTrue(t, env.Code == 0, "presence: %+v", env)
 	var ps server.PresenceState
 	decodeData(t, env, &ps)
-	mustTrue(t, ps.UserID == 2 && ps.Online && ps.LastActiveAt == 123, "presence data=%+v", ps)
+	mustTrue(t, ps.UserID == 2 && ps.Hidden && !ps.Online && ps.LastActiveAt == 0, "hidden presence data=%+v", ps)
+
+	// 查询自己仍可读取真实在线态（内部/调试用途）。
+	env = parseEnv(t, h.do(http.MethodGet, "/api/v1/users/1/presence", nil, auth))
+	mustTrue(t, env.Code == 0, "self presence: %+v", env)
+	var self server.PresenceState
+	decodeData(t, env, &self)
+	mustTrue(t, self.UserID == 1 && !self.Hidden && self.Online && self.LastActiveAt == 123, "self presence data=%+v", self)
 }
 
 func TestGatewayConversationRESTValidationErrors(t *testing.T) {
@@ -426,7 +432,7 @@ func TestGatewayConversationRESTNilDependencies(t *testing.T) {
 	mustTrue(t, env.Code == 0, "nil presence code=%d", env.Code)
 	var ps server.PresenceState
 	decodeData(t, env, &ps)
-	mustTrue(t, ps.UserID == 2 && !ps.Online, "nil presence data=%+v", ps)
+	mustTrue(t, ps.UserID == 2 && !ps.Online && ps.Hidden, "nil presence data=%+v", ps)
 }
 
 func wsFrame(t *testing.T, cmd, reqID string, data any) *wsproto.Frame {

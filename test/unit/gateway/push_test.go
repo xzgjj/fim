@@ -276,13 +276,9 @@ func TestTranslatorPresenceFanout(t *testing.T) {
 	presence := mustEnvelope(t, "e8", "presence.online", push.PresenceEventPayload{
 		UserID: 3, Online: true, Devices: []push.PresenceDevice{{DeviceID: "d1", GatewayID: "gw-a"}}, TS: 456,
 	})
+	// 在线状态已隐藏：合法 presence 事件仍可解析，但不再向好友扇出 presence.update。
 	acts, err := tr.Translate(ctx, push.TopicPresence, &presence)
-	mustTrue(t, err == nil && len(acts) == 2, "presence: %+v %v", acts, err)
-	mustTrue(t, acts[0].UserID == 10 && acts[1].UserID == 11, "presence targets %+v", acts)
-	f, d := frameCmd(t, acts[0].Frame)
-	mustTrue(t, f.Cmd == wsproto.CmdPresenceUpdate, "presence cmd=%s", f.Cmd)
-	mustTrue(t, d["online"] == true, "online=%v", d["online"])
-	mustTrue(t, d["lastActiveAt"].(float64) == 456, "lastActiveAt=%v", d["lastActiveAt"])
+	mustTrue(t, err == nil && len(acts) == 0, "presence actions: %+v %v", acts, err)
 }
 
 func translateErr(t *testing.T, tr *push.Translator, topic, eventType string) error {
@@ -313,8 +309,8 @@ func TestTranslatorMalformedPayloadsReturnError(t *testing.T) {
 	mustTrue(t, err != nil, "want error for auth event without userId")
 	friendErr := &push.Translator{Friends: fakeFriendResolver{err: errors.New("rpc down")}}
 	ev := mustEnvelope(t, "p", "presence.online", push.PresenceEventPayload{UserID: 3, Online: true})
-	_, err = friendErr.Translate(ctx, push.TopicPresence, &ev)
-	mustTrue(t, err != nil, "want friend resolver error propagated")
+	acts, err := friendErr.Translate(ctx, push.TopicPresence, &ev)
+	mustTrue(t, err == nil && len(acts) == 0, "presence fanout must not depend on friend resolver: %v %v", acts, err)
 	unknown := push.Envelope{EventID: "u", EventType: "other"}
 	actions, err := tr.Translate(ctx, "unknown.topic", &unknown)
 	mustTrue(t, err == nil && len(actions) == 0, "unknown topic: %v %v", actions, err)

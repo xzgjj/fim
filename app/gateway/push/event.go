@@ -318,7 +318,7 @@ func (t *Translator) translateAuth(ev *Envelope) ([]Action, error) {
 	return []Action{{UserID: p.UserID, DeviceID: p.DeviceID, KickReason: reason}}, nil
 }
 
-func (t *Translator) translatePresence(ctx context.Context, ev *Envelope) ([]Action, error) {
+func (t *Translator) translatePresence(_ context.Context, ev *Envelope) ([]Action, error) {
 	if ev.EventType != "presence.online" && ev.EventType != "presence.offline" && ev.EventType != "presence.update" {
 		return nil, nil
 	}
@@ -326,27 +326,9 @@ func (t *Translator) translatePresence(ctx context.Context, ev *Envelope) ([]Act
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return nil, err
 	}
-	if p.UserID <= 0 || t.Friends == nil {
-		return nil, nil
-	}
-	friends, err := t.Friends.ListFriendIDs(ctx, p.UserID)
-	if err != nil {
-		return nil, err
-	}
-	lastActive := p.LastActiveAt
-	if lastActive == 0 {
-		lastActive = p.TS
-	}
-	frame := mustFrame(wsproto.CmdPresenceUpdate, map[string]any{
-		"userId": p.UserID, "online": p.Online, "devices": p.Devices, "lastActiveAt": lastActive,
-	})
-	out := make([]Action, 0, len(friends))
-	for _, fid := range friends {
-		if fid > 0 {
-			out = append(out, Action{UserID: fid, Frame: frame})
-		}
-	}
-	return out, nil
+	// Online status is hidden by product policy: validate the envelope for
+	// operational logs but never fan out presence.update to other users.
+	return nil, nil
 }
 
 // UserEventPayload covers im.event.user payloads consumed as WS frames.

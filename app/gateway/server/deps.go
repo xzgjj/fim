@@ -112,6 +112,9 @@ type PresenceState struct {
 	UserID       int64 `json:"userId"`
 	Online       bool  `json:"online"`
 	LastActiveAt int64 `json:"lastActiveAt"`
+	// Hidden marks another user's presence as unavailable by product policy;
+	// Online and LastActiveAt are always zero when Hidden is true.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // PresenceQuerier resolves presence for REST (friend-gated).

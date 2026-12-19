@@ -112,10 +112,6 @@ const headerTitle = computed(() => {
   }
   return title;
 });
-const peerPresence = computed(() => {
-  const peerId = activeConversation.value?.peer?.userId;
-  return peerId ? conversation.presenceByUser[peerId]?.online : undefined;
-});
 const isGroupChat = computed(() => activeConversation.value?.type === 2);
 const activeGroupId = computed<number | null>(() => {
   const conv = activeConversation.value;
@@ -584,7 +580,6 @@ function onDetailLeft(): void {
         <header class="chat-header">
           <div class="chat-header-title">
             <strong data-testid="chat-header-title">{{ headerTitle || "请选择会话" }}</strong>
-            <span v-if="peerPresence !== undefined" :class="['status-dot', peerPresence ? 'open' : 'closed']" />
           </div>
           <div class="chat-header-actions">
             <button

@@ -445,20 +445,8 @@ export class MockBackend {
     this.broadcastPresence(userId, true);
   }
 
-  private broadcastPresence(userId: number, online: boolean): void {
-    for (const user of this.users) {
-      if (user.userId === userId) continue;
-      this.sendToUser(user.userId, {
-        cmd: "presence.update",
-        ts: nowMs(),
-        data: { userId, online, lastActiveAt: nowMs() }
-      });
-      this.sendToUser(userId, {
-        cmd: "presence.update",
-        ts: nowMs(),
-        data: { userId: user.userId, online: this.isOnline(user.userId), lastActiveAt: nowMs() }
-      });
-    }
+  private broadcastPresence(_userId: number, _online: boolean): void {
+    // 在线状态已隐藏：不再向其他用户广播 presence.update。
   }
 
   private handleClientFrame(conn: Conn, raw: string): void {
@@ -995,6 +983,7 @@ export class MockBackend {
     const presenceMatch = /^\/users\/(\d+)\/presence$/.exec(path);
     if (method === "GET" && presenceMatch) {
       const target = Number(presenceMatch[1]!);
+      if (target !== userId) return envelopeOk({ userId: target, online: false, lastActiveAt: 0, hidden: true });
       return envelopeOk({ userId: target, online: this.isOnline(target), lastActiveAt: nowMs() });
     }
     return envelopeErr(10001, "未知接口");
@@ -1019,7 +1008,7 @@ export class MockBackend {
         return [{
           ...this.publicView(u),
           alias: "",
-          online: this.isOnline(u.userId),
+          online: false,
           blockedByMe: this.blockedUsers.has(`${userId}:${p.friendId}`)
         }];
       });
