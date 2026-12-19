@@ -413,7 +413,7 @@ func TestGatewayConversationRESTRPCErrorMapping(t *testing.T) {
 		{func() { conv.editErr = errno.New(errno.EditExpired, "") }, http.MethodPost, "/api/v1/messages/100/edit", map[string]any{"content": map[string]string{"text": "x"}}, errno.EditExpired},
 		{func() { conv.getErr = errno.New(errno.MessageNotFound, "") }, http.MethodGet, "/api/v1/messages/100", nil, errno.MessageNotFound},
 		{func() { conv.deleteErr = errno.New(errno.GroupPermissionDenied, "") }, http.MethodDelete, "/api/v1/conversations/5", nil, errno.GroupPermissionDenied},
-		{func() {}, http.MethodGet, "/api/v1/users/2/presence", nil, errno.InternalError},
+		{func() {}, http.MethodGet, "/api/v1/users/1/presence", nil, errno.InternalError},
 	}
 	for _, c := range cases {
 		c.setup()

@@ -119,11 +119,14 @@ func TestConversationRESTErrorAndNilServicePaths(t *testing.T) {
 	mustTrue(t, env.Code == int(errno.InternalError), "get message error code=%d", env.Code)
 	conv.getErr = nil
 
-	// Presence RPC error path.
+	// Presence RPC error path (self query still hits presence service).
 	hPres, _ := newGWConv(t, conv, fakePresence{err: errors.New("presence down")})
 	presAuth := hPres.authed(t, 1, 78)
-	env = parseEnv(t, hPres.do(http.MethodGet, "/api/v1/users/2/presence", nil, presAuth))
+	env = parseEnv(t, hPres.do(http.MethodGet, "/api/v1/users/1/presence", nil, presAuth))
 	mustTrue(t, env.Code == int(errno.InternalError), "presence error code=%d", env.Code)
+	// Other users' presence is always hidden without touching the presence service.
+	env = parseEnv(t, hPres.do(http.MethodGet, "/api/v1/users/2/presence", nil, presAuth))
+	mustTrue(t, env.Code == 0, "hidden presence code=%d", env.Code)
 
 	// Conversation service missing on all endpoints (both caller helpers).
 	hNil, _ := newGWConv(t, nil, nil)
