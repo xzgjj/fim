@@ -3,7 +3,6 @@ package model
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 
@@ -253,12 +252,20 @@ func (s *GormStore) ReactivateSingleMembers(ctx context.Context, convID uint64, 
 		Updates(map[string]any{"status": MemberActive, "updated_at": now}).Error)
 }
 
-// UpdateConversationTail advances last_seq / last_message_id / last_message_at.
+// UpdateConversationTail advances last_seq / last_message_id / last_message_at
+// and mirrors last_message_at onto every member row so the member list index
+// (user_id, status, pinned, pinned_at, last_message_at, conversation_id)
+// provides ordering without temporary filesort.
 func (s *GormStore) UpdateConversationTail(ctx context.Context, id uint64, seq int64, msgID uint64, at time.Time) error {
-	return translate(s.db.WithContext(ctx).Model(&Conversation{}).Where("id = ?", id).
+	if err := s.db.WithContext(ctx).Model(&Conversation{}).Where("id = ?", id).
 		Updates(map[string]any{
 			"last_seq": seq, "last_message_id": msgID, "last_message_at": at, "updated_at": at,
-		}).Error)
+		}).Error; err != nil {
+		return translate(err)
+	}
+	return translate(s.db.WithContext(ctx).Model(&ConversationMember{}).
+		Where("conversation_id = ?", id).
+		Updates(map[string]any{"last_message_at": at}).Error)
 }
 
 // InsertMessage inserts a message row.
@@ -338,7 +345,7 @@ func (s *GormStore) ListConversationRows(ctx context.Context, userID uint64, off
 			"m.read_seq, m.pinned, m.pinned_at").
 		Joins("JOIN conversation AS c ON c.id = m.conversation_id").
 		Where("m.user_id = ? AND m.status = ? AND c.status = ?", userID, MemberActive, ConversationNormal).
-		Order("m.pinned DESC, m.pinned_at DESC, c.last_message_at DESC, c.id DESC").
+		Order("m.pinned DESC, m.pinned_at DESC, m.last_message_at DESC, m.conversation_id DESC").
 		Limit(limit).Offset(offset).Scan(&rows).Error
 	return rows, translate(err)
 }
@@ -348,30 +355,47 @@ func (s *GormStore) EnqueueOutbox(ctx context.Context, ev outbox.Event) error {
 	return outbox.Enqueue(s.db.WithContext(ctx), ev)
 }
 
-const fileRefCondition = `(JSON_UNQUOTE(JSON_EXTRACT(m.content, '$.fileId')) = ? OR JSON_UNQUOTE(JSON_EXTRACT(m.content, '$.posterFileId')) = ?)`
+// fileRefColumns are the indexed STORED generated columns extracted from
+// message.content (fileId and posterFileId), avoiding full-table JSON_EXTRACT.
+var fileRefColumns = []string{"file_ref_id", "poster_ref_id"}
 
-// IsFileReferenced checks message content JSON for the fileId/posterFileId
-// references written by MediaGuard.
+// IsFileReferenced checks the generated reference columns for fileId and
+// posterFileId references written by MediaGuard. Each probe is an indexed
+// look-up on idx_file_ref / idx_poster_ref.
 func (s *GormStore) IsFileReferenced(ctx context.Context, fileID int64) (bool, error) {
-	id := strconv.FormatInt(fileID, 10)
-	var found []int
-	err := s.db.WithContext(ctx).Raw(
-		"SELECT 1 FROM message AS m WHERE "+fileRefCondition+" LIMIT 1", id, id).Scan(&found).Error
-	return len(found) > 0, translate(err)
+	for _, col := range fileRefColumns {
+		var found []int
+		err := s.db.WithContext(ctx).Raw(
+			"SELECT 1 FROM message WHERE "+col+" = ? LIMIT 1", fileID).Scan(&found).Error
+		if err != nil {
+			return false, translate(err)
+		}
+		if len(found) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // CanAccessFile allows a user when any message in an active conversation they
-// are an active member of references the file.
+// are an active member of references the file via fileId or posterFileId.
 func (s *GormStore) CanAccessFile(ctx context.Context, userID, fileID int64) (bool, error) {
-	id := strconv.FormatInt(fileID, 10)
-	var found []int
-	err := s.db.WithContext(ctx).Raw(
-		"SELECT 1 FROM message AS m "+
-			"JOIN conversation_member AS cm ON cm.conversation_id = m.conversation_id "+
-			"JOIN conversation AS c ON c.id = m.conversation_id "+
-			"WHERE cm.user_id = ? AND cm.status = ? AND c.status = ? AND "+fileRefCondition+" LIMIT 1",
-		userID, MemberActive, ConversationNormal, id, id).Scan(&found).Error
-	return len(found) > 0, translate(err)
+	for _, col := range fileRefColumns {
+		var found []int
+		err := s.db.WithContext(ctx).Raw(
+			"SELECT 1 FROM message AS m "+
+				"JOIN conversation_member AS cm ON cm.conversation_id = m.conversation_id "+
+				"JOIN conversation AS c ON c.id = m.conversation_id "+
+				"WHERE cm.user_id = ? AND cm.status = ? AND c.status = ? AND m."+col+" = ? LIMIT 1",
+			userID, MemberActive, ConversationNormal, fileID).Scan(&found).Error
+		if err != nil {
+			return false, translate(err)
+		}
+		if len(found) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // likePattern 转义 LIKE 通配符，避免用户输入 % 或 _ 把检索范围放大。

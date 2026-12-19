@@ -24,12 +24,14 @@ CREATE TABLE IF NOT EXISTS conversation_member (
   read_seq BIGINT NOT NULL DEFAULT 0,
   pinned TINYINT NOT NULL DEFAULT 0,
   pinned_at DATETIME(3) NULL DEFAULT NULL,
+  last_message_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '冗余会话尾消息时间，支撑成员列表排序',
   status TINYINT NOT NULL DEFAULT 0 COMMENT '0=正常 1=已删除/已退群',
   joined_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY uk_conv_user (conversation_id, user_id),
-  KEY idx_user_status (user_id, status)
+  KEY idx_user_status (user_id, status),
+  KEY idx_member_list (user_id, status, pinned, pinned_at, last_message_at, conversation_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS message (
@@ -49,10 +51,14 @@ CREATE TABLE IF NOT EXISTS message (
   file_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS (
     CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.fileId')) AS UNSIGNED)
   ) STORED,
+  poster_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS (
+    CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.posterFileId')) AS UNSIGNED)
+  ) STORED,
   PRIMARY KEY (id),
   UNIQUE KEY uk_conv_seq (conversation_id, seq),
   UNIQUE KEY uk_conv_sender_client (conversation_id, sender_id, client_msg_id),
-  KEY idx_file_ref (file_ref_id)
+  KEY idx_file_ref (file_ref_id),
+  KEY idx_poster_ref (poster_ref_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 统一事务性 outbox（五库同构，见 spec4-5）

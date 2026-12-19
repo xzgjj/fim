@@ -76,6 +76,7 @@ type ConversationMember struct {
 	ReadSeq        int64      `gorm:"column:read_seq"`
 	Pinned         int8       `gorm:"column:pinned"`
 	PinnedAt       *time.Time `gorm:"column:pinned_at;type:datetime(3)"`
+	LastMessageAt  time.Time  `gorm:"column:last_message_at;type:datetime(3)"`
 	Status         int8       `gorm:"column:status"`
 	JoinedAt       time.Time  `gorm:"column:joined_at;type:datetime(3)"`
 	UpdatedAt      time.Time  `gorm:"column:updated_at;type:datetime(3)"`
