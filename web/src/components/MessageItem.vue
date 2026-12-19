@@ -314,6 +314,10 @@ function cancelEdit(): void {
             {{ $t("取消上传") }}
           </button>
         </div>
+        <div v-else-if="message.uploadError" class="message-bubble upload-bubble upload-failed" data-testid="upload-failed">
+          <span class="upload-name">{{ message.uploadName || message.uploadError }}</span>
+          <span class="upload-error">{{ message.uploadError }}</span>
+        </div>
         <div v-else-if="isText && editing" class="message-edit-box" data-testid="message-edit-box">
           <textarea
             v-model="editDraft"
@@ -385,7 +389,7 @@ function cancelEdit(): void {
           data-testid="retry-message"
           @click="emit('retry', message.clientMsgId ?? '')"
         >
-          {{ $t("发送失败，可重试") }}
+          {{ message.uploadError ? $t("上传失败，可重试") : $t("发送失败，可重试") }}
         </button>
       </div>
     </div>

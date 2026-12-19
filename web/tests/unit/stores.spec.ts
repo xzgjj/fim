@@ -2,6 +2,7 @@ import { createPinia, setActivePinia } from "pinia";
 
 import { authApi } from "@/api/auth";
 import { conversationApi } from "@/api/conversation";
+import { fileApi } from "@/api/file";
 import { runtime } from "@/config/runtime";
 import { RealtimeRequestError, type RealtimeClient } from "@/realtime/RealtimeClient";
 import { Cmd } from "@/realtime/frames";
@@ -10,7 +11,7 @@ import { useAuthStore } from "@/stores/auth";
 import { useConversationStore } from "@/stores/conversation";
 import { useMessageStore } from "@/stores/message";
 import { usePreferencesStore } from "@/stores/preferences";
-import type { ConversationDTO, Frame, MessageDTO } from "@/types";
+import type { ConversationDTO, Frame, MessageDTO, UploadResult } from "@/types";
 import { ApiError, ErrorCode } from "@/utils/error";
 
 function setup() {
@@ -321,6 +322,118 @@ describe("message store reliability", () => {
     const local = messages.sortedMessages(10)[0]!;
     expect(local).toMatchObject({ id: 70, seq: 1, failed: false, sending: false });
     expect(messages.sortedMessages(10)).toHaveLength(1);
+  });
+
+  it("enqueues uploading bubbles immediately and sends only whitelisted media fields", async () => {
+    const { conv, messages } = setup();
+    conv.upsertConversation(convDto(10));
+    const rt = stubRealtime();
+    rt.request.mockImplementation(async (_cmd, payload) => ({
+      cmd: Cmd.msgAck,
+      ts: 1,
+      data: {
+        messageId: 80,
+        seq: 1,
+        createdAt: 2000,
+        clientMsgId: (payload as { clientMsgId: string }).clientMsgId
+      }
+    }));
+    let finishUpload!: (result: UploadResult) => void;
+    const uploadSpy = vi
+      .spyOn(fileApi, "upload")
+      .mockImplementationOnce(() => new Promise<UploadResult>((resolve) => (finishUpload = resolve)));
+    const input = {
+      msgType: 3 as const,
+      file: new Blob(["pdf"], { type: "application/pdf" }),
+      filename: "report.pdf",
+      category: 2 as const
+    };
+    const firstId = messages.enqueueMedia(10, input);
+    const secondId = messages.enqueueMedia(10, { ...input, filename: "second.pdf" });
+    expect(messages.sortedMessages(10)).toHaveLength(2);
+    expect(messages.sortedMessages(10).every((item) => item.uploading)).toBe(true);
+    expect(messages.sortedMessages(10).map((item) => item.uploadName)).toEqual(["report.pdf", "second.pdf"]);
+
+    const processing = messages.processMedia(10, firstId);
+    finishUpload({ fileId: 99, name: "report.pdf", size: 3, mime: "application/pdf", category: 2 });
+    await processing;
+    expect(uploadSpy).toHaveBeenCalledTimes(1);
+    expect(rt.request).toHaveBeenCalledTimes(1);
+    const sendFrame = rt.request.mock.calls[0]!;
+    expect(sendFrame[0]).toBe(Cmd.msgSend);
+    expect((sendFrame[1] as { content: unknown }).content).toEqual({ fileId: 99 });
+    const sent = messages.sortedMessages(10).find((item) => item.clientMsgId === firstId)!;
+    expect(sent).toMatchObject({ uploading: false, failed: false, id: 80, seq: 1 });
+    expect(sent.content).toEqual({ fileId: 99, name: "report.pdf", size: 3, mime: "application/pdf" });
+    const pending = messages.sortedMessages(10).find((item) => item.clientMsgId === secondId)!;
+    expect(pending.uploading).toBe(true);
+
+    messages.cancelUpload(10, secondId);
+    expect(messages.sortedMessages(10).some((item) => item.clientMsgId === secondId)).toBe(false);
+  });
+
+  it("keeps a failed upload bubble and retries without reselecting the file", async () => {
+    const { conv, messages } = setup();
+    conv.upsertConversation(convDto(10));
+    const rt = stubRealtime();
+    rt.request.mockImplementation(async (_cmd, payload) => ({
+      cmd: Cmd.msgAck,
+      ts: 1,
+      data: { messageId: 90, seq: 1, createdAt: 2000, clientMsgId: (payload as { clientMsgId: string }).clientMsgId }
+    }));
+    const uploadSpy = vi
+      .spyOn(fileApi, "upload")
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce({ fileId: 101, name: "report.pdf", size: 3, mime: "application/pdf", category: 2 });
+    await messages.sendMedia(10, {
+      msgType: 3,
+      file: new Blob(["pdf"], { type: "application/pdf" }),
+      filename: "report.pdf",
+      category: 2
+    });
+    let bubble = messages.sortedMessages(10)[0]!;
+    expect(bubble).toMatchObject({
+      uploading: false,
+      sending: false,
+      failed: true,
+      uploadError: "上传失败，请重试",
+      uploadName: "report.pdf"
+    });
+    expect(messages.sortedMessages(10)).toHaveLength(1);
+
+    await messages.retryMessage(10, bubble.clientMsgId!);
+    expect(uploadSpy).toHaveBeenCalledTimes(2);
+    expect(rt.request).toHaveBeenCalledTimes(1);
+    bubble = messages.sortedMessages(10)[0]!;
+    expect(bubble).toMatchObject({ uploading: false, failed: false, uploadError: "" });
+    expect(bubble.content).toMatchObject({ fileId: 101, name: "report.pdf" });
+  });
+
+  it("cancels an in-flight upload and removes the uploading bubble", async () => {
+    const { conv, messages } = setup();
+    conv.upsertConversation(convDto(10));
+    stubRealtime();
+    let rejectUpload!: (err: Error) => void;
+    vi.spyOn(fileApi, "upload").mockImplementation(
+      () =>
+        new Promise<UploadResult>((_resolve, reject) => {
+          rejectUpload = reject;
+        })
+    );
+    const sending = messages.sendMedia(10, {
+      msgType: 3,
+      file: new Blob(["pdf"]),
+      filename: "report.pdf",
+      category: 2
+    });
+    const bubble = messages.sortedMessages(10)[0]!;
+    expect(bubble.uploading).toBe(true);
+    await Promise.resolve();
+    messages.cancelUpload(10, bubble.clientMsgId!);
+    expect(messages.sortedMessages(10)).toHaveLength(0);
+    rejectUpload(new Error("canceled"));
+    await sending;
+    expect(messages.sortedMessages(10)).toHaveLength(0);
   });
 
   it("detects seq holes, sends msg.sync and clears hole after backfill", async () => {

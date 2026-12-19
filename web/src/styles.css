@@ -1467,6 +1467,15 @@ select {
   color: var(--danger);
   cursor: pointer;
 }
+.upload-failed {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.upload-error {
+  color: var(--danger);
+  font-size: 12px;
+}
 .media-image .image-thumb {
   border: 0;
   padding: 0;

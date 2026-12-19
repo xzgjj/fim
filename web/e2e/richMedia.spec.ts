@@ -211,28 +211,100 @@ test("新增文件类型可发送并按原文件名与扩展名下载", async ({
       await expect(bob.getByTestId("message-file").filter({ hasText: item.name })).toBeVisible();
     }
 
-    const pdfDownloadPromise = bob.waitForEvent("download");
-    await bob
-      .getByTestId("message-file")
-      .filter({ hasText: "manual.pdf" })
-      .getByTestId("file-download")
-      .click();
-    const pdfDownload = await pdfDownloadPromise;
-    expect(pdfDownload.suggestedFilename()).toBe("manual.pdf");
-    const pdfStream = await pdfDownload.createReadStream();
-    const pdfChunks: Buffer[] = [];
-    for await (const chunk of pdfStream) pdfChunks.push(Buffer.from(chunk));
-    expect(Buffer.concat(pdfChunks).toString("binary")).toBe("%PDF-1.7\nbody");
-
-    const exeDownloadPromise = bob.waitForEvent("download");
-    await bob
-      .getByTestId("message-file")
-      .filter({ hasText: "setup.exe" })
-      .getByTestId("file-download")
-      .click();
-    const exeDownload = await exeDownloadPromise;
-    expect(exeDownload.suggestedFilename()).toBe("setup.exe");
+    for (const item of uploads) {
+      const downloadPromise = bob.waitForEvent("download");
+      await bob
+        .getByTestId("message-file")
+        .filter({ hasText: item.name })
+        .getByTestId("file-download")
+        .click();
+      const download = await downloadPromise;
+      expect(download.suggestedFilename()).toBe(item.name);
+      const stream = await download.createReadStream();
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+      expect(Buffer.concat(chunks).equals(Buffer.from(item.body, "binary"))).toBe(true);
+    }
   } finally {
+    await close();
+  }
+});
+
+test("选择文件后先显示上传中，上传完成后再发送", async ({ browser }) => {
+  const { alice, bob, close } = await createLoggedPages(browser);
+  let releaseUpload!: () => void;
+  const uploadGate = new Promise<void>((resolve) => (releaseUpload = resolve));
+  let holdUpload = true;
+  await alice.route("**/api/v1/files/upload**", async (route) => {
+    if (holdUpload) await uploadGate;
+    await route.fallback();
+  });
+  try {
+    const bytes = Buffer.from("%PDF-1.7\nupload later");
+    await alice.getByTestId("composer-file-input").setInputFiles({
+      name: "uploading.pdf",
+      mimeType: "application/pdf",
+      buffer: bytes
+    });
+    const bubble = alice.getByTestId("upload-bubble");
+    await expect(bubble).toBeVisible();
+    await expect(bubble).toContainText("uploading.pdf");
+    await expect(alice.getByTestId("message-file").filter({ hasText: "uploading.pdf" })).toHaveCount(0);
+    await expect(bob.getByTestId("message-file").filter({ hasText: "uploading.pdf" })).toHaveCount(0);
+
+    holdUpload = false;
+    releaseUpload();
+    await expect(alice.getByTestId("message-file").filter({ hasText: "uploading.pdf" })).toBeVisible({
+      timeout: 10_000
+    });
+    await expect(bob.getByTestId("message-file").filter({ hasText: "uploading.pdf" })).toBeVisible({
+      timeout: 10_000
+    });
+    await expect(alice.getByTestId("upload-bubble")).toHaveCount(0);
+  } finally {
+    await alice.unroute("**/api/v1/files/upload**");
+    await close();
+  }
+});
+
+test("上传失败保留文件气泡并可重试发送", async ({ browser }) => {
+  const { alice, bob, close } = await createLoggedPages(browser);
+  let failOnce = true;
+  await alice.route("**/api/v1/files/upload**", async (route) => {
+    if (failOnce) {
+      failOnce = false;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ code: 60004, message: "上传失败，请重试", data: null, traceId: "e2e" })
+      });
+      return;
+    }
+    await route.fallback();
+  });
+  try {
+    await alice.getByTestId("composer-file-input").setInputFiles({
+      name: "retry.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from("# retry")
+    });
+    const failed = alice.getByTestId("upload-failed");
+    await expect(failed).toBeVisible();
+    await expect(failed).toContainText("retry.md");
+    await expect(failed).toContainText("上传失败，请重试");
+    await expect(alice.getByTestId("retry-message")).toContainText("上传失败，可重试");
+    await expect(bob.getByTestId("message-file").filter({ hasText: "retry.md" })).toHaveCount(0);
+
+    await alice.getByTestId("retry-message").click();
+    await expect(alice.getByTestId("message-file").filter({ hasText: "retry.md" })).toBeVisible({
+      timeout: 10_000
+    });
+    await expect(bob.getByTestId("message-file").filter({ hasText: "retry.md" })).toBeVisible({
+      timeout: 10_000
+    });
+    await expect(alice.getByTestId("upload-failed")).toHaveCount(0);
+  } finally {
+    await alice.unroute("**/api/v1/files/upload**");
     await close();
   }
 });

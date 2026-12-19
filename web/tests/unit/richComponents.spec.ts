@@ -319,6 +319,32 @@ describe("MessageItem rich dispatch and upload bubble", () => {
     expect(wrapper.emitted("cancel-upload")?.[0]).toEqual(["cid-1"]);
   });
 
+  it("keeps the filename and shows retry action when an upload fails", async () => {
+    const wrapper = mount(MessageItem, {
+      props: {
+        message: localMessage({
+          msgType: 3,
+          uploading: false,
+          sending: false,
+          failed: true,
+          uploadError: "上传失败，请重试",
+          uploadName: "report.pdf",
+          clientMsgId: "cid-fail"
+        }),
+        selfId: 1,
+        peerReadSeq: 0
+      },
+      global: { stubs: { Teleport: true } }
+    });
+    const failed = wrapper.get('[data-testid="upload-failed"]');
+    expect(failed.text()).toContain("report.pdf");
+    expect(failed.text()).toContain("上传失败，请重试");
+    const retry = wrapper.get('[data-testid="retry-message"]');
+    expect(retry.text()).toBe("上传失败，可重试");
+    await retry.trigger("click");
+    expect(wrapper.emitted("retry")?.[0]).toEqual(["cid-fail"]);
+  });
+
   it("dispatches image, file, voice, video and call record messages", async () => {
     const base = { selfId: 1, peerReadSeq: 0 };
     const image = mount(MessageItem, {

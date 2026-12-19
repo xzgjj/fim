@@ -53,6 +53,8 @@ export interface LocalMessage extends MessageDTO {
   uploading?: boolean;
   uploadProgress?: number;
   uploadName?: string;
+  /** Upload failure detail kept on the optimistic bubble so the file stays retryable. */
+  uploadError?: string;
   previewUrl?: string;
 }
 

@@ -136,6 +136,46 @@ describe("文件下载链路", () => {
     await expect(downloadFile(16)).rejects.toThrow("文件下载失败，请稍后重试");
   });
 
+  it("元数据没有文件名时解析 Content-Disposition 并保留原始扩展名", async () => {
+    const clicks: Array<{ href: string; download: string }> = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      clicks.push({ href: this.getAttribute("href") ?? "", download: this.download });
+    });
+    vi.mocked(fileApi.getDownloadAccess).mockResolvedValueOnce({
+      fileId: 21,
+      name: "",
+      mime: "",
+      url: "https://oss.test/21?download=1",
+      expiresAt: Date.now() + 3_600_000
+    });
+    vi.mocked(fileApi.download).mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers({
+        "Content-Disposition": "attachment; filename*=utf-8''%E8%81%8C%E5%9C%BA%E6%B2%9F%E9%80%9A.pdf",
+        "Content-Type": "application/pdf"
+      }),
+      blob: async () => new Blob(["pdf"])
+    } as Response);
+    await downloadFile(21);
+    expect(clicks).toEqual([{ href: "blob:mock-download", download: "职场沟通.pdf" }]);
+  });
+
+  it("原始文件名缺少扩展名时按 MIME 补齐，覆盖全部支持类型", async () => {
+    const clicks: Array<{ href: string; download: string }> = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      clicks.push({ href: this.getAttribute("href") ?? "", download: this.download });
+    });
+    vi.mocked(fileApi.getDownloadAccess).mockResolvedValueOnce({
+      fileId: 22,
+      name: "readme",
+      mime: "text/markdown",
+      url: "https://oss.test/22?download=1",
+      expiresAt: Date.now() + 3_600_000
+    });
+    await downloadFile(22);
+    expect(clicks).toEqual([{ href: "blob:mock-download", download: "readme.md" }]);
+  });
+
   it("下载接口失败时抛出可展示的 DownloadError", async () => {
     vi.mocked(fileApi.getDownloadAccess).mockRejectedValueOnce(new Error("offline"));
     await expect(downloadFile(12)).rejects.toBeInstanceOf(DownloadError);

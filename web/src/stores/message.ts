@@ -7,7 +7,7 @@ import { uploadMedia, validateLocalFile, isUploadCancelled, UploadCancelledError
 import { Cmd } from "@/realtime/frames";
 import { RealtimeRequestError } from "@/realtime/RealtimeClient";
 import { getRealtimeClient } from "@/realtime/instance";
-import type { FileCategory, Frame, LocalMessage, MessageDTO, SyncItem } from "@/types";
+import type { FileCategory, Frame, LocalMessage, MessageDTO, SyncItem, UploadResult } from "@/types";
 import {
   FILE_CATEGORY_IMAGE,
   MSG_STATUS_RECALLED,
@@ -80,7 +80,7 @@ function mergeServerMessage(bucket: MessageBucket, incoming: MessageDTO): LocalM
     : undefined;
   const existing = bucket.byId.get(incoming.id) ?? byClient;
   const target: LocalMessage = existing ?? { ...incoming };
-  Object.assign(target, incoming, { sending: false, failed: false });
+  Object.assign(target, incoming, { sending: false, failed: false, uploading: false, uploadError: undefined });
   bucket.byId.set(incoming.id, target);
   if (incoming.clientMsgId) bucket.byClient.set(clientKey(incoming.senderId, incoming.clientMsgId), target);
   bucket.maxSeq = Math.max(bucket.maxSeq, incoming.seq);
@@ -98,6 +98,13 @@ function num(value: unknown, fallback = 0): number {
 
 /** In-flight uploads keyed by `${senderId}:${clientMsgId}` so cancellation can abort the request. */
 const uploadAborts = new Map<string, AbortController>();
+/** Retained upload input so a failed upload can be retried without reselecting the file. */
+const uploadInputs = new Map<string, SendMediaInput>();
+
+function dropUploadTask(key: string): void {
+  uploadAborts.delete(key);
+  uploadInputs.delete(key);
+}
 
 export interface SendMediaInput {
   msgType: typeof MSG_TYPE_IMAGE | typeof MSG_TYPE_FILE | typeof MSG_TYPE_VOICE | typeof MSG_TYPE_VIDEO;
@@ -111,25 +118,49 @@ export interface SendMediaInput {
   posterFilename?: string;
 }
 
-function buildWireContent(
+function buildDisplayContent(
+  result: UploadResult,
   msgType: SendMediaInput["msgType"],
-  fileId: number,
   input: SendMediaInput,
   posterFileId?: number
 ): Record<string, unknown> {
-  if (msgType === MSG_TYPE_FILE) return { fileId };
-  if (msgType === MSG_TYPE_VOICE) return { fileId, duration: Math.max(1, Math.round(input.duration ?? 1)) };
-  if (msgType === MSG_TYPE_IMAGE) {
-    const content: Record<string, unknown> = { fileId };
-    if (input.width && input.width > 0) content.width = Math.round(input.width);
-    if (input.height && input.height > 0) content.height = Math.round(input.height);
+  const content: Record<string, unknown> = {
+    fileId: result.fileId,
+    name: result.name,
+    size: result.size,
+    mime: result.mime
+  };
+  if (msgType === MSG_TYPE_FILE) return content;
+  if (msgType === MSG_TYPE_VOICE) {
+    content.duration = Math.max(1, Math.round(input.duration ?? 1));
     return content;
   }
-  const content: Record<string, unknown> = { fileId, duration: Math.max(0, Math.round(input.duration ?? 0)) };
+  content.duration = Math.max(0, Math.round(input.duration ?? 0));
   if (input.width && input.width > 0) content.width = Math.round(input.width);
   if (input.height && input.height > 0) content.height = Math.round(input.height);
-  if (posterFileId && posterFileId > 0) content.posterFileId = posterFileId;
+  if (msgType === MSG_TYPE_VIDEO && posterFileId && posterFileId > 0) content.posterFileId = posterFileId;
   return content;
+}
+
+/** Gateway MediaGuard only accepts whitelisted wire fields (spec4-2 V-01); display metadata stays local. */
+function buildSendContent(msgType: SendMediaInput["msgType"], content: Record<string, unknown>): Record<string, unknown> {
+  const fileId = num(content.fileId);
+  if (msgType === MSG_TYPE_FILE) return { fileId };
+  if (msgType === MSG_TYPE_VOICE) return { fileId, duration: num(content.duration) };
+  if (msgType === MSG_TYPE_IMAGE) {
+    const out: Record<string, unknown> = { fileId };
+    if (num(content.width) > 0) out.width = num(content.width);
+    if (num(content.height) > 0) out.height = num(content.height);
+    return out;
+  }
+  const out: Record<string, unknown> = {
+    fileId,
+    duration: num(content.duration),
+    width: num(content.width),
+    height: num(content.height)
+  };
+  if (num(content.posterFileId) > 0) out.posterFileId = num(content.posterFileId);
+  return out;
 }
 
 function revokePreview(msg: LocalMessage | undefined): void {
@@ -374,7 +405,7 @@ export const useMessageStore = defineStore("message", {
       bucket.byClient.set(clientKey(auth.userId, clientMsgId), local);
       await this.dispatchSend(bucket, local);
     },
-    async sendMedia(conversationId: number, input: SendMediaInput): Promise<void> {
+    enqueueMedia(conversationId: number, input: SendMediaInput): string {
       const localError = validateLocalFile(input.file);
       if (localError) throw new Error(localError);
       const auth = useAuthStore();
@@ -399,8 +430,24 @@ export const useMessageStore = defineStore("message", {
       };
       this.nextLocalId -= 1;
       bucket.byClient.set(senderKey, local);
+      uploadInputs.set(senderKey, input);
+      return clientMsgId;
+    },
+    async processMedia(conversationId: number, clientMsgId: string): Promise<void> {
+      const auth = useAuthStore();
+      const bucket = this.buckets[conversationId];
+      const senderKey = clientKey(auth.userId, clientMsgId);
+      const local = bucket?.byClient.get(senderKey);
+      const input = uploadInputs.get(senderKey);
+      if (!bucket || !local || !input) return;
+      if (uploadAborts.has(senderKey)) return;
       const abort = new AbortController();
       uploadAborts.set(senderKey, abort);
+      local.uploading = true;
+      local.sending = true;
+      local.failed = false;
+      local.uploadError = "";
+      local.uploadProgress = 0;
       try {
         let posterFileId: number | undefined;
         if (input.msgType === MSG_TYPE_VIDEO && input.poster && input.poster.size > 0) {
@@ -432,18 +479,27 @@ export const useMessageStore = defineStore("message", {
         if (!tracked) return;
         tracked.uploading = false;
         tracked.uploadProgress = 100;
-        tracked.content = buildWireContent(input.msgType, result.fileId, input, posterFileId);
+        tracked.uploadError = "";
+        tracked.content = buildDisplayContent(result, input.msgType, input, posterFileId);
+        uploadAborts.delete(senderKey);
+        uploadInputs.delete(senderKey);
         await this.dispatchSend(bucket, tracked);
       } catch (err) {
-        uploadAborts.delete(senderKey);
+        if (uploadAborts.get(senderKey) === abort) uploadAborts.delete(senderKey);
         if (isUploadCancelled(err) || abort.signal.aborted) return;
         const tracked = bucket.byClient.get(senderKey);
-        revokePreview(tracked);
-        bucket.byClient.delete(senderKey);
-        throw err;
-      } finally {
-        uploadAborts.delete(senderKey);
+        if (!tracked) return;
+        // Keep the optimistic bubble with its filename so the user can retry the upload.
+        tracked.uploading = false;
+        tracked.sending = false;
+        tracked.failed = true;
+        tracked.uploadError = err instanceof Error && err.message ? err.message : t("上传失败，请重试");
       }
+    },
+    /** Optimistic upload + send used by voice and callers that do not pre-enqueue. */
+    async sendMedia(conversationId: number, input: SendMediaInput): Promise<void> {
+      const clientMsgId = this.enqueueMedia(conversationId, input);
+      await this.processMedia(conversationId, clientMsgId);
     },
     cancelUpload(conversationId: number, clientMsgId: string): void {
       const auth = useAuthStore();
@@ -451,18 +507,22 @@ export const useMessageStore = defineStore("message", {
       const senderKey = clientKey(auth.userId, clientMsgId);
       const abort = uploadAborts.get(senderKey);
       abort?.abort();
-      uploadAborts.delete(senderKey);
+      dropUploadTask(senderKey);
       if (!bucket) return;
       const local = bucket.byClient.get(senderKey);
       revokePreview(local);
       bucket.byClient.delete(senderKey);
     },
     async dispatchSend(bucket: MessageBucket, local: LocalMessage): Promise<void> {
+      const content =
+        local.msgType === MSG_TYPE_TEXT
+          ? local.content
+          : buildSendContent(local.msgType as SendMediaInput["msgType"], (local.content ?? {}) as Record<string, unknown>);
       const payload = {
         clientMsgId: local.clientMsgId,
         conversationId: local.conversationId,
         msgType: local.msgType,
-        content: local.content,
+        content,
         replyToId: local.replyToId ?? 0
       };
       try {
@@ -476,7 +536,7 @@ export const useMessageStore = defineStore("message", {
         const message = await conversationApi.sendMessage(local.conversationId, {
           clientMsgId: local.clientMsgId ?? "",
           msgType: local.msgType,
-          content: local.content,
+          content,
           replyToId: local.replyToId ?? 0
         });
         this.receiveMessage(local.conversationId, message);
@@ -505,8 +565,13 @@ export const useMessageStore = defineStore("message", {
     async retryMessage(conversationId: number, clientMsgId: string): Promise<void> {
       const auth = useAuthStore();
       const bucket = this.buckets[conversationId];
-      const local = bucket?.byClient.get(clientKey(auth.userId, clientMsgId));
+      const senderKey = clientKey(auth.userId, clientMsgId);
+      const local = bucket?.byClient.get(senderKey);
       if (!bucket || !local || !local.failed) return;
+      if (uploadInputs.has(senderKey)) {
+        await this.processMedia(conversationId, clientMsgId);
+        return;
+      }
       local.failed = false;
       local.sending = true;
       await this.dispatchSend(bucket, local);
@@ -562,6 +627,7 @@ export const useMessageStore = defineStore("message", {
     reset(): void {
       for (const abort of uploadAborts.values()) abort.abort();
       uploadAborts.clear();
+      uploadInputs.clear();
       this.buckets = {};
     }
   }

@@ -28,7 +28,7 @@ import { useConnectionStore } from "@/stores/connection";
 import { useContactStore } from "@/stores/contact";
 import { useConversationStore } from "@/stores/conversation";
 import { useGroupStore } from "@/stores/group";
-import { useMessageStore } from "@/stores/message";
+import { useMessageStore, type SendMediaInput } from "@/stores/message";
 import { usePreferencesStore } from "@/stores/preferences";
 import {
   CONV_TYPE_SINGLE,
@@ -293,20 +293,21 @@ async function onComposerMedia(
   if (convId === null) return;
   pageError.value = "";
   try {
+    let input: SendMediaInput;
     if (payload.kind === "image") {
       const meta = await probeImage(payload.file);
-      await messageStore.sendMedia(convId, {
+      input = {
         msgType: MSG_TYPE_IMAGE,
         file: payload.file,
         filename: payload.file.name || "image",
         category: FILE_CATEGORY_IMAGE,
         width: meta.width,
         height: meta.height
-      });
+      };
     } else if (payload.kind === "video") {
       const meta = await probeVideo(payload.file);
       const poster = await captureVideoPoster(payload.file);
-      await messageStore.sendMedia(convId, {
+      input = {
         msgType: MSG_TYPE_VIDEO,
         file: payload.file,
         filename: payload.file.name || "video.mp4",
@@ -316,15 +317,17 @@ async function onComposerMedia(
         height: meta.height,
         poster,
         posterFilename: `${(payload.file.name || "video").replace(/\.[^.]+$/, "")}-poster.jpg`
-      });
+      };
     } else {
-      await messageStore.sendMedia(convId, {
+      input = {
         msgType: MSG_TYPE_FILE,
         file: payload.file,
         filename: payload.file.name || "file",
         category: FILE_CATEGORY_FILE
-      });
+      };
     }
+    const clientMsgId = messageStore.enqueueMedia(convId, input);
+    await messageStore.processMedia(convId, clientMsgId);
   } catch (err) {
     if (isUploadCancelled(err)) return;
     const message = err instanceof Error && err.message ? err.message : t("上传失败，请重试");
@@ -339,6 +342,26 @@ function queueComposerMedia(payload: { kind: ComposerMediaKind; file: File }): v
   // Bind the batch to the conversation active at selection time so switching
   // chats while earlier files upload cannot redirect the rest.
   const convId = activeId.value;
+  if (convId === null) return;
+  if (payload.kind === "file") {
+    // Show every selected file's upload bubble immediately, then upload in order.
+    let clientMsgId: string;
+    try {
+      clientMsgId = messageStore.enqueueMedia(convId, {
+        msgType: MSG_TYPE_FILE,
+        file: payload.file,
+        filename: payload.file.name || "file",
+        category: FILE_CATEGORY_FILE
+      });
+    } catch (err) {
+      const message = err instanceof Error && err.message ? err.message : t("上传失败，请重试");
+      pageError.value = message;
+      ElMessage.error(message);
+      return;
+    }
+    mediaSendQueue = mediaSendQueue.then(() => messageStore.processMedia(convId, clientMsgId)).catch(() => undefined);
+    return;
+  }
   mediaSendQueue = mediaSendQueue.then(() => onComposerMedia(payload, convId)).catch(() => undefined);
 }
 

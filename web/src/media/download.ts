@@ -17,6 +17,69 @@ export class DownloadError extends Error {
   }
 }
 
+const MIME_EXTENSIONS: Record<string, string> = {
+  "application/pdf": "pdf",
+  "text/markdown": "md",
+  "text/plain": "txt",
+  "text/html": "html",
+  "text/csv": "csv",
+  "application/rtf": "rtf",
+  "application/zip": "zip",
+  "application/vnd.rar": "rar",
+  "application/x-7z-compressed": "7z",
+  "application/vnd.microsoft.portable-executable": "exe",
+  "application/msword": "doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.ms-excel": "xls",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.ms-powerpoint": "ppt",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+  "audio/mpeg": "mp3",
+  "audio/wav": "wav",
+  "audio/ogg": "ogg",
+  "audio/opus": "opus",
+  "audio/mp4": "m4a",
+  "audio/aac": "aac",
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "image/avif": "avif",
+  "image/heic": "heic",
+  "image/tiff": "tiff",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "video/quicktime": "mov"
+};
+
+/** Parse RFC 5987/6266 Content-Disposition into its original filename. */
+export function filenameFromContentDisposition(header: string | null | undefined): string {
+  if (!header) return "";
+  const extended = /filename\*\s*=\s*(?:utf-8|UTF-8)''([^;]+)/i.exec(header);
+  if (extended?.[1]) {
+    try {
+      return decodeURIComponent(extended[1].trim().replace(/^"|"$/g, ""));
+    } catch {
+      // Malformed percent-encoding falls through to the plain parameter.
+    }
+  }
+  const quoted = /filename\s*=\s*"((?:[^"\\]|\\.)*)"/i.exec(header);
+  if (quoted?.[1] !== undefined) return quoted[1].replace(/\\(.)/g, "$1");
+  const plain = /filename\s*=\s*([^;]+)/i.exec(header);
+  return plain?.[1] ? plain[1].trim().replace(/^"|"$/g, "") : "";
+}
+
+/** Keep the original filename; only append an extension when the name has none. */
+export function ensureFilenameExtension(filename: string, contentType?: string | null): string {
+  const safe = filename.trim().replace(/[\\/]/g, "_");
+  if (!safe) return safe;
+  const dot = safe.lastIndexOf(".");
+  if (dot > 0) return safe;
+  const mime = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const ext = MIME_EXTENSIONS[mime];
+  return ext ? `${safe}.${ext}` : safe;
+}
+
 function triggerBlobDownload(blob: Blob, filename: string): void {
   if (typeof document === "undefined") return;
   const url = URL.createObjectURL(blob);
@@ -32,7 +95,7 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function fetchFileBlob(fileId: number): Promise<Blob> {
+async function fetchDownloadResponse(fileId: number): Promise<Response> {
   let response: Response;
   try {
     response = await fileApi.download(fileId);
@@ -40,7 +103,23 @@ async function fetchFileBlob(fileId: number): Promise<Blob> {
     throw new DownloadError(t("文件下载失败，请稍后重试"));
   }
   if (!response.ok) throw new DownloadError(t("文件下载失败，请稍后重试"));
-  return response.blob();
+  return response;
+}
+
+function readHeader(response: Response, name: string): string | null {
+  return typeof response.headers?.get === "function" ? response.headers.get(name) : null;
+}
+
+async function resolveFilename(
+  fileId: number,
+  preferred: string | undefined,
+  preferredMime: string | undefined,
+  loadResponse: () => Promise<Response>
+): Promise<string> {
+  if (preferred) return ensureFilenameExtension(preferred, preferredMime);
+  const response = await loadResponse();
+  const fromHeader = filenameFromContentDisposition(readHeader(response, "Content-Disposition"));
+  return ensureFilenameExtension(fromHeader || `file-${fileId}`, readHeader(response, "Content-Type"));
 }
 
 /**
@@ -57,14 +136,17 @@ export async function downloadFile(fileId: number, options: DownloadFileOptions 
   } catch {
     throw new DownloadError(t("文件下载链接获取失败，请稍后重试"));
   }
-  const filename = options.filename || access.name || `file-${fileId}`;
-  const saved = await writeBlobToDirectory(filename, () => fetchFileBlob(fileId), {
+  let responsePromise: Promise<Response> | undefined;
+  const loadResponse = (): Promise<Response> => (responsePromise ??= fetchDownloadResponse(fileId));
+  const filename = await resolveFilename(fileId, access.name || options.filename, access.mime, loadResponse);
+  const saved = await writeBlobToDirectory(filename, async () => (await loadResponse()).blob(), {
     allowPrompt: !options.auto
   });
   if (saved) return;
   if (options.auto) return;
-  const blob = await fetchFileBlob(fileId);
-  triggerBlobDownload(blob, filename);
+  const response = await loadResponse();
+  const blob = await response.blob();
+  triggerBlobDownload(blob, ensureFilenameExtension(filename, readHeader(response, "Content-Type")));
 }
 
 /**
@@ -76,8 +158,10 @@ export async function autoDownloadFile(fileId: number, size?: number): Promise<b
   if (!(await ensureSaveDirectory())) return false;
   try {
     const access = await fileApi.getDownloadAccess(fileId);
-    const filename = access.name || `file-${fileId}`;
-    return await writeBlobToDirectory(filename, () => fetchFileBlob(fileId), { allowPrompt: false });
+    let responsePromise: Promise<Response> | undefined;
+    const loadResponse = (): Promise<Response> => (responsePromise ??= fetchDownloadResponse(fileId));
+    const filename = await resolveFilename(fileId, access.name, access.mime, loadResponse);
+    return await writeBlobToDirectory(filename, async () => (await loadResponse()).blob(), { allowPrompt: false });
   } catch {
     return false;
   }
