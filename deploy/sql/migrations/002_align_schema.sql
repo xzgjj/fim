@@ -26,7 +26,7 @@ BEGIN
     IF @cnt > 0 THEN
       SET @cnt = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = db AND TABLE_NAME = 'outbox_event' AND COLUMN_NAME = 'next_retry_at');
       IF @cnt = 0 THEN
-        SET @s = CONCAT('ALTER TABLE `', db, '`.outbox_event ADD COLUMN next_retry_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT ''下次可重试时间''');
+        SET @s = CONCAT('ALTER TABLE `', db, '`.outbox_event ADD COLUMN next_retry_at DATETIME(3) NULL DEFAULT NULL COMMENT ''下次可重试时间''');
         PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
       END IF;
       SET @cnt = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = db AND TABLE_NAME = 'outbox_event' AND COLUMN_NAME = 'locked_until');
@@ -40,7 +40,7 @@ BEGIN
       SET @s = CONCAT('UPDATE `', db, '`.outbox_event SET status = 0 WHERE status NOT IN (0,1,2,3)');
       PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
 
-      SET @s = CONCAT('ALTER TABLE `', db, '`.outbox_event MODIFY event_id VARCHAR(36) NOT NULL, MODIFY topic VARCHAR(128) NOT NULL, MODIFY msg_key VARCHAR(128) NOT NULL DEFAULT '''', MODIFY payload JSON NOT NULL, MODIFY status TINYINT NOT NULL DEFAULT 0 COMMENT ''0=pending 1=published 2=failed 3=dlq_sent'', MODIFY retry_count INT NOT NULL DEFAULT 0, MODIFY created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), MODIFY published_at DATETIME(3) NULL DEFAULT NULL, MODIFY next_retry_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT ''下次可重试时间'', MODIFY locked_until DATETIME(3) NULL DEFAULT NULL COMMENT ''认领租约到期时间''');
+      SET @s = CONCAT('ALTER TABLE `', db, '`.outbox_event MODIFY event_id VARCHAR(36) NOT NULL, MODIFY topic VARCHAR(128) NOT NULL, MODIFY msg_key VARCHAR(128) NOT NULL DEFAULT '''', MODIFY payload JSON NOT NULL, MODIFY status TINYINT NOT NULL DEFAULT 0 COMMENT ''0=pending 1=published 2=failed 3=dlq_sent'', MODIFY retry_count INT NOT NULL DEFAULT 0, MODIFY created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), MODIFY published_at DATETIME(3) NULL DEFAULT NULL, MODIFY next_retry_at DATETIME(3) NULL DEFAULT NULL COMMENT ''下次可重试时间'', MODIFY locked_until DATETIME(3) NULL DEFAULT NULL COMMENT ''认领租约到期时间''');
       PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
 
       SET @cnt = (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = db AND TABLE_NAME = 'outbox_event' AND INDEX_NAME = 'idx_claim');

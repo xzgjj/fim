@@ -1,3 +1,4 @@
+import re
 import unittest
 
 import ci
@@ -15,6 +16,22 @@ class SqlBaselineValidationTests(unittest.TestCase):
         self.assertNotIn("USE fim_auth;", joined)
         self.assertIn(f"USE {prefix}auth;", joined)
         self.assertIn("CREATE TABLE IF NOT EXISTS", joined)
+
+    def test_outbox_next_retry_at_is_nullable_in_baselines_and_migration(self):
+        pattern = re.compile(r"next_retry_at\s+DATETIME\(3\)\s+NULL\s+DEFAULT\s+NULL")
+        for name in (
+            "10_auth.sql",
+            "20_user.sql",
+            "30_conversation.sql",
+            "40_group.sql",
+            "50_file.sql",
+        ):
+            text = (ci.ROOT / "deploy" / "sql" / name).read_text(encoding="utf-8")
+            self.assertRegex(text, pattern, name)
+        migration = (
+            ci.ROOT / "deploy" / "sql" / "migrations" / "005_outbox_next_retry_nullable.sql"
+        ).read_text(encoding="utf-8")
+        self.assertIn("MODIFY next_retry_at DATETIME(3) NULL DEFAULT NULL", migration)
 
     def test_expected_tables_follow_use_statements(self):
         scripts = [

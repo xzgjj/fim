@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS outbox_event (
   retry_count   INT             NOT NULL DEFAULT 0,
   created_at    DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   published_at  DATETIME(3)     NULL DEFAULT NULL,
-  next_retry_at DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '下次可重试时间',
+  next_retry_at DATETIME(3)     NULL DEFAULT NULL COMMENT '下次可重试时间',
   locked_until  DATETIME(3)     NULL DEFAULT NULL COMMENT '认领租约到期时间',
   PRIMARY KEY (id),
   UNIQUE KEY uk_event_id (event_id),
