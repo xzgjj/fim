@@ -160,6 +160,15 @@ EOF
   umask 022
 }
 
+apply_migrations() {
+  log "applying SQL migrations"
+  local file
+  for file in "${REPO_ROOT}"/deploy/sql/migrations/*.sql; do
+    [[ -f "${file}" ]] || continue
+    mysql < "${file}"
+  done
+}
+
 init_mysql() {
   log "creating schemas and service tables"
   systemctl enable --now fim-mysql.service
@@ -174,6 +183,7 @@ init_mysql() {
   mysql < "${REPO_ROOT}/deploy/sql/40_group.sql"
   mysql < "${REPO_ROOT}/deploy/sql/50_file.sql"
   mysql < "${REPO_ROOT}/deploy/sql/60_log_system.sql"
+  apply_migrations
   FIM_DB_PASSWORD="${FIM_DB_PASSWORD}" bash "${REPO_ROOT}/deploy/wsl/db_accounts.sh"
 }
 

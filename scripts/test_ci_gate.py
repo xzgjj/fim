@@ -64,6 +64,17 @@ class SqlBaselineValidationTests(unittest.TestCase):
                 self.assertIn(needle, text)
         self.assertIn("USE fim_conversation;", migration)
 
+    def test_message_edit_exists_in_migration_and_setup_applies_migrations(self):
+        migration = (
+            ci.ROOT / "deploy" / "sql" / "migrations" / "008_message_edit.sql"
+        ).read_text(encoding="utf-8")
+        self.assertIn("ALTER TABLE message ADD COLUMN edited_at DATETIME(3)", migration)
+        self.assertIn("ALTER TABLE message_archive ADD COLUMN edited_at DATETIME(3)", migration)
+        setup = (ci.ROOT / "deploy" / "wsl" / "setup.sh").read_text(encoding="utf-8")
+        self.assertIn('for file in "${REPO_ROOT}"/deploy/sql/migrations/*.sql; do', setup)
+        migrate = (ci.ROOT / "deploy" / "wsl" / "migrate.sh").read_text(encoding="utf-8")
+        self.assertIn('files=("${REPO_ROOT}"/deploy/sql/migrations/*.sql)', migrate)
+
     def test_expected_tables_follow_use_statements(self):
         scripts = [
             ("a.sql", "USE fim_verify_auth;\nCREATE TABLE IF NOT EXISTS t1 (id INT);"),
