@@ -66,7 +66,11 @@ func (a *App) bodyLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		limit := a.cfg.HTTP.MaxBodyBytes
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/files/upload" && a.cfg.File.MaxSize > 0 {
-			limit = a.cfg.File.MaxSize + uploadBodyOverhead
+			uploadMax := a.cfg.File.MaxSize
+			if a.cfg.File.VideoMaxSize > uploadMax {
+				uploadMax = a.cfg.File.VideoMaxSize
+			}
+			limit = uploadMax + uploadBodyOverhead
 		}
 		if limit > 0 {
 			if r.ContentLength > limit {

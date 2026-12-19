@@ -57,7 +57,7 @@ func (s *Service) Upload(stream pb.UploadStream) error {
 	hasher := sha256.New()
 	var total int64
 	head := make([]byte, 0, sniffLen)
-	streamErr := s.consumeChunks(stream, first, pw, hasher, &total, &head)
+	streamErr := s.consumeChunks(stream, first, pw, hasher, &total, &head, s.uploadLimit(int8(meta.Category)))
 	if streamErr == nil && total == 0 {
 		streamErr = errno.New(errno.InvalidParam, "文件为空")
 	}
@@ -87,7 +87,16 @@ func (s *Service) Upload(stream pb.UploadStream) error {
 	return stream.SendAndClose(resp)
 }
 
-func (s *Service) consumeChunks(stream pb.UploadStream, first *pb.UploadChunk, pw *io.PipeWriter, hasher io.Writer, total *int64, head *[]byte) error {
+// uploadLimit returns the category-specific byte ceiling: videos use the
+// larger video limit while documents, images and voice use MaxSize.
+func (s *Service) uploadLimit(category int8) int64 {
+	if category == 4 && s.o.Config.VideoMaxSize > 0 {
+		return s.o.Config.VideoMaxSize
+	}
+	return s.o.Config.MaxSize
+}
+
+func (s *Service) consumeChunks(stream pb.UploadStream, first *pb.UploadChunk, pw *io.PipeWriter, hasher io.Writer, total *int64, head *[]byte, limit int64) error {
 	pending := first.Data
 	for {
 		var data []byte
@@ -108,13 +117,13 @@ func (s *Service) consumeChunks(stream pb.UploadStream, first *pb.UploadChunk, p
 		if len(data) == 0 {
 			continue
 		}
-		if err := s.acceptChunk(pw, hasher, total, head, data); err != nil {
+		if err := s.acceptChunk(pw, hasher, total, head, data, limit); err != nil {
 			return err
 		}
 	}
 }
 
-func (s *Service) acceptChunk(pw *io.PipeWriter, hasher io.Writer, total *int64, head *[]byte, data []byte) error {
+func (s *Service) acceptChunk(pw *io.PipeWriter, hasher io.Writer, total *int64, head *[]byte, data []byte, limit int64) error {
 	if len(*head) < sniffLen {
 		take := sniffLen - len(*head)
 		if take > len(data) {
@@ -124,7 +133,7 @@ func (s *Service) acceptChunk(pw *io.PipeWriter, hasher io.Writer, total *int64,
 	}
 	*total += int64(len(data))
 	// R-03: reject as soon as the configured limit is crossed.
-	if *total > s.o.Config.MaxSize {
+	if *total > limit {
 		return errno.New(errno.FileTooLarge, "文件超过大小限制")
 	}
 	_, _ = hasher.Write(data)

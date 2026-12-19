@@ -195,6 +195,13 @@ func (o *fakeOSS) PresignGet(bucket, key string, ttl time.Duration, _ string, no
 	return "https://oss.test/" + bucket + "/" + key + "?sig=1", now.Add(ttl), nil
 }
 
+func (o *fakeOSS) PresignDownload(bucket, key string, ttl time.Duration, _ string, filename string, now time.Time) (string, time.Time, error) {
+	if o.presignE != nil {
+		return "", time.Time{}, o.presignE
+	}
+	return "https://oss.test/" + bucket + "/" + key + "?download=" + filename, now.Add(ttl), nil
+}
+
 func (o *fakeOSS) EnsureBucket(_ context.Context, _ string) error { return nil }
 
 type fakeConv struct {
@@ -261,10 +268,15 @@ func testOptions(store model.Store, objectStore oss.Store, conv logic.Conversati
 		IDs: func() int64 { return 101 },
 		Now: func() time.Time { return time.Unix(1700000000, 0) },
 		Config: config.FileOptions{
-			Bucket: "fim-private", MaxSize: 1024, URLTTL: 5 * time.Minute, ChunkSize: 64,
-			UploadTimeout:   10 * time.Second,
-			MimeWhitelist:   []string{"image/png", "image/jpeg", "text/plain", "audio/webm", "video/webm", "video/mp4", "audio/mp4"},
-			ExtWhitelist:    []string{"png", "jpg", "txt", "webm", "mp4", "m4a"},
+			Bucket: "fim-private", MaxSize: 1024, VideoMaxSize: 2048, URLTTL: 5 * time.Minute, ChunkSize: 64,
+			UploadTimeout: 10 * time.Second,
+			MimeWhitelist: []string{
+				"image/png", "image/jpeg", "image/avif", "image/heic", "image/heif",
+				"text/plain", "text/markdown", "application/rtf", "application/zip",
+				"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+				"audio/webm", "video/webm", "video/mp4", "video/x-matroska", "audio/mp4",
+			},
+			ExtWhitelist:    []string{"png", "jpg", "avif", "heic", "heif", "txt", "md", "rtf", "zip", "docx", "webm", "mp4", "mkv", "m4a"},
 			Producer:        "file",
 			CleanupInterval: time.Hour, CleanupBatch: 10,
 		},
@@ -391,6 +403,19 @@ func TestUploadTooLarge(t *testing.T) {
 	needEq(t, uploadCode(t, stream), errno.Code(errno.FileTooLarge), "oversize code")
 	needEq(t, len(store.rows), 0, "oversize rows")
 	needEq(t, len(object.objects), 0, "oversize objects")
+
+	// Videos use the larger category-specific ceiling while documents keep MaxSize.
+	videoMeta := &filepb.UploadMeta{Filename: "clip.mp4", DeclaredMime: "video/mp4", Category: 4, UploaderID: 7}
+	videoHead := []byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'}
+	videoData := append(append([]byte{}, videoHead...), bytes.Repeat([]byte("v"), 1800)...)
+	store, object = newStore(), newOSS()
+	stream = runUpload(t, newService(t, store, object, &fakeConv{}), videoMeta, videoData)
+	needEq(t, uploadCode(t, stream), errno.Code(0), "video under videoMaxSize")
+	needEq(t, len(store.rows), 1, "video row")
+	fileMeta := &filepb.UploadMeta{Filename: "clip.mp4", DeclaredMime: "video/mp4", Category: 2, UploaderID: 7}
+	store, object = newStore(), newOSS()
+	stream = runUpload(t, newService(t, store, object, &fakeConv{}), fileMeta, videoData)
+	needEq(t, uploadCode(t, stream), errno.Code(errno.FileTooLarge), "file category stays maxSize")
 	stream = &fakeStream{chunks: []*filepb.UploadChunk{{Meta: meta}}, recvEr: errors.New("boom")}
 	_ = newService(t, newStore(), newOSS(), &fakeConv{}).Upload(stream)
 	needEq(t, uploadCode(t, stream), errno.Code(errno.InvalidParam), "recv error")
@@ -467,6 +492,27 @@ func TestValidateContentAndHelpers(t *testing.T) {
 	needCode(t, err, errno.FileTypeNotAllowed, "image as file")
 	_, _, err = logic.ValidateContent(pngBytes, "a.jpg", "image/jpeg", 1, cfg)
 	needCode(t, err, errno.FileTypeNotAllowed, "ext mismatch")
+
+	// Office Open XML sniffs as zip but keeps the precise document MIME.
+	docx := []byte{'P', 'K', 0x03, 0x04, 1, 2, 3, 4}
+	name, mime, err := logic.ValidateContent(docx, "pc设备.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 2, cfg)
+	needNoErr(t, err, "docx upload")
+	needEq(t, name, "pc设备.docx", "docx name")
+	needEq(t, mime, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx mime")
+	// Some browsers report the zip container for OOXML files; keep the precise type.
+	_, mime, err = logic.ValidateContent(docx, "pc设备.docx", "application/zip", 2, cfg)
+	needNoErr(t, err, "docx container mime upload")
+	needEq(t, mime, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx container mime")
+	_, mime, err = logic.ValidateContent([]byte("{\\rtf1\\ansi hello}"), "note.rtf", "text/plain", 2, cfg)
+	needNoErr(t, err, "rtf upload")
+	needEq(t, mime, "application/rtf", "rtf mime")
+	_, mime, err = logic.ValidateContent([]byte("# 标题\n正文"), "note.md", "", 2, cfg)
+	needNoErr(t, err, "markdown upload")
+	needEq(t, mime, "text/markdown", "markdown mime")
+	heic := []byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c', 0}
+	_, mime, err = logic.ValidateContent(heic, "IMG_0001.HEIC", "image/heic", 1, cfg)
+	needNoErr(t, err, "heic upload")
+	needEq(t, mime, "image/heic", "heic mime")
 }
 
 func TestSniffMime(t *testing.T) {
@@ -483,6 +529,11 @@ func TestSniffMime(t *testing.T) {
 		{[]byte("RIFF1234WAVE"), "audio/wav"},
 		{[]byte{0xFF, 0xF1, 0}, "audio/aac"},
 		{[]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0}, "application/x-ole-storage"},
+		{[]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'a', 'v', 'i', 'f'}, "image/avif"},
+		{[]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c'}, "image/heic"},
+		{[]byte{'I', 'I', 0x2A, 0x00}, "image/tiff"},
+		{[]byte{'R', 'I', 'F', 'F', 1, 2, 3, 4, 'A', 'V', 'I', ' '}, "video/x-msvideo"},
+		{append([]byte{0x1A, 0x45, 0xDF, 0xA3}, []byte("matroska")...), "video/x-matroska"},
 		{[]byte{1, 2, 3}, "application/octet-stream"},
 	}
 	for _, tc := range cases {
@@ -502,6 +553,9 @@ func TestGetFilePermissions(t *testing.T) {
 	resp, err := svc.GetFile(ctx, &filepb.GetFileReq{UserID: 7, FileID: 11})
 	needNoErr(t, err, "owner get")
 	needTrue(t, resp.URL != "" && resp.UploaderID == 7 && resp.ExpiresAt != 0, "owner resp: %+v", resp)
+	dl, err := svc.GetFile(ctx, &filepb.GetFileReq{UserID: 7, FileID: 11, Download: true})
+	needNoErr(t, err, "download get")
+	needTrue(t, strings.Contains(dl.URL, "?download=a.png"), "download url: %q", dl.URL)
 	needTrue(t, conv.lastCan == nil, "owner must skip access check")
 	conv.allow = true
 	_, err = svc.GetFile(ctx, &filepb.GetFileReq{UserID: 8, FileID: 11})

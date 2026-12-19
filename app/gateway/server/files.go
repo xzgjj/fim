@@ -157,7 +157,8 @@ func (a *App) handleGetFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	resp, rpcErr := a.file.GetFile(r.Context(), &filepb.GetFileReq{UserID: caller.UserID, FileID: id})
+	download := r.URL.Query().Get("download") == "1" || strings.EqualFold(r.URL.Query().Get("download"), "true")
+	resp, rpcErr := a.file.GetFile(r.Context(), &filepb.GetFileReq{UserID: caller.UserID, FileID: id, Download: download})
 	if a.rpcFailed(w, r, "file.GetFile", rpcErr) {
 		return
 	}

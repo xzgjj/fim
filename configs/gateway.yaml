@@ -107,9 +107,10 @@ RateLimit:
 
 # 文件上传与富媒体校验（spec4-1 / spec4-2）；数值为开发占位，需实测回填
 File:
-  MaxSize: 52428800 # 50MiB [需实测回填]
+  MaxSize: 104857600 # 100MiB：文档、图片与语音
+  VideoMaxSize: 524288000 # 500MiB：视频
   ChunkSize: 65536
-  UploadTimeout: 120s
+  UploadTimeout: 10m
 
 Voice:
   MaxDuration: 60 # 秒 [需实测回填]

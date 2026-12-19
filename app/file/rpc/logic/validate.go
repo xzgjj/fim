@@ -27,10 +27,23 @@ var extMimeRules = map[string][]string{
 	"gif":  {"image/gif"},
 	"webp": {"image/webp"},
 	"bmp":  {"image/bmp"},
+	"avif": {"image/avif"},
+	"heic": {"image/heic", "image/heif"},
+	"heif": {"image/heif", "image/heic"},
+	"tif":  {"image/tiff"},
+	"tiff": {"image/tiff"},
 	"mp4":  {"video/mp4"},
 	"m4v":  {"video/mp4"},
 	"mov":  {"video/quicktime"},
 	"webm": {"video/webm", "audio/webm"},
+	"mkv":  {"video/x-matroska"},
+	"avi":  {"video/x-msvideo"},
+	"wmv":  {"video/x-ms-wmv"},
+	"flv":  {"video/x-flv"},
+	"3gp":  {"video/3gpp"},
+	"mpg":  {"video/mpeg"},
+	"mpeg": {"video/mpeg"},
+	"ts":   {"video/mp2t"},
 	"mp3":  {"audio/mpeg"},
 	"wav":  {"audio/wav"},
 	"ogg":  {"audio/ogg", "video/ogg", "application/ogg"},
@@ -40,6 +53,9 @@ var extMimeRules = map[string][]string{
 	"aac":  {"audio/aac"},
 	"pdf":  {"application/pdf"},
 	"txt":  {"text/plain"},
+	"md":   {"text/markdown", "text/plain"},
+	"csv":  {"text/csv", "text/plain"},
+	"rtf":  {"application/rtf", "text/plain"},
 	"zip":  {"application/zip"},
 	"doc":  {"application/msword", "application/x-ole-storage"},
 	"xls":  {"application/vnd.ms-excel", "application/x-ole-storage"},
@@ -47,6 +63,34 @@ var extMimeRules = map[string][]string{
 	"docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/zip"},
 	"xlsx": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/zip"},
 	"pptx": {"application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/zip"},
+}
+
+var mimeAliases = map[string]string{
+	"image/jpg":                    "image/jpeg",
+	"image/pjpeg":                  "image/jpeg",
+	"image/x-png":                  "image/png",
+	"image/x-ms-bmp":               "image/bmp",
+	"image/x-tiff":                 "image/tiff",
+	"image/heic-sequence":          "image/heic",
+	"image/heix":                   "image/heic",
+	"image/heif-sequence":          "image/heif",
+	"audio/mp3":                    "audio/mpeg",
+	"audio/x-wav":                  "audio/wav",
+	"audio/wave":                   "audio/wav",
+	"audio/vnd.wave":               "audio/wav",
+	"audio/x-ogg":                  "audio/ogg",
+	"audio/x-m4a":                  "audio/mp4",
+	"video/matroska":               "video/x-matroska",
+	"video/avi":                    "video/x-msvideo",
+	"video/msvideo":                "video/x-msvideo",
+	"video/x-msvideo":              "video/x-msvideo",
+	"video/x-ms-asf":               "video/x-ms-wmv",
+	"video/ms-wmv":                 "video/x-ms-wmv",
+	"application/x-zip-compressed": "application/zip",
+	"text/x-markdown":              "text/markdown",
+	"application/csv":              "text/csv",
+	"text/rtf":                     "application/rtf",
+	"application/x-rtf":            "application/rtf",
 }
 
 // NormalizeMime lower-cases a MIME value, strips parameters and folds common
@@ -60,21 +104,8 @@ func NormalizeMime(raw string) string {
 		raw = parsed
 	}
 	raw = strings.ToLower(raw)
-	switch raw {
-	case "image/jpg", "image/pjpeg":
-		return "image/jpeg"
-	case "audio/mp3":
-		return "audio/mpeg"
-	case "audio/x-wav", "audio/wave", "audio/vnd.wave":
-		return "audio/wav"
-	case "audio/x-ogg":
-		return "audio/ogg"
-	case "video/x-matroska":
-		return "video/webm"
-	case "application/x-zip-compressed":
-		return "application/zip"
-	case "audio/x-m4a":
-		return "audio/mp4"
+	if alias, ok := mimeAliases[raw]; ok {
+		return alias
 	}
 	return raw
 }
@@ -136,15 +167,12 @@ func SanitizeName(name string) string {
 // SniffMime detects the MIME type from the leading bytes, extending the
 // standard sniffer with container magic needed by media uploads.
 func SniffMime(head []byte) string {
-	detected := NormalizeMime(detectStd(head))
-	if detected != "" && detected != "application/octet-stream" {
-		if detected == "application/ogg" && bytes.HasPrefix(head, []byte("OggS")) {
-			return "audio/ogg"
-		}
-		return detected
-	}
 	if custom := sniffMagic(head); custom != "" {
 		return custom
+	}
+	detected := NormalizeMime(detectStd(head))
+	if detected == "application/ogg" && bytes.HasPrefix(head, []byte("OggS")) {
+		return "audio/ogg"
 	}
 	return detected
 }
@@ -160,39 +188,100 @@ func sniffMagic(head []byte) string {
 	if detected := sniffFTyp(head); detected != "" {
 		return detected
 	}
+	if detected := sniffVideoMagic(head); detected != "" {
+		return detected
+	}
 	switch {
-	case bytes.HasPrefix(head, []byte{0x1A, 0x45, 0xDF, 0xA3}):
-		return "video/webm"
-	case isWaveHead(head):
-		return "audio/wav"
 	case bytes.HasPrefix(head, []byte("ID3")):
 		return "audio/mpeg"
 	case len(head) >= 2 && head[0] == 0xFF && head[1]&0xF6 == 0xF0:
 		return "audio/aac"
+	case isTIFFHead(head):
+		return "image/tiff"
 	case bytes.HasPrefix(head, oleMagic):
 		return "application/x-ole-storage"
 	}
 	return ""
 }
 
-var oleMagic = []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
+func sniffVideoMagic(head []byte) string {
+	switch {
+	case bytes.HasPrefix(head, ebmlMagic):
+		if bytes.Contains(head, []byte("matroska")) {
+			return "video/x-matroska"
+		}
+		return "video/webm"
+	case isWaveHead(head):
+		return "audio/wav"
+	case isAviHead(head):
+		return "video/x-msvideo"
+	case bytes.HasPrefix(head, []byte("FLV")):
+		return "video/x-flv"
+	case bytes.HasPrefix(head, asfMagic):
+		return "video/x-ms-wmv"
+	case bytes.HasPrefix(head, mpegPSMagic):
+		return "video/mpeg"
+	case isTransportStream(head):
+		return "video/mp2t"
+	}
+	return ""
+}
+
+var (
+	oleMagic    = []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
+	ebmlMagic   = []byte{0x1A, 0x45, 0xDF, 0xA3}
+	asfMagic    = []byte{0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11}
+	mpegPSMagic = []byte{0x00, 0x00, 0x01, 0xBA}
+)
+
+var ftypBrands = map[string]string{
+	"avif": "image/avif",
+	"avis": "image/avif",
+	"heic": "image/heic",
+	"heix": "image/heic",
+	"hevc": "image/heic",
+	"hevx": "image/heic",
+	"mif1": "image/heif",
+	"msf1": "image/heif",
+	"heif": "image/heif",
+	"M4A ": "audio/mp4",
+	"M4B ": "audio/mp4",
+	"M4P ": "audio/mp4",
+	"qt  ": "video/quicktime",
+}
 
 func sniffFTyp(head []byte) string {
 	if len(head) < 12 || !bytes.Equal(head[4:8], []byte("ftyp")) {
 		return ""
 	}
-	switch string(head[8:12]) {
-	case "M4A ", "M4B ", "M4P ":
-		return "audio/mp4"
-	case "qt  ":
-		return "video/quicktime"
-	default:
-		return "video/mp4"
+	brand := string(head[8:12])
+	if known, ok := ftypBrands[brand]; ok {
+		return known
 	}
+	if prefix := brand[:3]; prefix == "3gp" || prefix == "3g2" {
+		return "video/3gpp"
+	}
+	return "video/mp4"
 }
 
 func isWaveHead(head []byte) bool {
 	return len(head) >= 12 && bytes.HasPrefix(head, []byte("RIFF")) && bytes.Equal(head[8:12], []byte("WAVE"))
+}
+
+func isAviHead(head []byte) bool {
+	return len(head) >= 12 && bytes.HasPrefix(head, []byte("RIFF")) && bytes.Equal(head[8:12], []byte("AVI "))
+}
+
+func isTIFFHead(head []byte) bool {
+	if len(head) < 4 {
+		return false
+	}
+	return (head[0] == 'I' && head[1] == 'I' && head[2] == 0x2A && head[3] == 0x00) ||
+		(head[0] == 'M' && head[1] == 'M' && head[2] == 0x00 && head[3] == 0x2A)
+}
+
+func isTransportStream(head []byte) bool {
+	return len(head) > 188 && head[0] == 0x47 && head[188] == 0x47
 }
 
 // ValidateUploadMeta checks the structural metadata sent before streaming.
@@ -225,11 +314,18 @@ func ValidateUploadMeta(meta *pb.UploadMeta, cfg config.FileOptions) error {
 
 func resolveDeclaredMime(raw, ext string) string {
 	declared := NormalizeMime(raw)
-	if declared == "" || declared == "application/octet-stream" {
-		if known := NormalizeMime(mime.TypeByExtension("." + ext)); known != "" {
-			return known
+	// Prefer the extension rule table over Go's platform mime database: on
+	// Windows the registry mapping for extensions such as .md/.ts can be
+	// missing or unrelated to the media types this service accepts.
+	generic := declared == "" || declared == "application/octet-stream"
+	container := declared == "application/zip" || declared == "application/x-ole-storage"
+	if generic || container {
+		if rules := extMimeRules[ext]; len(rules) > 0 && (generic || rules[0] != declared) {
+			return rules[0]
 		}
-		return ""
+	}
+	if declared == "text/plain" && ext == "rtf" {
+		return "application/rtf"
 	}
 	return declared
 }
@@ -256,10 +352,10 @@ func ValidateContent(head []byte, filename, declaredRaw string, category int8, c
 	if !compatibleMime(sniffed, declared) {
 		return "", "", errno.New(errno.FileTypeNotAllowed, "文件类型不允许")
 	}
-	finalMime := sniffed
-	if category == 3 && ext == "webm" && declared == "audio/webm" {
-		finalMime = "audio/webm"
-	}
+	// Container formats such as OOXML (zip) and legacy Office (OLE) sniff
+	// only as their container. Keep the declared, extension-verified MIME so
+	// downloads preserve the real type.
+	finalMime := declared
 	if !categoryAllows(category, finalMime, declared, ext) {
 		return "", "", errno.New(errno.FileTypeNotAllowed, "文件类型与分类不匹配")
 	}
@@ -279,32 +375,39 @@ func compatibleMime(sniffed, declared string) bool {
 	if sniffed == declared {
 		return true
 	}
-	// Audio-only WebM has the same EBML container sniffed as video/webm.
-	if sniffed == "video/webm" && declared == "audio/webm" {
+	if compatibleSharedContainer(sniffed, declared) {
 		return true
-	}
-	// MP4 containers share the ftyp header between video and audio-only files.
-	if (sniffed == "video/mp4" && declared == "audio/mp4") || (sniffed == "audio/mp4" && declared == "video/mp4") {
-		return true
-	}
-	// Legacy OLE documents share one magic across doc/xls/ppt.
-	if sniffed == "application/x-ole-storage" {
-		switch declared {
-		case "application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint":
-			return true
-		}
-	}
-	// Office Open XML files are zip containers.
-	if sniffed == "application/zip" {
-		switch declared {
-		case "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-			"application/vnd.openxmlformats-officedocument.presentationml.presentation":
-			return true
-		}
 	}
 	if sniffed == "audio/ogg" && (declared == "application/ogg" || declared == "video/ogg") {
 		return true
+	}
+	if (sniffed == "image/heic" && declared == "image/heif") || (sniffed == "image/heif" && declared == "image/heic") {
+		return true
+	}
+	if sniffed != "text/plain" {
+		return false
+	}
+	return declared == "text/markdown" || declared == "text/csv" || declared == "application/rtf"
+}
+
+// compatibleSharedContainer accepts formats that share a container signature
+// (WebM audio/video, MP4 audio/video, OLE documents, OOXML zip containers).
+func compatibleSharedContainer(sniffed, declared string) bool {
+	switch sniffed {
+	case "video/webm":
+		return declared == "audio/webm"
+	case "video/mp4":
+		return declared == "audio/mp4"
+	case "audio/mp4":
+		return declared == "video/mp4"
+	case "application/x-ole-storage":
+		return declared == "application/msword" ||
+			declared == "application/vnd.ms-excel" ||
+			declared == "application/vnd.ms-powerpoint"
+	case "application/zip":
+		return declared == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+			declared == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+			declared == "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 	}
 	return false
 }

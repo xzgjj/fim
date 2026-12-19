@@ -32,7 +32,13 @@ func (s *Service) GetFile(ctx context.Context, req *pb.GetFileReq) (*pb.GetFileR
 			return nil, err
 		}
 	}
-	url, expiresAt, err := s.o.OSS.PresignGet(row.Bucket, row.ObjectKey, s.o.Config.URLTTL, row.Mime, s.o.Now())
+	var url string
+	var expiresAt time.Time
+	if req.Download {
+		url, expiresAt, err = s.o.OSS.PresignDownload(row.Bucket, row.ObjectKey, s.o.Config.URLTTL, row.Mime, row.OriginalName, s.o.Now())
+	} else {
+		url, expiresAt, err = s.o.OSS.PresignGet(row.Bucket, row.ObjectKey, s.o.Config.URLTTL, row.Mime, s.o.Now())
+	}
 	if err != nil {
 		s.o.Logger.Error("file presign failed", slog.Int64("fileId", req.FileID), slog.Any("error", err))
 		return nil, errno.New(errno.InternalError, "")

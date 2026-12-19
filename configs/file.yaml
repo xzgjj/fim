@@ -33,19 +33,31 @@ OSS: # S3 兼容 MinIO，路径风格私有桶；凭据仅经 FIM_OSS_ACCESS_KEY
 
 File:
   Bucket: fim-private
-  MaxSize: 52428800 # 50MiB [需实测回填]
+  MaxSize: 104857600 # 100MiB：文档、图片与语音
+  VideoMaxSize: 524288000 # 500MiB：视频
   URLTTL: 5m # 下载签名有效期 [需实测回填]
   ChunkSize: 65536 # 网关→文件服务流式分块大小
-  UploadTimeout: 120s
+  UploadTimeout: 10m
   MimeWhitelist:
     - image/jpeg
     - image/png
     - image/gif
     - image/webp
     - image/bmp
+    - image/avif
+    - image/heic
+    - image/heif
+    - image/tiff
     - video/mp4
     - video/webm
     - video/quicktime
+    - video/x-matroska
+    - video/x-msvideo
+    - video/x-ms-wmv
+    - video/x-flv
+    - video/3gpp
+    - video/mpeg
+    - video/mp2t
     - audio/mpeg
     - audio/wav
     - audio/ogg
@@ -55,6 +67,9 @@ File:
     - audio/webm
     - application/pdf
     - text/plain
+    - text/markdown
+    - text/csv
+    - application/rtf
     - application/zip
     - application/msword
     - application/vnd.ms-excel
@@ -70,10 +85,23 @@ File:
     - gif
     - webp
     - bmp
+    - avif
+    - heic
+    - heif
+    - tif
+    - tiff
     - mp4
     - m4v
     - mov
     - webm
+    - mkv
+    - avi
+    - wmv
+    - flv
+    - 3gp
+    - mpg
+    - mpeg
+    - ts
     - mp3
     - wav
     - ogg
@@ -83,6 +111,9 @@ File:
     - aac
     - pdf
     - txt
+    - md
+    - csv
+    - rtf
     - zip
     - doc
     - xls

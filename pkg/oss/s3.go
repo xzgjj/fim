@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/url"
 	"sort"
@@ -272,8 +273,35 @@ func (s *S3) RemoveObject(ctx context.Context, bucket, key string) error {
 	return fmt.Errorf("oss: remove object status %d: %s", status, summarize(body))
 }
 
-// PresignGet builds a SigV4 query-signed GET URL valid for ttl.
+// PresignGet builds a SigV4 query-signed inline GET URL valid for ttl.
 func (s *S3) PresignGet(bucket, key string, ttl time.Duration, contentType string, now time.Time) (string, time.Time, error) {
+	return s.presignGet(bucket, key, ttl, contentType, "", now)
+}
+
+// PresignDownload builds a SigV4 query-signed GET URL that overrides
+// Content-Disposition to attachment with the original file name.
+func (s *S3) PresignDownload(bucket, key string, ttl time.Duration, contentType, filename string, now time.Time) (string, time.Time, error) {
+	disposition := attachmentDisposition(filename)
+	if disposition == "" {
+		return "", time.Time{}, errors.New("oss: download filename is required")
+	}
+	return s.presignGet(bucket, key, ttl, contentType, disposition, now)
+}
+
+func attachmentDisposition(filename string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || r == '/' || r == '\\' {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(filename))
+	if cleaned == "" {
+		cleaned = "download"
+	}
+	return mime.FormatMediaType("attachment", map[string]string{"filename": cleaned})
+}
+
+func (s *S3) presignGet(bucket, key string, ttl time.Duration, contentType, contentDisposition string, now time.Time) (string, time.Time, error) {
 	if err := validBucket(bucket); err != nil {
 		return "", time.Time{}, err
 	}
@@ -298,6 +326,9 @@ func (s *S3) PresignGet(bucket, key string, ttl time.Duration, contentType strin
 	query.Set("X-Amz-SignedHeaders", "host")
 	if contentType != "" {
 		query.Set("response-content-type", contentType)
+	}
+	if contentDisposition != "" {
+		query.Set("response-content-disposition", contentDisposition)
 	}
 	canonicalQuery := canonicalQueryString(query)
 	canonicalRequest := strings.Join([]string{

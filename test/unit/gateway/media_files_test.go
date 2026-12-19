@@ -228,6 +228,17 @@ func TestGatewayUploadFileREST(t *testing.T) {
 		file.lastMeta.Filename == "a.png"), "upload meta: %+v", file.lastMeta)
 	ck(t, all(string(file.uploaded) == strings.Repeat("a", 40), file.chunkSize == 16), "upload body/chunk")
 
+	// Videos may exceed MaxSize up to VideoMaxSize; the gateway body limit
+	// follows the larger ceiling.
+	videoFile := &fakeFileClient{metas: map[int64]*filepb.FileMeta{}}
+	hVideo, _ := newMediaGW(t, func(c *config.Config) { c.File.VideoMaxSize = 4096 }, videoFile, nil)
+	authVideo := hVideo.authed(t, 7, 77)
+	hVideo.expectUpload(t, authVideo, []mpPart{
+		{name: "category", data: []byte("4")},
+		{name: "file", filename: "clip.mp4", contentType: "video/mp4", data: bytes.Repeat([]byte("v"), 2048)},
+	}, 0, "video upload within videoMaxSize")
+	ck(t, videoFile.lastMeta != nil && videoFile.lastMeta.Category == 4, "video upload meta: %+v", videoFile.lastMeta)
+
 	// category via query, no field needed
 	body, ct := multipartBody(t, []mpPart{{name: "file", filename: "b.png", contentType: "image/png", data: []byte("xyz")}})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/files/upload?category=5", body)
@@ -286,6 +297,9 @@ func TestGatewayUploadRateLimitAndGetDeleteFile(t *testing.T) {
 	ck(t, all(data["fileId"].(float64) == 42, data["uploaderId"].(float64) == 7,
 		data["url"] == "https://oss.test/url", data["expiresAt"].(float64) == 1700000600000), "get file data: %+v", data)
 	ck(t, all(file.getReq.UserID == 7, file.getReq.FileID == 42), "get file req: %+v", file.getReq)
+	env = parseEnv(t, h.do(http.MethodGet, "/api/v1/files/42?download=1", nil, auth))
+	ck(t, env.Code == 0, "get download file: %+v", env)
+	ck(t, all(file.getReq.UserID == 7, file.getReq.FileID == 42, file.getReq.Download), "get download req: %+v", file.getReq)
 	env = parseEnv(t, h.do(http.MethodGet, "/api/v1/files/abc", nil, auth))
 	ck(t, env.Code == int(errno.InvalidParam), "bad id get: %+v", env)
 	file.getErr = errno.New(errno.FileNotFound, "")

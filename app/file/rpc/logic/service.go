@@ -57,6 +57,9 @@ func New(o Options) (*Service, error) {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
+	if o.Config.VideoMaxSize <= 0 {
+		o.Config.VideoMaxSize = o.Config.MaxSize
+	}
 	if err := validateFileOptions(o.Config); err != nil {
 		return nil, err
 	}
@@ -69,6 +72,9 @@ func validateFileOptions(cfg config.FileOptions) error {
 	}
 	if cfg.MaxSize <= 0 {
 		return errors.New("file logic: maxSize must be positive")
+	}
+	if cfg.VideoMaxSize < cfg.MaxSize {
+		return errors.New("file logic: videoMaxSize must not be less than maxSize")
 	}
 	if cfg.ChunkSize <= 0 {
 		return errors.New("file logic: chunkSize must be positive")

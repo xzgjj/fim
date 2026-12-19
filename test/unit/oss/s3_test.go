@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -199,6 +200,15 @@ func TestRemoveObjectAndPresign(t *testing.T) {
 	}
 	u2, _, err := c.PresignGet("bucket-new", "k", time.Minute, "", time.Time{})
 	want(t, err == nil && !strings.Contains(u2, "response-content-type"), "default now + no content type")
+	dl, _, err := c.PresignDownload("bucket-new", "dir/k", 5*time.Minute, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "pc设备.docx", now)
+	want(t, err == nil, "presign download: %v", err)
+	parsed, err := url.Parse(dl)
+	want(t, err == nil, "parse download url: %v", err)
+	disp := parsed.Query().Get("response-content-disposition")
+	want(t, strings.HasPrefix(disp, "attachment;") && strings.Contains(disp, "filename"), "download disposition: %q", disp)
+	want(t, parsed.Query().Get("response-content-type") == "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "download content type")
+	_, _, err = c.PresignDownload("", "k", time.Minute, "", "a.docx", now)
+	want(t, err != nil, "download invalid bucket")
 	for _, bad := range []struct {
 		b, k string
 		ttl  time.Duration

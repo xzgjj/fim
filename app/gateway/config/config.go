@@ -42,6 +42,7 @@ type Config struct {
 // FileConfig holds gateway-side upload limits (spec4-1 1.6).
 type FileConfig struct {
 	MaxSize       int64
+	VideoMaxSize  int64
 	ChunkSize     int
 	UploadTimeout time.Duration
 }
@@ -274,12 +275,7 @@ func (c *Config) checkPush() []string {
 
 func (c *Config) checkMediaCall() []string {
 	var problems []string
-	if c.File.MaxSize <= 0 || c.File.ChunkSize <= 0 || c.File.UploadTimeout <= 0 {
-		problems = append(problems, "file maxSize/chunkSize/uploadTimeout must be positive")
-	}
-	if int64(c.File.ChunkSize) > c.File.MaxSize {
-		problems = append(problems, "file chunkSize must not exceed maxSize")
-	}
+	problems = append(problems, c.checkFileConfig()...)
 	if c.Voice.MaxDuration <= 0 {
 		problems = append(problems, "voice maxDuration must be positive")
 	}
@@ -297,6 +293,20 @@ func (c *Config) checkMediaCall() []string {
 	}
 	if !c.RateLimit.UploadUser.Valid() {
 		problems = append(problems, "rateLimit.uploadUser must be a valid rule")
+	}
+	return problems
+}
+
+func (c *Config) checkFileConfig() []string {
+	var problems []string
+	if c.File.MaxSize <= 0 || c.File.ChunkSize <= 0 || c.File.UploadTimeout <= 0 {
+		problems = append(problems, "file maxSize/chunkSize/uploadTimeout must be positive")
+	}
+	if int64(c.File.ChunkSize) > c.File.MaxSize {
+		problems = append(problems, "file chunkSize must not exceed maxSize")
+	}
+	if c.File.VideoMaxSize > 0 && c.File.VideoMaxSize < c.File.MaxSize {
+		problems = append(problems, "file videoMaxSize must not be less than maxSize")
 	}
 	return problems
 }

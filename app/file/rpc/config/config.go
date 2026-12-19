@@ -57,7 +57,8 @@ type OSSConfig struct {
 // FileOptions holds the file policy symbols from spec4-1 section 1.6.
 type FileOptions struct {
 	Bucket          string
-	MaxSize         int64
+	MaxSize         int64 // documents, images and voice
+	VideoMaxSize    int64 // videos (0 falls back to MaxSize)
 	URLTTL          time.Duration
 	ChunkSize       int
 	UploadTimeout   time.Duration
@@ -136,6 +137,9 @@ func checkFileLimits(o FileOptions) []string {
 	}
 	if int64(o.ChunkSize) > o.MaxSize {
 		problems = append(problems, "file.chunk_size must not exceed file.max_size")
+	}
+	if o.VideoMaxSize > 0 && o.VideoMaxSize < o.MaxSize {
+		problems = append(problems, "file.videoMaxSize must not be less than file.maxSize")
 	}
 	return problems
 }

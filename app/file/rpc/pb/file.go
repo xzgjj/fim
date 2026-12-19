@@ -60,8 +60,9 @@ type FileMeta struct {
 
 // GetFileReq asks for metadata plus a short-lived download URL.
 type GetFileReq struct {
-	UserID int64 `json:"userId"`
-	FileID int64 `json:"fileId"`
+	UserID   int64 `json:"userId"`
+	FileID   int64 `json:"fileId"`
+	Download bool  `json:"download,omitempty"`
 }
 
 // GetFileResp carries the authorized file view.
