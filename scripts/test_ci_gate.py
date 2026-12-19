@@ -163,6 +163,36 @@ class SelfApprovalTests(unittest.TestCase):
         ctx = dict(self.ctx, approvals={"xzgjj"}, comments=[])
         self.assertFalse(ci.has_human_approval(ctx, self.policy))
 
+    def test_override_accepts_labeled_self_approval_without_failure(self):
+        policy = {"designated_approver": "xzgjj", "ci": {"allow_self_approval": True}}
+        ctx = dict(self.ctx, labels={"ci:override-test-change"})
+        report = ci.Report()
+        ci.require_override(
+            report, ctx, policy, "ci:override-test-change", "1 violation"
+        )
+        self.assertEqual([], report.failures)
+        self.assertTrue(any("override accepted" in note for note in report.notes))
+
+        missing_label = ci.Report()
+        ci.require_override(
+            missing_label,
+            dict(ctx, labels=set()),
+            policy,
+            "ci:override-test-change",
+            "1 violation",
+        )
+        self.assertEqual(1, len(missing_label.failures))
+
+        missing_approval = ci.Report()
+        ci.require_override(
+            missing_approval,
+            dict(ctx, comments=[]),
+            policy,
+            "ci:override-test-change",
+            "1 violation",
+        )
+        self.assertEqual(1, len(missing_approval.failures))
+
     def test_policy_loosening_flags_self_approval_enable(self):
         old = {"ci": {"allow_self_approval": False}}
         new = {"ci": {"allow_self_approval": True}}

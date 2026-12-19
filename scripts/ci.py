@@ -498,6 +498,7 @@ def check_tests(
     protected = policy["protected_tests"]["patterns"]
     entries = diff_entries(base)
     issues = 0
+    details: list[str] = []
 
     for status, old, new in entries:
         path = new or old
@@ -517,7 +518,7 @@ def check_tests(
         removed = sorted(old_tests - new_tests)
         if removed:
             issues += 1
-            report.fail(
+            details.append(
                 f"test deletion alert in {path}: removed {', '.join(removed)}"
             )
         if old_text is not None and new_text:
@@ -525,7 +526,7 @@ def check_tests(
             new_skips = new_text.count("t.Skip(")
             if new_skips > old_skips:
                 issues += 1
-                report.fail(
+                details.append(
                     f"new t.Skip() added in {path} ({old_skips} -> {new_skips})"
                 )
         if any(fnmatch.fnmatch(path, pat) for pat in ownership):
@@ -533,7 +534,7 @@ def check_tests(
         if any(fnmatch.fnmatch(path, pat) for pat in protected) and old_text is not None:
             if status != "A":
                 issues += 1
-                report.fail(
+                details.append(
                     f"protected regression test changed or removed: {path} "
                     f"({status})"
                 )
@@ -547,7 +548,8 @@ def check_tests(
                 ctx,
                 policy,
                 "ci:override-test-change",
-                f"{issues} test protection violation(s) detected",
+                f"{issues} test protection violation(s) detected: "
+                + "; ".join(details),
             )
     else:
         report.info("protected tests and test deletion checks passed")
