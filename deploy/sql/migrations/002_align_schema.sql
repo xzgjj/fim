@@ -59,19 +59,15 @@ BEGIN
         PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
       END IF;
       SET @cnt = (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = db AND TABLE_NAME = 'outbox_event' AND INDEX_NAME IN ('idx_status_id','idx_status_created'));
+      SET @cnt = (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = db AND TABLE_NAME = 'outbox_event' AND INDEX_NAME = 'idx_status_id');
       IF @cnt > 0 THEN
-        SET @s = CONCAT('ALTER TABLE `', db, '`.outbox_event DROP INDEX idx_status_id, DROP INDEX idx_status_created');
-        -- 两条旧索引可能只存在其一，改为分别判断
-        SET @cnt = (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = db AND TABLE_NAME = 'outbox_event' AND INDEX_NAME = 'idx_status_id');
-        IF @cnt > 0 THEN
-          SET @s = CONCAT('ALTER TABLE `', db, '`.outbox_event DROP INDEX idx_status_id');
-          PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
-        END IF;
-        SET @cnt = (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = db AND TABLE_NAME = 'outbox_event' AND INDEX_NAME = 'idx_status_created');
-        IF @cnt > 0 THEN
-          SET @s = CONCAT('ALTER TABLE `', db, '`.outbox_event DROP INDEX idx_status_created');
-          PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
-        END IF;
+        SET @s = CONCAT('ALTER TABLE `', db, '`.outbox_event DROP INDEX idx_status_id');
+        PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
+      END IF;
+      SET @cnt = (SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = db AND TABLE_NAME = 'outbox_event' AND INDEX_NAME = 'idx_status_created');
+      IF @cnt > 0 THEN
+        SET @s = CONCAT('ALTER TABLE `', db, '`.outbox_event DROP INDEX idx_status_created');
+        PREPARE st FROM @s; EXECUTE st; DEALLOCATE PREPARE st;
       END IF;
     END IF;
   END LOOP;

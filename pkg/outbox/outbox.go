@@ -66,11 +66,11 @@ type Row struct {
 	Topic       string     `gorm:"column:topic;size:128"`
 	MsgKey      string     `gorm:"column:msg_key;size:128"`
 	Payload     []byte     `gorm:"column:payload;type:json"`
-	Status      int8       `gorm:"column:status"`
+	Status      int8       `gorm:"column:status;index:idx_claim,priority:1;index:idx_published,priority:1"`
 	RetryCount  int        `gorm:"column:retry_count"`
 	CreatedAt   time.Time  `gorm:"column:created_at"`
-	PublishedAt *time.Time `gorm:"column:published_at"`
-	NextRetryAt *time.Time `gorm:"column:next_retry_at;type:datetime(3)"`
+	PublishedAt *time.Time `gorm:"column:published_at;index:idx_published,priority:2"`
+	NextRetryAt *time.Time `gorm:"column:next_retry_at;type:datetime(3);index:idx_claim,priority:2"`
 	LockedUntil *time.Time `gorm:"column:locked_until;type:datetime(3)"`
 }
 
@@ -169,9 +169,10 @@ func (r *Relayer) defaults() {
 }
 
 // RelayOnce claims a batch, publishes outside the transaction and records the
-// result. Send failures are recorded on the row (retry_count / next_retry_at)
-// and are not returned as errors; DLQ forwarding failures are returned because
-// a permanently failed event must not be silently dropped.
+// result. Send failures and deferred DLQ forwarding failures are recorded on
+// the row (status / retry_count / next_retry_at) and are not returned as
+// errors so one bad event cannot block the batch; monitor alerts surface the
+// failed backlog. Only failures to persist state are returned.
 func (r *Relayer) RelayOnce(ctx context.Context) (int, error) {
 	if r == nil || r.DB == nil || r.Sender == nil || r.BatchSize <= 0 {
 		return 0, ErrNotConfigured
@@ -292,15 +293,15 @@ func (r *Relayer) recordSendFailure(ctx context.Context, row *Row, sendErr error
 		if r.DLQTopic != "" {
 			if dlqErr := r.sendWithTimeout(ctx, r.DLQTopic, row); dlqErr == nil {
 				updates["status"] = StatusDLQSent
+				updates["published_at"] = now
 				updates["next_retry_at"] = nil
 			} else {
 				r.logError("outbox DLQ forward failed", row.ID, dlqErr)
 				r.logWarn("outbox publish failed", row.ID, sendErr)
-				res := r.DB.WithContext(ctx).Model(&Row{}).Where("id = ?", row.ID).Updates(updates)
-				if res.Error != nil {
+				if res := r.DB.WithContext(ctx).Model(&Row{}).Where("id = ?", row.ID).Updates(updates); res.Error != nil {
 					return errors.Join(res.Error, dlqErr)
 				}
-				return dlqErr
+				return nil
 			}
 		}
 	}
@@ -329,7 +330,10 @@ func (r *Relayer) retryDLQ(ctx context.Context, row *Row) error {
 	}
 	return r.DB.WithContext(ctx).Model(&Row{}).
 		Where("id = ? AND status = ?", row.ID, StatusFailed).
-		Updates(map[string]any{"status": StatusDLQSent, "locked_until": nil, "next_retry_at": nil}).Error
+		Updates(map[string]any{
+			"status": StatusDLQSent, "published_at": now,
+			"locked_until": nil, "next_retry_at": nil,
+		}).Error
 }
 
 func (r *Relayer) logWarn(msg string, id uint64, err error) {
