@@ -21,7 +21,7 @@
 <!-- BEGIN:TEST_STRATEGY -->
 | Scope 作用域 | Level 级别 | Runner 运行器 | Args 参数 | Metadata 元数据 |
 | --- | --- | --- | --- | --- |
-| auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=13; tests=56; benchmarks=1 |
+| auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=13; tests=58; benchmarks=1 |
 | conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=12; tests=53; benchmarks=0 |
 | file | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/file/...` | dir=test/unit/file; files=1; tests=18; benchmarks=0 |
 | gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=29; tests=154; benchmarks=1 |
@@ -40,8 +40,8 @@
 | user | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/user/...` | dir=test/integration/user; files=2; tests=7; benchmarks=0 |
 | cross-service | e2e | go test | `-tags=e2e -count=1 -timeout=10m ./test/e2e/...` | dir=test/e2e; files=1; tests=1; benchmarks=0 |
 | cross-service | regression | go test | `-tags=regression -count=1 -timeout=10m ./test/regression/...` | dir=test/regression; files=1; tests=1; benchmarks=0 |
-| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=28; tests=269; benchmarks=0 |
-| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=13; tests=44; benchmarks=0 |
+| web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=28; tests=278; benchmarks=0 |
+| web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=13; tests=46; benchmarks=0 |
 <!-- END:TEST_STRATEGY -->
 
 ## 错误码覆盖
@@ -97,6 +97,10 @@
 - 修复：OOXML/OLE 保留原 MIME，新增 `PresignDownload` 与 `GET /files/{id}?download=1` 原名下载，前端统一走 `download.ts`。
 - 策略：20 个/次，文档/图/语音 100MiB、视频 500MiB，超限提示压缩；扩展 md/csv/rtf、AVIF/HEIC/TIFF 与主流视频格式；文件管理对齐微信（自动下载、只读打开、保存位置）。见单测与 E2E。
 - 文件类型/同源下载：`file_test.go` 18 例覆盖新增 10+ 类与伪装拒绝（60002），`TestGatewayFileDownloadProxy` 覆盖原名/响应头/错误路径；前端 `http`/`fileManager`/`richComponents`/`composerMedia` 单测与 `richMedia.spec.ts` 新 E2E 覆盖 10 类上传及 PDF/EXE 原名下载；真实后端 live 验证 11 类上传与下载字节/类型/原名一致。
+
+## M4 上传与设备去重（2026-12-19）
+
+- 上传“上传中”→发送、失败可重试；10 类原名下载；设备族去重、最多 5 条折叠；setup/migrate 跑 001~008。见 web 单测与 richMedia E2E。
 
 ## M2 压力测试与真实后端验证
 
