@@ -295,9 +295,11 @@ describe("MessageItem rich dispatch and upload bubble", () => {
         peerReadSeq: 0,
         message: localMessage({ id: 10, replyToId: 9, content: { text: "回复内容" } }),
         quotedMessage: quoted
-      }
+      },
+      global: { stubs: { Teleport: true } }
     });
     expect(wrapper.find('[data-testid="message-quote"]').text()).toContain("被引用的原话");
+    await wrapper.find('[data-testid="message-row"]').trigger("contextmenu", { clientX: 10, clientY: 10 });
     await wrapper.find('[data-testid="reply-message"]').trigger("click");
     expect(wrapper.emitted("reply")).toEqual([[10]]);
   });

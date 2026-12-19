@@ -749,21 +749,45 @@ select {
   color: #a0a0a0;
   min-height: 16px;
 }
-.message-meta .el-button {
-  font-size: 11px;
-  height: auto;
-  padding: 0 2px;
-  color: #8a8a8a;
-}
-.message-meta .el-button:hover {
-  color: var(--accent);
-}
 .message-failed {
   color: var(--danger);
   border: none;
   background: transparent;
   font-size: 11px;
   padding: 0;
+  cursor: pointer;
+}
+.message-context-menu {
+  position: fixed;
+  z-index: 3000;
+  min-width: 132px;
+  padding: 6px 0;
+  border: 1px solid #e3e3e3;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+.message-context-menu-item {
+  display: block;
+  width: 100%;
+  padding: 8px 18px;
+  border: none;
+  background: transparent;
+  color: #333;
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+.message-context-menu-item:hover {
+  background: #f5f5f5;
+}
+.message-context-menu-item.danger {
+  color: var(--danger);
+  border-top: 1px solid #efefef;
+}
+.message-context-menu-item.danger:hover {
+  background: #fff5f5;
 }
 .system-tip,
 .recalled-tip {

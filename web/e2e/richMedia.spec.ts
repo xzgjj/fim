@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
-import { loginAs, selectConversation, sendMessage } from "./helpers";
+import { loginAs, messageAction, selectConversation, sendMessage } from "./helpers";
 import { MockBackend } from "./mockBackend";
 
 async function installMediaStubs(context: BrowserContext): Promise<void> {
@@ -119,7 +119,7 @@ test("富媒体出口链路：图片、文件、语音与引用回复", async ({
     await sendMessage(alice, "原始消息");
     const row = alice.getByTestId("message-row").filter({ hasText: "原始消息" });
     await expect(row).toBeVisible();
-    await row.getByTestId("reply-message").click();
+    await messageAction(row, "reply-message");
     await expect(alice.getByTestId("composer-reply")).toContainText("原始消息");
     await sendMessage(alice, "引用回复内容");
     await expect(alice.getByTestId("message-quote")).toContainText("原始消息");

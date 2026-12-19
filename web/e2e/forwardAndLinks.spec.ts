@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { exactText, loginAs, sendMessage, selectConversation } from "./helpers";
+import { exactText, loginAs, messageAction, sendMessage, selectConversation } from "./helpers";
 import { MockBackend } from "./mockBackend";
 
 test("文本中的网址可点击且消息可单条转发到其他会话", async ({ browser }) => {
@@ -42,7 +42,8 @@ test("文本中的网址可点击且消息可单条转发到其他会话", async
   await expect(page.getByTestId("chat-header-title")).toHaveText("Bob");
   const sourceRow = page.locator('[data-testid="message-row"]').filter({ hasText: "https://example.com/docs?a=1" }).last();
   await expect(sourceRow).toBeVisible();
-  await sourceRow.getByTestId("forward-message").click();
+  await expect(sourceRow.getByTestId("forward-message")).toHaveCount(0);
+  await messageAction(sourceRow, "forward-message");
   const dialog = page.getByTestId("forward-dialog");
   await expect(dialog).toBeVisible();
   await dialog.getByPlaceholder("搜索会话").fill("转发目标");
@@ -68,11 +69,47 @@ test("文本中的网址可点击且消息可单条转发到其他会话", async
   await bobItemAgain.click();
   await expect(page.getByTestId("chat-header-title")).toHaveText("Bob");
   const rowAgain = page.locator('[data-testid="message-row"]').filter({ hasText: "https://example.com/docs?a=1" }).last();
-  await rowAgain.getByTestId("forward-message").click();
+  await messageAction(rowAgain, "forward-message");
   const dialogAgain = page.getByTestId("forward-dialog");
   await dialogAgain.getByPlaceholder("搜索会话").fill("不存在的会话");
   await expect(dialogAgain).toContainText("没有匹配的会话");
   await expect(dialogAgain.getByTestId("forward-confirm")).toBeDisabled();
+  await context.close();
+});
+
+test("消息操作通过右键菜单展示，不再常驻消息下方", async ({ browser }) => {
+  const backend = new MockBackend();
+  const context = await browser.newContext();
+  await backend.install(context);
+  const page = await context.newPage();
+  await loginAs(page, "alice");
+  await selectConversation(page, "Bob");
+  await sendMessage(page, "右键菜单验证");
+  const row = page.locator('[data-testid="message-row"]').filter({ hasText: "右键菜单验证" }).last();
+  await expect(row).toBeVisible();
+
+  await expect(row.getByTestId("reply-message")).toHaveCount(0);
+  await expect(row.getByTestId("favorite-message")).toHaveCount(0);
+  await expect(row.getByTestId("forward-message")).toHaveCount(0);
+  await expect(row.getByTestId("recall-message")).toHaveCount(0);
+  const menu = page.getByTestId("message-context-menu");
+  await expect(menu).toHaveCount(0);
+
+  await row.click({ button: "right" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem")).toHaveText(["回复", "转发", "收藏", "撤回"]);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+
+  await row.click({ button: "right" });
+  await expect(menu).toBeVisible();
+  await page.getByTestId("chat-header-title").click();
+  await expect(menu).toHaveCount(0);
+
+  await row.click({ button: "right" });
+  await menu.getByTestId("reply-message").click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByTestId("composer-reply")).toBeVisible();
   await context.close();
 });
 
@@ -85,7 +122,7 @@ test("mock 转发接口拒绝已撤回消息和未加入的目标会话", async 
   await selectConversation(page, "Bob");
   await sendMessage(page, "待撤回消息");
   const row = page.locator('[data-testid="message-row"]').filter({ hasText: "待撤回消息" }).last();
-  await row.getByTestId("recall-message").click();
+  await messageAction(row, "recall-message");
   await expect(page.getByTestId("message-recalled").last()).toBeVisible();
 
   const recalledId = backend.allMessages(100).at(-1)?.id ?? 0;

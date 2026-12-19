@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { ElButton } from "element-plus";
-import { computed } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 import BaseIcon from "@/components/BaseIcon.vue";
 import MessageCallRecord from "@/components/chat/MessageCallRecord.vue";
@@ -134,6 +133,77 @@ const canForward = computed(
     props.message.msgType <= MSG_TYPE_VIDEO
 );
 const textSegments = computed(() => linkifyText(text.value));
+const hasActions = computed(() => canReply.value || canFavorite.value || canForward.value || canRecall.value);
+
+const menuOpen = ref(false);
+const menuX = ref(0);
+const menuY = ref(0);
+const menuRef = ref<HTMLElement | null>(null);
+
+function closeMenu(): void {
+  menuOpen.value = false;
+}
+
+function onContextMenu(event: MouseEvent): void {
+  event.preventDefault();
+  if (!hasActions.value) return;
+  const width = 148;
+  const height = 184;
+  menuX.value = Math.max(8, Math.min(event.clientX, window.innerWidth - width - 8));
+  menuY.value = Math.max(8, Math.min(event.clientY, window.innerHeight - height - 8));
+  menuOpen.value = true;
+}
+
+function onDocumentPointerDown(event: PointerEvent): void {
+  const target = event.target;
+  if (target instanceof Node && menuRef.value?.contains(target)) return;
+  closeMenu();
+}
+
+function onDocumentKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") closeMenu();
+}
+
+function removeMenuListeners(): void {
+  document.removeEventListener("pointerdown", onDocumentPointerDown, true);
+  document.removeEventListener("keydown", onDocumentKeydown);
+  window.removeEventListener("resize", closeMenu);
+  window.removeEventListener("scroll", closeMenu, true);
+}
+
+watch(menuOpen, (open) => {
+  removeMenuListeners();
+  if (!open) return;
+  document.addEventListener("pointerdown", onDocumentPointerDown, true);
+  document.addEventListener("keydown", onDocumentKeydown);
+  window.addEventListener("resize", closeMenu);
+  window.addEventListener("scroll", closeMenu, true);
+});
+
+onBeforeUnmount(() => {
+  removeMenuListeners();
+  menuOpen.value = false;
+});
+
+function emitReply(): void {
+  closeMenu();
+  emit("reply", props.message.id);
+}
+
+function emitForward(): void {
+  closeMenu();
+  emit("forward", props.message.id);
+}
+
+function emitFavorite(): void {
+  closeMenu();
+  emit("favorite", props.message.id);
+}
+
+function emitRecall(): void {
+  closeMenu();
+  emit("recall", props.message.id);
+}
 </script>
 
 <template>
@@ -146,7 +216,7 @@ const textSegments = computed(() => linkifyText(text.value));
   <div v-else-if="isRecallTip" class="message-row" data-testid="message-recall-tip">
     <div class="system-tip">{{ recallTipText }}</div>
   </div>
-  <div v-else :class="['message-row', { self: isSelf }]" data-testid="message-row">
+  <div v-else :class="['message-row', { self: isSelf }]" data-testid="message-row" @contextmenu="onContextMenu">
     <UserAvatar
       class="message-avatar"
       :user-id="avatarUser.userId"
@@ -212,18 +282,6 @@ const textSegments = computed(() => linkifyText(text.value));
         <span v-if="message.uploading" data-testid="message-uploading">上传中…</span>
         <span v-else-if="message.sending" data-testid="message-sending">发送中…</span>
         <span v-else-if="read" data-testid="message-read">已读</span>
-        <ElButton v-if="canReply" link size="small" data-testid="reply-message" @click="emit('reply', message.id)">
-          回复
-        </ElButton>
-        <ElButton v-if="canFavorite" link size="small" data-testid="favorite-message" @click="emit('favorite', message.id)">
-          收藏
-        </ElButton>
-        <ElButton v-if="canForward" link size="small" data-testid="forward-message" @click="emit('forward', message.id)">
-          转发
-        </ElButton>
-        <ElButton v-if="canRecall" link size="small" data-testid="recall-message" @click="emit('recall', message.id)">
-          撤回
-        </ElButton>
         <button
           v-if="message.failed"
           class="message-failed"
@@ -234,5 +292,36 @@ const textSegments = computed(() => linkifyText(text.value));
         </button>
       </div>
     </div>
+    <Teleport to="body">
+      <div
+        v-if="menuOpen"
+        ref="menuRef"
+        class="message-context-menu"
+        role="menu"
+        data-testid="message-context-menu"
+        :style="{ left: `${menuX}px`, top: `${menuY}px` }"
+        @contextmenu.prevent
+      >
+        <button v-if="canReply" type="button" role="menuitem" class="message-context-menu-item" data-testid="reply-message" @click="emitReply">
+          回复
+        </button>
+        <button v-if="canForward" type="button" role="menuitem" class="message-context-menu-item" data-testid="forward-message" @click="emitForward">
+          转发
+        </button>
+        <button v-if="canFavorite" type="button" role="menuitem" class="message-context-menu-item" data-testid="favorite-message" @click="emitFavorite">
+          收藏
+        </button>
+        <button
+          v-if="canRecall"
+          type="button"
+          role="menuitem"
+          class="message-context-menu-item danger"
+          data-testid="recall-message"
+          @click="emitRecall"
+        >
+          撤回
+        </button>
+      </div>
+    </Teleport>
   </div>
 </template>

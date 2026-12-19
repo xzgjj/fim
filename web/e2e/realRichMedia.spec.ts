@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext } from "@playwright/test";
 
-import { loginAs, selectConversation, sendMessage } from "./helpers";
+import { loginAs, messageAction, selectConversation, sendMessage } from "./helpers";
 
 /**
  * Real-backend rich media + call E2E. Gated by FIM_E2E_REAL=1; requires the full
@@ -198,7 +198,7 @@ test.describe("real backend rich media and calls", () => {
       await sendMessage(pageA, "真实原始消息");
       const row = pageA.getByTestId("message-row").filter({ hasText: "真实原始消息" });
       await expect(row).toBeVisible();
-      await row.getByTestId("reply-message").click();
+      await messageAction(row, "reply-message");
       await sendMessage(pageA, "真实引用回复");
       const replyRow = pageB.getByTestId("message-row").filter({ hasText: "真实引用回复" });
       await expect(replyRow).toBeVisible({ timeout: 15_000 });

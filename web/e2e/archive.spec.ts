@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { loginAs, selectConversation, sendMessage } from "./helpers";
+import { loginAs, messageAction, selectConversation, sendMessage } from "./helpers";
 import { MockBackend } from "./mockBackend";
 
 test("聊天文件与收藏：占满主区域、文件按类型筛选、收藏可取消", async ({ browser }) => {
@@ -44,7 +44,7 @@ test("聊天文件与收藏：占满主区域、文件按类型筛选、收藏�
     await expect(page.getByTestId("chat-view")).toBeVisible();
     await selectConversation(page, "Bob");
     const textRow = page.getByTestId("message-row").filter({ hasText: "记得收藏这条" });
-    await textRow.getByTestId("favorite-message").click();
+    await messageAction(textRow, "favorite-message");
     await page.getByTestId("nav-favorites").click();
     await expect(page.getByTestId("favorites-view")).toBeVisible();
     await expect(page.getByTestId("favorites-view")).not.toContainText("原消息撤回后仍保留快照");
