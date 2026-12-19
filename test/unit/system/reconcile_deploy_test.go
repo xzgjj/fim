@@ -41,4 +41,12 @@ func TestReconcileDeployTimerAndSchedule(t *testing.T) {
 			t.Fatalf("setup.sh missing %q", needle)
 		}
 	}
+	start := repoText(t, "deploy/wsl/start.sh")
+	if !strings.Contains(start, `[[ "${ONLY}" == "fim-reconcile" ]]`) || !strings.Contains(start, "systemctl start fim-reconcile.timer") {
+		t.Fatal("start.sh must start fim-reconcile.timer for --only fim-reconcile")
+	}
+	stop := repoText(t, "deploy/wsl/stop.sh")
+	if !strings.Contains(stop, "systemctl stop fim-reconcile.timer") {
+		t.Fatal("stop.sh must stop fim-reconcile.timer")
+	}
 }

@@ -27,6 +27,10 @@ fi
 
 if [[ -n "${ONLY}" ]]; then
   log "starting ${ONLY}"
+  if [[ "${ONLY}" == "fim-reconcile" ]]; then
+    systemctl start fim-reconcile.timer
+    exit 0
+  fi
   systemctl start "${ONLY}.service"
   exit 0
 fi
