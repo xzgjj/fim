@@ -105,6 +105,16 @@ function isActive(name: string): boolean {
       </RouterLink>
     </nav>
     <div class="rail-bottom">
+      <RouterLink
+        to="/announcements"
+        class="rail-item"
+        :class="{ active: isActive('announcements') }"
+        :title="$t('系统公告')"
+        :aria-label="$t('系统公告')"
+        data-testid="nav-announcements"
+      >
+        <BaseIcon name="chat" :size="22" />
+      </RouterLink>
       <button
         type="button"
         class="rail-item"

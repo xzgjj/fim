@@ -37,9 +37,12 @@ export function resetHttpHooks(): void {
   };
 }
 
-function attachHeaders(config: InternalAxiosRequestConfig): void {
-  const token = hooks.getAccessToken();
-  if (token) config.headers.set("Authorization", `Bearer ${token}`);
+function attachHeaders(config: InternalAxiosRequestConfig, forceAuth = false): void {
+  const existingAuth = typeof config.headers.get === "function" ? config.headers.get("Authorization") : undefined;
+  if (forceAuth || !existingAuth) {
+    const token = hooks.getAccessToken();
+    if (token) config.headers.set("Authorization", `Bearer ${token}`);
+  }
   const deviceId = hooks.getDeviceId();
   if (deviceId) config.headers.set("X-Device-Id", deviceId);
 }
@@ -51,7 +54,7 @@ async function handleBusinessError(config: RetryableConfig, envelope: ApiEnvelop
     config.__retried = true;
     const refreshed = await hooks.refresh();
     if (refreshed) {
-      attachHeaders(config);
+      attachHeaders(config, true);
       return client.request(config);
     }
     hooks.onSessionExpired();

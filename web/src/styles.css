@@ -2525,3 +2525,11 @@ select {
     display: none;
   }
 }
+/* spec5-2/5-3 管理后台通用样式 */
+.admin-table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; }
+.admin-table th, .admin-table td { padding: 8px 10px; border-bottom: 1px solid #e5e7eb; text-align: left; font-size: 13px; vertical-align: top; }
+.admin-toolbar, .admin-pager, .admin-form { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
+.admin-form { flex-direction: column; align-items: stretch; max-width: 480px; background: #fff; padding: 16px; border-radius: 8px; }
+.admin-toolbar input, .admin-toolbar select, .admin-form input, .admin-form textarea { padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 6px; }
+.admin-table button, .admin-toolbar button, .admin-pager button, .admin-form button { padding: 5px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; }
+.admin-error { color: #dc2626; font-size: 13px; }
