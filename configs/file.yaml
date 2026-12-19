@@ -69,7 +69,11 @@ File:
     - text/plain
     - text/markdown
     - text/csv
+    - text/html
     - application/rtf
+    - application/vnd.microsoft.portable-executable
+    - application/vnd.rar
+    - application/x-7z-compressed
     - application/zip
     - application/msword
     - application/vnd.ms-excel
@@ -114,6 +118,10 @@ File:
     - md
     - csv
     - rtf
+    - html
+    - exe
+    - rar
+    - 7z
     - zip
     - doc
     - xls

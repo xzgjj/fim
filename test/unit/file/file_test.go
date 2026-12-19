@@ -273,10 +273,21 @@ func testOptions(store model.Store, objectStore oss.Store, conv logic.Conversati
 			MimeWhitelist: []string{
 				"image/png", "image/jpeg", "image/avif", "image/heic", "image/heif",
 				"text/plain", "text/markdown", "application/rtf", "application/zip",
+				"text/html", "application/pdf",
+				"application/msword", "application/vnd.ms-excel", "application/vnd.ms-powerpoint",
+				"application/x-ole-storage",
 				"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+				"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+				"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+				"application/vnd.microsoft.portable-executable", "application/vnd.rar", "application/x-7z-compressed",
+				"audio/mpeg", "audio/wav", "audio/ogg", "audio/opus", "audio/aac",
 				"audio/webm", "video/webm", "video/mp4", "video/x-matroska", "audio/mp4",
 			},
-			ExtWhitelist:    []string{"png", "jpg", "avif", "heic", "heif", "txt", "md", "rtf", "zip", "docx", "webm", "mp4", "mkv", "m4a"},
+			ExtWhitelist: []string{
+				"png", "jpg", "avif", "heic", "heif", "txt", "md", "rtf", "zip", "html",
+				"pdf", "doc", "xls", "ppt", "docx", "xlsx", "pptx", "exe", "rar", "7z",
+				"mp3", "wav", "ogg", "opus", "aac", "webm", "mp4", "mkv", "m4a",
+			},
 			Producer:        "file",
 			CleanupInterval: time.Hour, CleanupBatch: 10,
 		},
@@ -455,7 +466,7 @@ func TestValidateUploadMeta(t *testing.T) {
 		meta *filepb.UploadMeta
 		code errno.Code
 	}{
-		{&filepb.UploadMeta{Filename: "a.exe", DeclaredMime: "application/octet-stream", Category: 1}, errno.FileTypeNotAllowed},
+		{&filepb.UploadMeta{Filename: "a.bin", DeclaredMime: "application/octet-stream", Category: 1}, errno.FileTypeNotAllowed},
 		{&filepb.UploadMeta{Filename: "a.png", DeclaredMime: "text/plain", Category: 1}, errno.FileTypeNotAllowed},
 		{&filepb.UploadMeta{Filename: "a.txt", DeclaredMime: "", Category: 2}, 0},
 		{&filepb.UploadMeta{Filename: "a.png", DeclaredMime: "image/png", Category: 9}, errno.InvalidParam},
@@ -515,6 +526,110 @@ func TestValidateContentAndHelpers(t *testing.T) {
 	needEq(t, mime, "image/heic", "heic mime")
 }
 
+func TestValidateUploadMetaAcceptsExtendedTypes(t *testing.T) {
+	cfg := testOptions(nil, nil, nil).Config
+	cases := []struct{ name, mime string }{
+		{"说明.md", ""},
+		{"手册.html", "text/html"},
+		{"安装包.exe", "application/x-msdownload"},
+		{"资源.rar", "application/x-rar-compressed"},
+		{"归档.7z", "application/octet-stream"},
+		{"语音.mp3", "audio/mpeg"},
+		{"录音.wav", "audio/x-wav"},
+	}
+	for _, tc := range cases {
+		meta := &filepb.UploadMeta{Filename: tc.name, DeclaredMime: tc.mime, Category: 2}
+		needNoErr(t, logic.ValidateUploadMeta(meta, cfg), tc.name)
+	}
+}
+
+func TestValidateContentExtendedTypes(t *testing.T) {
+	cfg := testOptions(nil, nil, nil).Config
+	ole := []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0, 0, 0}
+	zipHead := []byte{'P', 'K', 0x03, 0x04, 1, 2, 3, 4}
+	docxMime := "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+	xlsxMime := "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	pptxMime := "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	cases := []struct {
+		name     string
+		filename string
+		declared string
+		head     []byte
+		category int8
+		want     string
+	}{
+		{"markdown", "说明.md", "", []byte("# 标题\n正文"), 2, "text/markdown"},
+		{"markdown-text-plain", "readme.md", "text/plain", []byte("# hello"), 2, "text/markdown"},
+		{"pdf", "report.pdf", "application/pdf", []byte("%PDF-1.7\nbody"), 2, "application/pdf"},
+		{"html-tag", "index.html", "text/html", []byte("<!DOCTYPE html><html></html>"), 2, "text/html"},
+		{"html-plain", "index.html", "text/plain", []byte("hello world"), 2, "text/html"},
+		{"doc", "legacy.doc", "application/msword", ole, 2, "application/msword"},
+		{"xls", "legacy.xls", "application/vnd.ms-excel", ole, 2, "application/vnd.ms-excel"},
+		{"ppt", "legacy.ppt", "application/vnd.ms-powerpoint", ole, 2, "application/vnd.ms-powerpoint"},
+		{"docx", "报告.docx", docxMime, zipHead, 2, docxMime},
+		{"xlsx", "报表.xlsx", xlsxMime, zipHead, 2, xlsxMime},
+		{"pptx", "演示.pptx", pptxMime, zipHead, 2, pptxMime},
+		{"exe", "setup.exe", "application/x-msdownload", []byte("MZ\x90\x00payload"), 2, "application/vnd.microsoft.portable-executable"},
+		{"rar", "archive.rar", "application/x-rar-compressed", []byte("Rar!\x1a\x07\x00payload"), 2, "application/vnd.rar"},
+		{"7z", "archive.7z", "", []byte{'7', 'z', 0xBC, 0xAF, 0x27, 0x1C, 0}, 2, "application/x-7z-compressed"},
+		{"mp3", "song.mp3", "audio/mpeg", append([]byte("ID3"), 1, 2, 3), 2, "audio/mpeg"},
+		{"wav", "voice.wav", "audio/x-wav", []byte("RIFF1234WAVEdata"), 2, "audio/wav"},
+	}
+	for _, tc := range cases {
+		name, mime, err := logic.ValidateContent(tc.head, tc.filename, tc.declared, tc.category, cfg)
+		needNoErr(t, err, tc.name)
+		needEq(t, name, tc.filename, tc.name+" name")
+		needEq(t, mime, tc.want, tc.name+" mime")
+	}
+}
+
+func TestValidateContentRejectsUnsupportedAndSpoofedTypes(t *testing.T) {
+	cfg := testOptions(nil, nil, nil).Config
+	cases := []struct {
+		name     string
+		filename string
+		declared string
+		head     []byte
+	}{
+		{"unsupported-bin", "a.bin", "application/octet-stream", []byte("MZpayload")},
+		{"spoofed-pdf", "fake.pdf", "application/pdf", []byte("MZ\x90\x00payload")},
+		{"spoofed-exe", "fake.exe", "application/x-msdownload", []byte("plain text")},
+		{"spoofed-audio", "fake.mp3", "audio/mpeg", []byte("plain text")},
+	}
+	for _, tc := range cases {
+		_, _, err := logic.ValidateContent(tc.head, tc.filename, tc.declared, 2, cfg)
+		needCode(t, err, errno.FileTypeNotAllowed, tc.name)
+	}
+}
+
+func TestUploadAcceptsExtendedFileTypes(t *testing.T) {
+	cases := []struct {
+		filename string
+		declared string
+		data     []byte
+		wantMime string
+	}{
+		{"说明.md", "", []byte("# 标题\n正文"), "text/markdown"},
+		{"报告.pdf", "application/pdf", []byte("%PDF-1.7\nbody"), "application/pdf"},
+		{"音频.mp3", "audio/mpeg", append([]byte("ID3"), 1, 2, 3), "audio/mpeg"},
+		{"录音.wav", "audio/wav", []byte("RIFF1234WAVEdata"), "audio/wav"},
+		{"工具.exe", "application/octet-stream", []byte("MZ\x90\x00payload"), "application/vnd.microsoft.portable-executable"},
+		{"资源.rar", "application/octet-stream", []byte("Rar!\x1a\x07\x00payload"), "application/vnd.rar"},
+		{"归档.7z", "application/octet-stream", []byte{'7', 'z', 0xBC, 0xAF, 0x27, 0x1C, 0}, "application/x-7z-compressed"},
+		{"页面.html", "text/html", []byte("<!DOCTYPE html><html></html>"), "text/html"},
+	}
+	for _, tc := range cases {
+		store, object := newStore(), newOSS()
+		svc := newService(t, store, object, &fakeConv{})
+		meta := &filepb.UploadMeta{Filename: tc.filename, DeclaredMime: tc.declared, Category: 2, UploaderID: 7}
+		stream := runUpload(t, svc, meta, tc.data)
+		needEq(t, uploadCode(t, stream), errno.Code(0), tc.filename+" code")
+		needEq(t, stream.resp.Name, tc.filename, tc.filename+" name")
+		needEq(t, stream.resp.Mime, tc.wantMime, tc.filename+" mime")
+		needEq(t, len(store.rows), 1, tc.filename+" row")
+	}
+}
+
 func TestSniffMime(t *testing.T) {
 	cases := []struct {
 		head []byte
@@ -527,6 +642,9 @@ func TestSniffMime(t *testing.T) {
 		{[]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'q', 't', ' ', ' ', 0}, "video/quicktime"},
 		{[]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'}, "video/mp4"},
 		{[]byte("RIFF1234WAVE"), "audio/wav"},
+		{[]byte("MZ\x90\x00payload"), "application/vnd.microsoft.portable-executable"},
+		{[]byte("Rar!\x1a\x07\x00payload"), "application/vnd.rar"},
+		{[]byte{'7', 'z', 0xBC, 0xAF, 0x27, 0x1C, 0}, "application/x-7z-compressed"},
 		{[]byte{0xFF, 0xF1, 0}, "audio/aac"},
 		{[]byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0}, "application/x-ole-storage"},
 		{[]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'a', 'v', 'i', 'f'}, "image/avif"},

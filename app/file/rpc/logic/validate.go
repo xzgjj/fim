@@ -56,6 +56,10 @@ var extMimeRules = map[string][]string{
 	"md":   {"text/markdown", "text/plain"},
 	"csv":  {"text/csv", "text/plain"},
 	"rtf":  {"application/rtf", "text/plain"},
+	"html": {"text/html", "text/plain"},
+	"exe":  {"application/vnd.microsoft.portable-executable"},
+	"rar":  {"application/vnd.rar"},
+	"7z":   {"application/x-7z-compressed"},
 	"zip":  {"application/zip"},
 	"doc":  {"application/msword", "application/x-ole-storage"},
 	"xls":  {"application/vnd.ms-excel", "application/x-ole-storage"},
@@ -87,6 +91,10 @@ var mimeAliases = map[string]string{
 	"video/x-ms-asf":               "video/x-ms-wmv",
 	"video/ms-wmv":                 "video/x-ms-wmv",
 	"application/x-zip-compressed": "application/zip",
+	"application/x-msdownload":     "application/vnd.microsoft.portable-executable",
+	"application/x-dosexec":        "application/vnd.microsoft.portable-executable",
+	"application/x-rar-compressed": "application/vnd.rar",
+	"application/x-rar":            "application/vnd.rar",
 	"text/x-markdown":              "text/markdown",
 	"application/csv":              "text/csv",
 	"text/rtf":                     "application/rtf",
@@ -188,6 +196,9 @@ func sniffMagic(head []byte) string {
 	if detected := sniffFTyp(head); detected != "" {
 		return detected
 	}
+	if detected := sniffBinaryMagic(head); detected != "" {
+		return detected
+	}
 	if detected := sniffVideoMagic(head); detected != "" {
 		return detected
 	}
@@ -202,6 +213,19 @@ func sniffMagic(head []byte) string {
 		return "application/x-ole-storage"
 	}
 	return ""
+}
+
+func sniffBinaryMagic(head []byte) string {
+	switch {
+	case len(head) >= 2 && head[0] == 'M' && head[1] == 'Z':
+		return "application/vnd.microsoft.portable-executable"
+	case bytes.HasPrefix(head, []byte("Rar!\x1a\x07")):
+		return "application/vnd.rar"
+	case bytes.HasPrefix(head, []byte{'7', 'z', 0xBC, 0xAF, 0x27, 0x1C}):
+		return "application/x-7z-compressed"
+	default:
+		return ""
+	}
 }
 
 func sniffVideoMagic(head []byte) string {
@@ -324,8 +348,10 @@ func resolveDeclaredMime(raw, ext string) string {
 			return rules[0]
 		}
 	}
-	if declared == "text/plain" && ext == "rtf" {
-		return "application/rtf"
+	// Browsers often report text/plain for Markdown, HTML, CSV and RTF; prefer
+	// the extension's canonical type only when text/plain is valid for it.
+	if declared == "text/plain" && mimeMatchesExt("text/plain", ext) {
+		return extMimeRules[ext][0]
 	}
 	return declared
 }
@@ -387,7 +413,8 @@ func compatibleMime(sniffed, declared string) bool {
 	if sniffed != "text/plain" {
 		return false
 	}
-	return declared == "text/markdown" || declared == "text/csv" || declared == "application/rtf"
+	return declared == "text/markdown" || declared == "text/csv" ||
+		declared == "application/rtf" || declared == "text/html"
 }
 
 // compatibleSharedContainer accepts formats that share a container signature
@@ -417,8 +444,9 @@ func categoryAllows(category int8, finalMime, declared, ext string) bool {
 	case 1, 5:
 		return strings.HasPrefix(finalMime, "image/") && strings.HasPrefix(declared, "image/")
 	case 2:
+		// File messages accept documents, archives, executables and audio files;
+		// only images/videos keep their dedicated media categories.
 		return !strings.HasPrefix(finalMime, "image/") &&
-			!strings.HasPrefix(finalMime, "audio/") &&
 			!strings.HasPrefix(finalMime, "video/")
 	case 3:
 		audioSniff := strings.HasPrefix(finalMime, "audio/") ||
