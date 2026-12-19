@@ -35,3 +35,28 @@ CREATE TABLE IF NOT EXISTS message_archive (
   KEY idx_archive_file_ref (file_ref_id),
   KEY idx_archive_poster_ref (poster_ref_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- 兼容早期已按非唯一索引建立归档表的环境，幂等收敛到唯一键。
+SET @has_archive_uk := (
+  SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE() AND table_name = 'message_archive'
+    AND index_name = 'uk_archive_conv_seq'
+);
+SET @sql := IF(@has_archive_uk = 0,
+  'ALTER TABLE message_archive ADD UNIQUE KEY uk_archive_conv_seq (conversation_id, seq)',
+  'DO 0');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @has_archive_old_idx := (
+  SELECT COUNT(*) FROM information_schema.statistics
+  WHERE table_schema = DATABASE() AND table_name = 'message_archive'
+    AND index_name = 'idx_archive_conv_seq'
+);
+SET @sql := IF(@has_archive_old_idx > 0,
+  'ALTER TABLE message_archive DROP KEY idx_archive_conv_seq',
+  'DO 0');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
