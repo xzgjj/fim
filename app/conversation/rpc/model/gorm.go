@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"fim/pkg/dbtx"
 	"fim/pkg/outbox"
 )
 
@@ -40,8 +41,10 @@ var ErrDuplicate = errors.New("conversation: duplicate key")
 
 // Transaction runs fn against a transaction-bound store.
 func (s *GormStore) Transaction(ctx context.Context, fn func(tx Store) error) error {
-	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(&GormStore{db: tx})
+	return translate(dbtx.Retry(ctx, dbtx.DefaultAttempts, func() error {
+		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return fn(&GormStore{db: tx})
+		})
 	}))
 }
 

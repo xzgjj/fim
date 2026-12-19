@@ -10,6 +10,7 @@ import (
 	mysqldriver "github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 
+	"fim/pkg/dbtx"
 	"fim/pkg/outbox"
 )
 
@@ -173,8 +174,10 @@ func NewGormStore(db *gorm.DB) *GormStore { return &GormStore{db: db} }
 
 // Transaction runs fn inside one database transaction.
 func (s *GormStore) Transaction(ctx context.Context, fn func(tx Store) error) error {
-	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(&GormStore{db: tx})
+	return translate(dbtx.Retry(ctx, dbtx.DefaultAttempts, func() error {
+		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return fn(&GormStore{db: tx})
+		})
 	}))
 }
 

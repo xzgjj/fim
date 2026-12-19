@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"fim/pkg/dbtx"
 	"fim/pkg/outbox"
 )
 
@@ -80,27 +81,29 @@ func (s *GormStore) AccountByUserID(ctx context.Context, userID uint64) (*Accoun
 // It first locks the active sessions of the same user+device, so a second
 // login on one device is rejected with ErrSessionActive even when concurrent.
 func (s *GormStore) CreateSessionWithEvent(ctx context.Context, sess *Session, ev outbox.Event) error {
-	return translate(s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var active []Session
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Select("id").
-			Where("user_id = ? AND device_id = ? AND status = ? AND expires_at > ?",
-				sess.UserID, sess.DeviceID, SessionStatusActive, sess.CreatedAt).
-			Limit(1).
-			Find(&active).Error
-		if err != nil {
-			return err
-		}
-		if len(active) > 0 {
-			return ErrSessionActive
-		}
-		if err := tx.Create(sess).Error; err != nil {
-			if IsActiveDeviceConflict(err) {
+	return translate(dbtx.Retry(ctx, dbtx.DefaultAttempts, func() error {
+		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var active []Session
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Select("id").
+				Where("user_id = ? AND device_id = ? AND status = ? AND expires_at > ?",
+					sess.UserID, sess.DeviceID, SessionStatusActive, sess.CreatedAt).
+				Limit(1).
+				Find(&active).Error
+			if err != nil {
+				return err
+			}
+			if len(active) > 0 {
 				return ErrSessionActive
 			}
-			return err
-		}
-		return outbox.Enqueue(tx, ev)
+			if err := tx.Create(sess).Error; err != nil {
+				if IsActiveDeviceConflict(err) {
+					return ErrSessionActive
+				}
+				return err
+			}
+			return outbox.Enqueue(tx, ev)
+		})
 	}))
 }
 

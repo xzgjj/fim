@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -191,6 +192,38 @@ func TestGormSocialFriendsPairAndBlockFlag(t *testing.T) {
 	socialFail(t, store.DeleteFriendPair(ctx, 1, 2), "delete friend pair")
 	mustFriend(t, store, 1, 2, false)
 	mustFriend(t, store, 2, 1, false)
+}
+
+func TestGormSocialConcurrentOppositeFriendPair(t *testing.T) {
+	db := openSocialTestDB(t)
+	store := model.NewGormSocialStore(db)
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Second)
+	errCh := make(chan error, 40)
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		for _, pair := range [][2]uint64{{1, 2}, {2, 1}} {
+			wg.Add(1)
+			go func(a, b uint64) {
+				defer wg.Done()
+				if err := store.InsertFriendPair(ctx, a, b, now); err != nil {
+					errCh <- err
+				}
+			}(pair[0], pair[1])
+		}
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent InsertFriendPair: %v", err)
+	}
+	mustFriend(t, store, 1, 2, true)
+	mustFriend(t, store, 2, 1, true)
+	var n int64
+	socialFail(t, db.Model(&model.UserFriend{}).Where("(user_id = 1 AND friend_id = 2) OR (user_id = 2 AND friend_id = 1)").Count(&n).Error, "count friend rows")
+	if n != 2 {
+		t.Fatalf("friend rows=%d want 2", n)
+	}
 }
 
 func TestGormSocialSearchFilters(t *testing.T) {

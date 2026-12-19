@@ -19,19 +19,21 @@ import (
 )
 
 type memStore struct {
-	groups  map[uint64]*model.GroupInfo
-	members map[string]*model.GroupMember
-	joins   map[uint64]*model.GroupJoinRequest
-	notices map[uint64]*model.GroupNotice
-	events  []outbox.Event
-	failOp  string
-	failErr error
+	groups   map[uint64]*model.GroupInfo
+	members  map[string]*model.GroupMember
+	joins    map[uint64]*model.GroupJoinRequest
+	notices  map[uint64]*model.GroupNotice
+	events   []outbox.Event
+	failOp   string
+	failErr  error
+	skipLock map[string]bool
 }
 
 func newMemStore() *memStore {
 	return &memStore{
 		groups: map[uint64]*model.GroupInfo{}, members: map[string]*model.GroupMember{},
 		joins: map[uint64]*model.GroupJoinRequest{}, notices: map[uint64]*model.GroupNotice{},
+		skipLock: map[string]bool{},
 	}
 }
 
@@ -61,6 +63,9 @@ func (s *memStore) clone() *memStore {
 	}
 	c.events = append([]outbox.Event(nil), s.events...)
 	c.failOp, c.failErr = s.failOp, s.failErr
+	for k, v := range s.skipLock {
+		c.skipLock[k] = v
+	}
 	return c
 }
 
@@ -257,6 +262,11 @@ func (s *memStore) GetMember(_ context.Context, gid, uid uint64) (*model.GroupMe
 }
 
 func (s *memStore) LockMember(ctx context.Context, gid, uid uint64) (*model.GroupMember, error) {
+	key := mkey(gid, uid)
+	if s.skipLock[key] {
+		delete(s.skipLock, key)
+		return nil, model.ErrNotFound
+	}
 	return s.GetMember(ctx, gid, uid)
 }
 

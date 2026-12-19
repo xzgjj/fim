@@ -150,41 +150,51 @@ func (s *Service) pinInTx(ctx context.Context, tx model.Store, convID, uid uint6
 }
 
 // DeleteConversation hides a single chat for the caller only (spec2-1 1.6).
+// Group conversations validate membership in the DB first, then call the group
+// service outside any transaction so no row lock is held across RPC.
 func (s *Service) DeleteConversation(ctx context.Context, req *pb.DeleteConversationReq) (*pb.DeleteConversationResp, error) {
 	if req == nil || req.UserID <= 0 || req.ConversationID <= 0 {
 		return nil, errno.New(errno.InvalidParam, "删除参数无效")
 	}
 	convID, uid := uint64(req.ConversationID), uint64(req.UserID)
+	var groupConv *model.Conversation
 	err := s.o.Store.Transaction(ctx, func(tx model.Store) error {
-		return s.deleteInTx(ctx, tx, convID, uid)
+		conv, err := tx.LockConversation(ctx, convID)
+		if err != nil {
+			return s.storeErr("lock conversation", err, errno.ConversationNotFound)
+		}
+		if err := checkMember(ctx, tx, convID, uid); err != nil {
+			return s.storeErr("check member", err, 0)
+		}
+		if conv.Type == model.TypeGroup {
+			groupConv = conv
+			return nil
+		}
+		return s.deleteSingleInTx(ctx, tx, conv, uid)
 	})
 	if err != nil {
 		s.o.Logger.Error("delete conversation failed", slog.Int64("conversationId", req.ConversationID), slog.Any("error", err))
 		return nil, mapSendErr(err)
 	}
+	if groupConv != nil {
+		if err := s.leaveGroup(ctx, groupConv, uid); err != nil {
+			s.o.Logger.Error("leave group failed", slog.Int64("conversationId", req.ConversationID), slog.Any("error", err))
+			return nil, mapSendErr(err)
+		}
+	}
 	return &pb.DeleteConversationResp{}, nil
 }
 
-func (s *Service) deleteInTx(ctx context.Context, tx model.Store, convID, uid uint64) error {
-	conv, err := tx.LockConversation(ctx, convID)
-	if err != nil {
-		return s.storeErr("lock conversation", err, errno.ConversationNotFound)
-	}
-	if err := checkMember(ctx, tx, convID, uid); err != nil {
-		return s.storeErr("check member", err, 0)
-	}
-	if conv.Type == model.TypeGroup {
-		return s.leaveGroup(ctx, conv, uid)
-	}
-	members, err := tx.ActiveMemberIDs(ctx, convID)
+func (s *Service) deleteSingleInTx(ctx context.Context, tx model.Store, conv *model.Conversation, uid uint64) error {
+	members, err := tx.ActiveMemberIDs(ctx, conv.ID)
 	if err != nil {
 		return s.storeErr("list members", err, 0)
 	}
-	if _, err := tx.SetMemberStatus(ctx, convID, uid, model.MemberLeft, s.o.Now()); err != nil {
+	if _, err := tx.SetMemberStatus(ctx, conv.ID, uid, model.MemberLeft, s.o.Now()); err != nil {
 		return s.storeErr("set member status", err, errno.NotConversationMember)
 	}
-	payload := DeletedEventPayload{ConversationID: int64(convID), MemberIDs: toInt64IDs(members), UserID: int64(uid)}
-	if err := s.enqueue(ctx, tx, TopicIMEvent, "conv.deleted", strconv.FormatInt(int64(convID), 10), payload); err != nil {
+	payload := DeletedEventPayload{ConversationID: int64(conv.ID), MemberIDs: toInt64IDs(members), UserID: int64(uid)}
+	if err := s.enqueue(ctx, tx, TopicIMEvent, "conv.deleted", strconv.FormatInt(int64(conv.ID), 10), payload); err != nil {
 		return s.storeErr("enqueue delete", err, 0)
 	}
 	return nil
@@ -203,10 +213,19 @@ func (s *Service) leaveGroup(ctx context.Context, conv *model.Conversation, uid 
 	}
 	// Keep the local projection consistent even if the group event is delayed
 	// or lost (review P2-7); the consumer treats this update idempotently.
-	if _, err := s.o.Store.SetMemberStatus(ctx, conv.ID, uid, model.MemberLeft, s.o.Now()); err != nil &&
-		!errors.Is(err, model.ErrNotFound) {
+	if err := s.updateLocalLeave(ctx, conv.ID, uid); err != nil {
 		s.o.Logger.Warn("local member leave update failed", slog.Int64("conversationId", int64(conv.ID)),
 			slog.Int64("userId", int64(uid)), slog.Any("error", err))
 	}
 	return nil
+}
+
+func (s *Service) updateLocalLeave(ctx context.Context, convID, uid uint64) error {
+	return s.o.Store.Transaction(ctx, func(tx model.Store) error {
+		_, err := tx.SetMemberStatus(ctx, convID, uid, model.MemberLeft, s.o.Now())
+		if errors.Is(err, model.ErrNotFound) {
+			return nil
+		}
+		return err
+	})
 }

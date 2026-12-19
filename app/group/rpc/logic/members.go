@@ -214,10 +214,13 @@ func (s *Service) addInvitedRows(ctx context.Context, tx model.Store, info *mode
 	operatorID int64, plans []invitePlan, now time.Time) (int, error) {
 	toAdd := make([]int64, 0, len(plans))
 	for _, p := range plans {
-		if err := s.upsertInvitedMember(ctx, tx, info.ID, p.uid, p.existing, now); err != nil {
+		added, err := s.upsertInvitedMember(ctx, tx, info.ID, p.uid, p.existing, now)
+		if err != nil {
 			return 0, err
 		}
-		toAdd = append(toAdd, p.uid)
+		if added {
+			toAdd = append(toAdd, p.uid)
+		}
 	}
 	if len(toAdd) == 0 {
 		return 0, nil
@@ -241,8 +244,11 @@ func (s *Service) addInvitedRows(ctx context.Context, tx model.Store, info *mode
 func (s *Service) prepareInviteRows(ctx context.Context, tx model.Store, groupID uint64, candidates []int64, _ time.Time) ([]invitePlan, error) {
 	plans := make([]invitePlan, 0, len(candidates))
 	for _, uid := range candidates {
-		m, err := tx.GetMember(ctx, groupID, uint64(uid))
-		if err != nil && !errors.Is(err, model.ErrNotFound) {
+		m, err := tx.LockMember(ctx, groupID, uint64(uid))
+		if errors.Is(err, model.ErrNotFound) {
+			m, err = nil, nil
+		}
+		if err != nil {
 			return nil, err
 		}
 		if m != nil && m.Status == model.MemberActive {
@@ -253,17 +259,36 @@ func (s *Service) prepareInviteRows(ctx context.Context, tx model.Store, groupID
 	return plans, nil
 }
 
-func (s *Service) upsertInvitedMember(ctx context.Context, tx model.Store, groupID uint64, uid int64, m *model.GroupMember, now time.Time) error {
+// upsertInvitedMember activates one member idempotently and reports whether the
+// member was newly activated. A unique-key race on insert re-reads the row with
+// a locking read so concurrent joins never double-count member_count.
+func (s *Service) upsertInvitedMember(ctx context.Context, tx model.Store, groupID uint64, uid int64, m *model.GroupMember, now time.Time) (bool, error) {
 	if m == nil {
-		return tx.InsertMember(ctx, &model.GroupMember{
+		err := tx.InsertMember(ctx, &model.GroupMember{
 			ID: uint64(s.o.IDs()), GroupID: groupID, UserID: uint64(uid),
 			Role: model.RoleUser, Status: model.MemberActive, JoinedAt: now, UpdatedAt: now,
 		})
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, model.ErrDuplicate) {
+			return false, err
+		}
+		latest, lockErr := tx.LockMember(ctx, groupID, uint64(uid))
+		if lockErr != nil {
+			return false, lockErr
+		}
+		if latest.Status == model.MemberActive {
+			return false, nil
+		}
 	}
-	return tx.UpdateMember(ctx, groupID, uint64(uid), map[string]any{
+	if err := tx.UpdateMember(ctx, groupID, uint64(uid), map[string]any{
 		"role": model.RoleUser, "status": model.MemberActive, "mute_until": nil,
 		"joined_at": now, "updated_at": now,
-	})
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // KickMember removes a member; owner is untouchable and admins cannot kick admins.

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 // and restores it when fn fails.
 type memStore struct {
 	mu      sync.Mutex
+	inTx    atomic.Bool
 	convs   map[uint64]*model.Conversation
 	members map[string]*model.ConversationMember
 	msgs    map[uint64]*model.Message
@@ -71,6 +73,8 @@ func (s *memStore) clone() *memStore {
 func (s *memStore) Transaction(ctx context.Context, fn func(tx model.Store) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.inTx.Store(true)
+	defer s.inTx.Store(false)
 	next := s.clone()
 	if err := fn(next); err != nil {
 		return err
@@ -447,12 +451,16 @@ func (g *fakeGroups) CheckSendPermission(_ context.Context, _, _ int64) error {
 }
 
 type fakeLeaver struct {
-	calls int
-	err   error
+	calls   int
+	err     error
+	onLeave func()
 }
 
 func (l *fakeLeaver) LeaveGroup(_ context.Context, _, _ int64) error {
 	l.calls++
+	if l.onLeave != nil {
+		l.onLeave()
+	}
 	return l.err
 }
 
