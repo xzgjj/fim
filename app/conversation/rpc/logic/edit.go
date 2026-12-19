@@ -57,19 +57,9 @@ func (s *Service) EditMessage(ctx context.Context, req *pb.EditMessageReq) (*pb.
 }
 
 func (s *Service) editInTx(ctx context.Context, tx model.Store, convID, uid, msgID uint64, content []byte) (*pb.EditMessageResp, error) {
-	conv, err := tx.LockConversation(ctx, convID)
+	conv, msg, err := s.lockConversationAndMessage(ctx, tx, convID, msgID)
 	if err != nil {
-		return nil, s.storeErr("lock conversation", err, errno.ConversationNotFound)
-	}
-	if conv.Status != model.ConversationNormal {
-		return nil, errno.New(errno.ConversationNotFound, "会话已解散")
-	}
-	msg, err := tx.LockMessage(ctx, msgID)
-	if err != nil {
-		return nil, s.storeErr("lock message", err, errno.MessageNotFound)
-	}
-	if msg.ConversationID != convID {
-		return nil, errno.New(errno.MessageNotFound, "消息不存在")
+		return nil, err
 	}
 	if msg.SenderID != uid {
 		return nil, errno.New(errno.EditNotAllowed, "仅本人消息可编辑")

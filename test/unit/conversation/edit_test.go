@@ -20,11 +20,10 @@ func sendForEdit(t *testing.T, svc *logic.Service, clientMsgID, text string) *co
 	return resp
 }
 
-func TestEditMessageSuccessAndValidation(t *testing.T) {
+func TestEditMessageValidationAndOwnership(t *testing.T) {
 	svc, st, _, clock := newService(t, nil)
 	seedSingle(st, 10, 1, 2, 0, clock.Now())
-	sent := sendForEdit(t, svc, "edit-ok", "original")
-	seqBefore := st.convs[10].LastSeq
+	sent := sendForEdit(t, svc, "edit-invalid", "original")
 
 	// Input validation paths.
 	for _, req := range []*convpb.EditMessageReq{
@@ -44,6 +43,13 @@ func TestEditMessageSuccessAndValidation(t *testing.T) {
 	other := editErr(svc, &convpb.EditMessageReq{UserID: 2, MessageID: sent.MessageID, Content: textContent("x")})
 	wantCode(t, other, errno.EditNotAllowed)
 	require(t, errno.FromError(other).Msg == "仅本人消息可编辑", "unexpected non-owner message: %q", errno.FromError(other).Msg)
+}
+
+func TestEditMessageSuccessAndValidation(t *testing.T) {
+	svc, st, _, clock := newService(t, nil)
+	seedSingle(st, 10, 1, 2, 0, clock.Now())
+	sent := sendForEdit(t, svc, "edit-ok", "original")
+	seqBefore := st.convs[10].LastSeq
 
 	// Successful edit within window: same seq, normalized text, edited_at, and event payload.
 	resp, err := svc.EditMessage(ctx, &convpb.EditMessageReq{UserID: 1, MessageID: sent.MessageID, Content: textContent("updated")})
@@ -62,6 +68,11 @@ func TestEditMessageSuccessAndValidation(t *testing.T) {
 	require(t, ok, "event payload type %T", st.events[1].Payload)
 	require(t, payload.MessageID == sent.MessageID && payload.OperatorID == 1 && payload.EditedAt == resp.EditedAt, "payload=%+v", payload)
 	require(t, payload.Message.EditedAt == resp.EditedAt && payload.Conversation.LastMessageID == sent.MessageID, "payload=%+v", payload)
+}
+
+func TestEditMessageRejectsRecalledAndNonText(t *testing.T) {
+	svc, st, _, clock := newService(t, nil)
+	seedSingle(st, 10, 1, 2, 0, clock.Now())
 
 	// Recalled and non-text messages cannot be edited.
 	recalled := sendForEdit(t, svc, "edit-recalled", "recall-me")
