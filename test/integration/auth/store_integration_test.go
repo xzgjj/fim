@@ -193,6 +193,35 @@ func TestGormStoreRevokeSessionsWithEvent(t *testing.T) {
 	}
 }
 
+func TestGormStoreCleanupSessions(t *testing.T) {
+	store := model.NewGormStore(openTestDB(t))
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Second)
+	seed := []*model.Session{
+		{ID: 4001, UserID: 5001, DeviceID: "d1", RefreshTokenHash: "h", ExpiresAt: now.Add(-time.Minute), Status: model.SessionStatusActive, LastActiveAt: now, CreatedAt: now, UpdatedAt: now},
+		{ID: 4002, UserID: 5001, DeviceID: "d2", RefreshTokenHash: "h", ExpiresAt: now.Add(time.Hour), Status: model.SessionStatusRevoked, LastActiveAt: now, CreatedAt: now, UpdatedAt: now},
+		{ID: 4003, UserID: 5001, DeviceID: "d3", RefreshTokenHash: "h", ExpiresAt: now.Add(time.Hour), Status: model.SessionStatusActive, LastActiveAt: now, CreatedAt: now, UpdatedAt: now},
+	}
+	for _, s := range seed {
+		if err := store.CreateSessionWithEvent(ctx, s, outbox.Event{EventType: "auth.login", Topic: "fim.auth", MsgKey: "5001"}); err != nil {
+			t.Fatalf("seed session %d: %v", s.ID, err)
+		}
+	}
+	n, err := store.CleanupSessions(ctx, now, 10)
+	if err != nil || n != 2 {
+		t.Fatalf("CleanupSessions n=%d err=%v want 2", n, err)
+	}
+	if _, err := store.SessionByID(ctx, 4003); err != nil {
+		t.Fatalf("active session missing: %v", err)
+	}
+	if _, err := store.SessionByID(ctx, 4001); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("expired session still present: %v", err)
+	}
+	if n, err := store.CleanupSessions(ctx, now, 0); err != nil || n != 0 {
+		t.Fatalf("zero limit n=%d err=%v", n, err)
+	}
+}
+
 func TestGormStoreCanceledContextErrors(t *testing.T) {
 	store := model.NewGormStore(openTestDB(t))
 	ctx, cancel := context.WithCancel(context.Background())

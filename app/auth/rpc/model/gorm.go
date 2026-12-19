@@ -265,6 +265,32 @@ func (s *GormStore) DeleteAccounts(ctx context.Context, ids []uint64) error {
 	return translate(s.db.WithContext(ctx).Where("id IN ?", ids).Delete(&Account{}).Error)
 }
 
+// CleanupSessions deletes expired rows and terminal (logout/revoked) rows in
+// bounded batches; both statements are index-friendly.
+func (s *GormStore) CleanupSessions(ctx context.Context, now time.Time, limit int) (int64, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	db := s.db.WithContext(ctx)
+	res := db.Exec("DELETE FROM auth_session WHERE expires_at <= ? ORDER BY expires_at LIMIT ?", now, limit)
+	if res.Error != nil {
+		return 0, translate(res.Error)
+	}
+	total := res.RowsAffected
+	rest := limit - int(total)
+	if rest <= 0 {
+		return total, nil
+	}
+	res = db.Exec(
+		"DELETE FROM auth_session WHERE status <> ? AND expires_at > ? ORDER BY status, expires_at LIMIT ?",
+		SessionStatusActive, now, rest,
+	)
+	if res.Error != nil {
+		return total, translate(res.Error)
+	}
+	return total + res.RowsAffected, nil
+}
+
 func scopeDevice(deviceID string) func(*gorm.DB) *gorm.DB {
 	return func(db *gorm.DB) *gorm.DB {
 		if deviceID == "" {

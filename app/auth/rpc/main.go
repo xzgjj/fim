@@ -158,6 +158,12 @@ func cleanupLoop(ctx context.Context, svc *logic.Service, interval time.Duration
 			} else if removed > 0 {
 				logger.Info("pending accounts cleaned", slog.Int("count", removed))
 			}
+			sessions, err := svc.CleanupSessions(ctx)
+			if err != nil {
+				logger.Warn("session cleanup failed", slog.Any("error", err))
+			} else if sessions > 0 {
+				logger.Info("sessions cleaned", slog.Int("count", sessions))
+			}
 		}
 	}
 }

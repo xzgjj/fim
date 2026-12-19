@@ -86,4 +86,5 @@ type AuthStore interface {
 
 	ListPendingAccounts(ctx context.Context, createdBefore time.Time, limit int) ([]Account, error)
 	DeleteAccounts(ctx context.Context, ids []uint64) error
+	CleanupSessions(ctx context.Context, now time.Time, limit int) (int64, error)
 }

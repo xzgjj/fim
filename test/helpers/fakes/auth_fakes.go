@@ -330,6 +330,28 @@ func (s *AuthStore) DeleteAccounts(_ context.Context, ids []uint64) error {
 	return nil
 }
 
+// CleanupSessions removes expired and terminal sessions in fake storage.
+func (s *AuthStore) CleanupSessions(_ context.Context, now time.Time, limit int) (int64, error) {
+	if err := s.fail("CleanupSessions"); err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var removed int64
+	for id, sess := range s.Sessions {
+		if int(removed) >= limit {
+			break
+		}
+		expired := !sess.ExpiresAt.After(now)
+		terminal := sess.Status != model.SessionStatusActive && sess.ExpiresAt.After(now)
+		if expired || terminal {
+			delete(s.Sessions, id)
+			removed++
+		}
+	}
+	return removed, nil
+}
+
 // MemoryCache is an in-memory logic.Cache test double.
 type MemoryCache struct {
 	mu        sync.Mutex

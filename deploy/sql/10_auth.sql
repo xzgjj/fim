@@ -36,7 +36,8 @@ CREATE TABLE IF NOT EXISTS auth_session (
   KEY idx_user_device_status (user_id, device_id, status),
   UNIQUE KEY uk_active_device (user_id, device_id, active_key),
   KEY idx_user_status_expires (user_id, status, expires_at),
-  KEY idx_expires_status (expires_at, status)
+  KEY idx_expires_status (expires_at, status),
+  KEY idx_status_expires (status, expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 统一事务性 outbox（五库同构，见 spec4-5）：0=pending 1=published 2=failed 3=dlq_sent

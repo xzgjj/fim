@@ -90,3 +90,23 @@ func (s *Service) CleanupPending(ctx context.Context) (int, error) {
 	}
 	return len(ids), nil
 }
+
+// cleanupMaxRounds bounds one session cleanup call so a large backlog drains
+// gradually without holding the background worker indefinitely.
+const cleanupMaxRounds = 10
+
+// CleanupSessions deletes expired and terminal sessions in bounded batches.
+func (s *Service) CleanupSessions(ctx context.Context) (int, error) {
+	total := 0
+	for i := 0; i < cleanupMaxRounds; i++ {
+		n, err := s.opts.Store.CleanupSessions(ctx, s.now(), cleanupBatchSize)
+		if err != nil {
+			return total, err
+		}
+		total += int(n)
+		if n < int64(cleanupBatchSize) {
+			break
+		}
+	}
+	return total, nil
+}
