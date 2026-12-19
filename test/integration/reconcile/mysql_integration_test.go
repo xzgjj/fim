@@ -105,7 +105,7 @@ func seedITData(t *testing.T) {
 	rawExec(t, `INSERT INTO file_object (id, status) VALUES (9000001, 0), (9000002, 1), (9000004, 0)`)
 	rawExec(t, `INSERT INTO group_info (id, group_no, member_count) VALUES (9000001, 'itg1', 99)`)
 	rawExec(t, `INSERT INTO group_member (id, group_id, user_id, status) VALUES (9000001, 9000001, 1, 0), (9000002, 9000001, 2, 0), (9000003, 9000001, 3, 1)`)
-	rawExec(t, `INSERT INTO user_friend (user_id, friend_id) VALUES (9000001, 9000002)`)
+	rawExec(t, `INSERT INTO user_friend (user_id, friend_id, created_at) VALUES (9000001, 9000002, CURRENT_TIMESTAMP(3))`)
 }
 
 func TestMySQLReconcileAuditAndFix(t *testing.T) {
