@@ -334,6 +334,17 @@ func (s *GormStore) MarkMessageRecalled(ctx context.Context, id uint64, at time.
 		}).Error)
 }
 
+// MarkMessageEdited replaces the content of an unrecalled text message and
+// records edited_at. updated_at is touched explicitly to keep DB/event times aligned.
+func (s *GormStore) MarkMessageEdited(ctx context.Context, id uint64, content []byte, at time.Time) error {
+	return translate(s.db.WithContext(ctx).Model(&Message{}).Where("id = ? AND status = ?", id, MessageNormal).
+		Updates(map[string]any{
+			"content":    content,
+			"edited_at":  at,
+			"updated_at": at,
+		}).Error)
+}
+
 // ListMessagesBefore returns up to limit messages with seq < beforeSeq
 // (newest first). beforeSeq <= 0 means no upper bound.
 func (s *GormStore) ListMessagesBefore(ctx context.Context, convID uint64, beforeSeq int64, limit int) ([]Message, error) {
@@ -423,7 +434,7 @@ func likePattern(keyword string) string {
 }
 
 const chatFileSelect = "m.id, m.conversation_id, m.seq, m.sender_id, m.msg_type, m.content, " +
-	"m.client_msg_id, m.reply_to_id, m.status, m.created_at, m.updated_at, m.recalled_at"
+	"m.client_msg_id, m.reply_to_id, m.status, m.created_at, m.updated_at, m.recalled_at, m.edited_at"
 
 // ListChatFiles 返回用户可读的富媒体消息（2=图片 3=文件 4=语音 5=视频），
 // 按 id 倒序分页，供“聊天文件”面板使用。

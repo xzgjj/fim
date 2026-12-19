@@ -121,6 +121,7 @@ func buildService(cfg convcfg.Config, logger *slog.Logger) (*logic.Service, *out
 			SyncMaxConvs:    cfg.Conv.SyncMaxConvs,
 			SyncMaxPerConv:  cfg.Conv.SyncMaxPerConv,
 			RecallWindow:    cfg.Conv.RecallWindow,
+			EditWindow:      cfg.Conv.EditWindow,
 			PageMaxSize:     cfg.Conv.PageMaxSize,
 		},
 		Producer: cfg.Conv.Producer,

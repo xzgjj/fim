@@ -47,6 +47,7 @@ Conv:
   SyncMaxConvs: 20
   SyncMaxPerConv: 100
   RecallWindow: 24h # 消息撤回上限：超过 24 小时不可撤回
+  EditWindow: 24h # 消息编辑上限：超过 24 小时不可编辑
   PageMaxSize: 50
   Producer: conversation
   CacheTTL: 30s

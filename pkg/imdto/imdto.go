@@ -18,6 +18,7 @@ type MessageDTO struct {
 	ReplyToID      int64           `json:"replyToId"`
 	Status         int32           `json:"status"`
 	CreatedAt      int64           `json:"createdAt"`
+	EditedAt       int64           `json:"editedAt,omitempty"`
 }
 
 // UserDTO is the profile projection embedded in conversation items.

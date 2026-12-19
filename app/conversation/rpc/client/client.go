@@ -46,6 +46,15 @@ func (c *Client) RecallMessage(ctx context.Context, req *pb.RecallMessageReq) (*
 	return resp, nil
 }
 
+// EditMessage replaces text content within the edit window.
+func (c *Client) EditMessage(ctx context.Context, req *pb.EditMessageReq) (*pb.EditMessageResp, error) {
+	resp := &pb.EditMessageResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodEditMessage, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
 // MarkRead advances the read cursor.
 func (c *Client) MarkRead(ctx context.Context, req *pb.MarkReadReq) (*pb.MarkReadResp, error) {
 	resp := &pb.MarkReadResp{}

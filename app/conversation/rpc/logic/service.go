@@ -86,6 +86,7 @@ type Limits struct {
 	SyncMaxConvs    int
 	SyncMaxPerConv  int
 	RecallWindow    time.Duration
+	EditWindow      time.Duration
 	PageMaxSize     int
 }
 
@@ -139,8 +140,8 @@ func checkLimits(l Limits) error {
 	if l.TextMaxLen <= 0 || l.HistoryPageSize <= 0 || l.HistoryPageMax <= 0 || l.PageMaxSize <= 0 {
 		return errors.New("conversation logic: text/history/page limits must be positive")
 	}
-	if l.SyncMaxConvs <= 0 || l.SyncMaxPerConv <= 0 || l.RecallWindow <= 0 {
-		return errors.New("conversation logic: sync/recall limits must be positive")
+	if l.SyncMaxConvs <= 0 || l.SyncMaxPerConv <= 0 || l.RecallWindow <= 0 || l.EditWindow <= 0 {
+		return errors.New("conversation logic: sync/recall/edit limits must be positive")
 	}
 	if l.HistoryPageSize > l.HistoryPageMax {
 		return errors.New("conversation logic: history page size exceeds max")
@@ -222,6 +223,7 @@ func toMessageDTO(m *model.Message) imdto.MessageDTO {
 		ReplyToID:      int64(m.ReplyToID),
 		Status:         int32(m.Status),
 		CreatedAt:      millis(m.CreatedAt),
+		EditedAt:       millisPtr(m.EditedAt),
 	}
 }
 

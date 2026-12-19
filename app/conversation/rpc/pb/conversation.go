@@ -15,6 +15,7 @@ import (
 const (
 	MethodSendMessage              = "/fim.conversation.Conversation/SendMessage"
 	MethodRecallMessage            = "/fim.conversation.Conversation/RecallMessage"
+	MethodEditMessage              = "/fim.conversation.Conversation/EditMessage"
 	MethodMarkRead                 = "/fim.conversation.Conversation/MarkRead"
 	MethodSyncMessages             = "/fim.conversation.Conversation/SyncMessages"
 	MethodListMessages             = "/fim.conversation.Conversation/ListMessages"
@@ -77,6 +78,27 @@ type RecallMessageResp struct {
 
 // RespBase implements rpcx.Envelope.
 func (r *RecallMessageResp) RespBase() *rpcx.Base { return &r.Base }
+
+// EditMessageReq replaces the text content of a message within the edit window.
+// Content uses the same {"text":"..."} shape as SendMessageReq.
+type EditMessageReq struct {
+	UserID    int64           `json:"userId"`
+	MessageID int64           `json:"messageId"`
+	Content   json.RawMessage `json:"content"`
+}
+
+// EditMessageResp returns the updated message DTO for direct UI merge.
+type EditMessageResp struct {
+	rpcx.Base
+	MessageID      int64             `json:"messageId"`
+	ConversationID int64             `json:"conversationId"`
+	OperatorID     int64             `json:"operatorId"`
+	EditedAt       int64             `json:"editedAt"`
+	Message        *imdto.MessageDTO `json:"message,omitempty"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *EditMessageResp) RespBase() *rpcx.Base { return &r.Base }
 
 // MarkReadReq advances the caller's read cursor.
 type MarkReadReq struct {
@@ -328,6 +350,7 @@ func (r *IsFileReferencedResp) RespBase() *rpcx.Base { return &r.Base }
 type ConversationServer interface {
 	SendMessage(ctx context.Context, req *SendMessageReq) (*SendMessageResp, error)
 	RecallMessage(ctx context.Context, req *RecallMessageReq) (*RecallMessageResp, error)
+	EditMessage(ctx context.Context, req *EditMessageReq) (*EditMessageResp, error)
 	MarkRead(ctx context.Context, req *MarkReadReq) (*MarkReadResp, error)
 	SyncMessages(ctx context.Context, req *SyncMessagesReq) (*SyncMessagesResp, error)
 	ListMessages(ctx context.Context, req *ListMessagesReq) (*ListMessagesResp, error)
@@ -360,6 +383,7 @@ var ConversationServiceDesc = grpc.ServiceDesc{
 	Methods: []grpc.MethodDesc{
 		{MethodName: "SendMessage", Handler: rpcx.UnaryHandler(newSendResp, ConversationServer.SendMessage)},
 		{MethodName: "RecallMessage", Handler: rpcx.UnaryHandler(newRecallResp, ConversationServer.RecallMessage)},
+		{MethodName: "EditMessage", Handler: rpcx.UnaryHandler(newEditResp, ConversationServer.EditMessage)},
 		{MethodName: "MarkRead", Handler: rpcx.UnaryHandler(newReadResp, ConversationServer.MarkRead)},
 		{MethodName: "SyncMessages", Handler: rpcx.UnaryHandler(newSyncResp, ConversationServer.SyncMessages)},
 		{MethodName: "ListMessages", Handler: rpcx.UnaryHandler(newListResp, ConversationServer.ListMessages)},
@@ -385,6 +409,7 @@ var ConversationServiceDesc = grpc.ServiceDesc{
 
 func newSendResp() *SendMessageResp                      { return &SendMessageResp{} }
 func newRecallResp() *RecallMessageResp                  { return &RecallMessageResp{} }
+func newEditResp() *EditMessageResp                      { return &EditMessageResp{} }
 func newReadResp() *MarkReadResp                         { return &MarkReadResp{} }
 func newSyncResp() *SyncMessagesResp                     { return &SyncMessagesResp{} }
 func newListResp() *ListMessagesResp                     { return &ListMessagesResp{} }

@@ -319,6 +319,18 @@ func (s *memStore) MarkMessageRecalled(_ context.Context, id uint64, at time.Tim
 	return nil
 }
 
+func (s *memStore) MarkMessageEdited(_ context.Context, id uint64, content []byte, at time.Time) error {
+	m, ok := s.msgs[id]
+	if !ok {
+		return model.ErrNotFound
+	}
+	t := at
+	m.Content = append([]byte(nil), content...)
+	m.EditedAt = &t
+	m.UpdatedAt = at
+	return nil
+}
+
 func (s *memStore) sortedMessages(convID uint64) []*model.Message {
 	var out []*model.Message
 	for _, m := range s.msgs {
@@ -499,7 +511,7 @@ func (u *fakeUsers) GetUser(_ context.Context, req *userpb.GetUserReq) (*userpb.
 func baseLimits() logic.Limits {
 	return logic.Limits{
 		TextMaxLen: 10, HistoryPageSize: 2, HistoryPageMax: 5,
-		SyncMaxConvs: 2, SyncMaxPerConv: 2, RecallWindow: 2 * time.Minute, PageMaxSize: 3,
+		SyncMaxConvs: 2, SyncMaxPerConv: 2, RecallWindow: 2 * time.Minute, EditWindow: 2 * time.Minute, PageMaxSize: 3,
 	}
 }
 

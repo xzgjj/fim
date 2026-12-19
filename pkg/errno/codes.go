@@ -36,6 +36,8 @@ const (
 	RecallExpired         Code = 40004
 	NotGroupConversation  Code = 40005
 	FavoriteNotFound      Code = 40006
+	EditExpired           Code = 40007
+	EditNotAllowed        Code = 40008
 
 	GroupNotFound         Code = 50001
 	NotGroupMember        Code = 50002
@@ -92,6 +94,8 @@ var definitions = []Meta{
 	{RecallExpired, "RecallExpired", "超过24小时不可撤回"},
 	{NotGroupConversation, "NotGroupConversation", "非群会话，不支持该操作"},
 	{FavoriteNotFound, "FavoriteNotFound", "收藏不存在或已删除"},
+	{EditExpired, "EditExpired", "超过24小时不可编辑"},
+	{EditNotAllowed, "EditNotAllowed", "该消息不支持编辑"},
 	{GroupNotFound, "GroupNotFound", "群不存在"},
 	{NotGroupMember, "NotGroupMember", "非群成员"},
 	{GroupDisbanded, "GroupDisbanded", "群已解散或已封禁"},

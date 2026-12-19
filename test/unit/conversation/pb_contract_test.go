@@ -25,6 +25,9 @@ func (dummyConvServer) SendMessage(context.Context, *convpb.SendMessageReq) (*co
 func (dummyConvServer) RecallMessage(context.Context, *convpb.RecallMessageReq) (*convpb.RecallMessageResp, error) {
 	return &convpb.RecallMessageResp{}, nil
 }
+func (dummyConvServer) EditMessage(context.Context, *convpb.EditMessageReq) (*convpb.EditMessageResp, error) {
+	return &convpb.EditMessageResp{}, nil
+}
 func (dummyConvServer) MarkRead(context.Context, *convpb.MarkReadReq) (*convpb.MarkReadResp, error) {
 	return &convpb.MarkReadResp{}, nil
 }
@@ -83,11 +86,11 @@ func (dummyConvServer) DeleteFavorite(context.Context, *convpb.DeleteFavoriteReq
 func TestConversationServiceDescriptorAndRespBase(t *testing.T) {
 	reg := &convRegistrar{}
 	convpb.RegisterConversationServer(reg, dummyConvServer{})
-	if reg.desc == nil || reg.desc.ServiceName != "fim.conversation.Conversation" || len(reg.desc.Methods) != 20 {
+	if reg.desc == nil || reg.desc.ServiceName != "fim.conversation.Conversation" || len(reg.desc.Methods) != 21 {
 		t.Fatalf("unexpected conversation descriptor: %+v", reg.desc)
 	}
 	envs := []rpcx.Envelope{
-		&convpb.SendMessageResp{}, &convpb.RecallMessageResp{}, &convpb.MarkReadResp{},
+		&convpb.SendMessageResp{}, &convpb.RecallMessageResp{}, &convpb.EditMessageResp{}, &convpb.MarkReadResp{},
 		&convpb.SyncMessagesResp{}, &convpb.ListMessagesResp{}, &convpb.ListConversationsResp{},
 		&convpb.CreateSingleConversationResp{}, &convpb.PinConversationResp{},
 		&convpb.DeleteConversationResp{}, &convpb.GetMessageResp{},

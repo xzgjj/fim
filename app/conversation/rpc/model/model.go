@@ -99,6 +99,7 @@ type Message struct {
 	CreatedAt      time.Time  `gorm:"column:created_at;type:datetime(3)"`
 	UpdatedAt      time.Time  `gorm:"column:updated_at;type:datetime(3)"`
 	RecalledAt     *time.Time `gorm:"column:recalled_at;type:datetime(3)"`
+	EditedAt       *time.Time `gorm:"column:edited_at;type:datetime(3)"`
 	FileRefID      *uint64    `gorm:"column:file_ref_id;type:bigint unsigned GENERATED ALWAYS AS (CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.fileId')) AS UNSIGNED)) STORED;->;index:idx_file_ref"`
 	PosterRefID    *uint64    `gorm:"column:poster_ref_id;type:bigint unsigned GENERATED ALWAYS AS (CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.posterFileId')) AS UNSIGNED)) STORED;->;index:idx_poster_ref"`
 }
@@ -154,6 +155,8 @@ type Store interface {
 	LockMessage(ctx context.Context, id uint64) (*Message, error)
 	FindByClientMsgID(ctx context.Context, conversationID, senderID uint64, clientMsgID string) (*Message, error)
 	MarkMessageRecalled(ctx context.Context, id uint64, at time.Time) error
+	// MarkMessageEdited replaces content and records edited_at within one UPDATE.
+	MarkMessageEdited(ctx context.Context, id uint64, content []byte, at time.Time) error
 	ListMessagesBefore(ctx context.Context, convID uint64, beforeSeq int64, limit int) ([]Message, error)
 	ListMessagesAfter(ctx context.Context, convID uint64, afterSeq int64, limit int) ([]Message, error)
 	ListConversationRows(ctx context.Context, userID uint64, offset, limit int) ([]ConversationRow, error)
