@@ -49,6 +49,21 @@ class SqlBaselineValidationTests(unittest.TestCase):
                 self.assertIn(needle, text)
         self.assertIn("归档触发与执行方案", migration)
 
+    def test_user_favorite_exists_in_baseline_and_migration(self):
+        baseline = (ci.ROOT / "deploy" / "sql" / "30_conversation.sql").read_text(encoding="utf-8")
+        migration = (
+            ci.ROOT / "deploy" / "sql" / "migrations" / "007_user_favorite.sql"
+        ).read_text(encoding="utf-8")
+        for text in (baseline, migration):
+            for needle in (
+                "CREATE TABLE IF NOT EXISTS user_favorite",
+                "UNIQUE KEY uk_user_message (user_id, message_id)",
+                "KEY idx_user_created (user_id, created_at)",
+                "content JSON NOT NULL",
+            ):
+                self.assertIn(needle, text)
+        self.assertIn("USE fim_conversation;", migration)
+
     def test_expected_tables_follow_use_statements(self):
         scripts = [
             ("a.sql", "USE fim_verify_auth;\nCREATE TABLE IF NOT EXISTS t1 (id INT);"),

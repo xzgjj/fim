@@ -1243,6 +1243,15 @@ def check_sql_baseline(report: Report) -> None:
                 detail = (proc.stderr or proc.stdout).strip().replace("\n", " ")[:400]
                 report.fail(f"SQL baseline import failed at {name}: {detail}")
                 return
+        migrations_dir = ROOT / "deploy" / "sql" / "migrations"
+        migration_files = sorted(migrations_dir.glob("*.sql")) if migrations_dir.is_dir() else []
+        for path in migration_files:
+            sql = path.read_text(encoding="utf-8").replace("fim_", prefix)
+            proc = _run_mysql(cmd, env, sql)
+            if proc.returncode != 0:
+                detail = (proc.stderr or proc.stdout).strip().replace("\n", " ")[:400]
+                report.fail(f"SQL migration failed at {path.name}: {detail}")
+                return
         query = (
             "SELECT CONCAT(table_schema, '.', table_name) "
             "FROM information_schema.tables "
@@ -1258,7 +1267,10 @@ def check_sql_baseline(report: Report) -> None:
             extra = sorted(set(actual) - set(expected))
             report.fail(f"SQL baseline tables mismatch: missing={missing} extra={extra}")
             return
-        report.info(f"SQL baseline import passed: {len(scripts)} files, {len(actual)} tables in isolated schemas")
+        report.info(
+            f"SQL baseline import passed: {len(scripts)} files, {len(actual)} tables in isolated schemas; "
+            f"{len(migration_files)} migrations applied idempotently"
+        )
     finally:
         _run_mysql(cmd, env, drop_all)
 
