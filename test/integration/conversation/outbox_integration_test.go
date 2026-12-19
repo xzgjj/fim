@@ -7,11 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"fim/app/conversation/rpc/logic"
+	"fim/internal/cli"
 	"fim/pkg/outbox"
 )
 
@@ -272,6 +275,30 @@ func TestOutboxReplayDLQResetsEligibleRows(t *testing.T) {
 	published, err := relayer.RelayOnce(context.Background())
 	mustNoErr(t, err, "RelayOnce replayed rows")
 	mustTrue(t, published == 3 && len(sender.sentTo(logic.TopicIMMessage)) == 3, "published replayed=%d sent=%d", published, len(sender.sentTo(logic.TopicIMMessage)))
+}
+
+func TestOutboxReplayCLI(t *testing.T) {
+	fx := newServiceFixture(t, nil)
+	now := time.Now()
+	row := outbox.Row{EventID: "cli-replay", Topic: logic.TopicIMMessage, MsgKey: "k",
+		Payload: []byte(`{"cli":true}`), Status: outbox.StatusFailed, RetryCount: 2, NextRetryAt: &now}
+	mustNoErr(t, fx.db.Create(&row).Error, "seed CLI replay row")
+	dsn := os.Getenv("FIM_TEST_MYSQL_DSN")
+	var out, errBuf bytes.Buffer
+	code := cli.Run([]string{"outbox", "replay", "--dsn", dsn, "--ids", fmt.Sprint(row.ID), "--json"}, &out, &errBuf)
+	mustTrue(t, code == cli.ExitOK && errBuf.Len() == 0, "cli json code=%d err=%q", code, errBuf.String())
+	var res outbox.ReplayResult
+	mustNoErr(t, json.Unmarshal(out.Bytes(), &res), "decode replay json")
+	mustTrue(t, res.Replayed == 1 && len(res.IDs) == 1 && res.IDs[0] == row.ID, "cli json result=%+v", res)
+	mustNoErr(t, fx.db.Model(&outbox.Row{}).Where("id = ?", row.ID).Update("status", outbox.StatusFailed).Error, "reset row")
+
+	out.Reset()
+	code = cli.Run([]string{"outbox", "replay", "--dsn", dsn, "--ids", fmt.Sprint(row.ID)}, &out, &errBuf)
+	mustTrue(t, code == cli.ExitOK && strings.TrimSpace(out.String()) == fmt.Sprintf("replayed=1 ids=%d", row.ID), "cli text code=%d out=%q", code, out.String())
+	out.Reset()
+	code = cli.Run([]string{"outbox", "replay", "--dsn", dsn, "--ids", fmt.Sprint(row.ID)}, &out, &errBuf)
+	mustTrue(t, code == cli.ExitOK && strings.TrimSpace(out.String()) == "replayed=0", "cli empty code=%d out=%q", code, out.String())
+	mustTrue(t, !strings.Contains(out.String()+errBuf.String(), dsn), "CLI leaked DSN")
 }
 
 func TestOutboxRetentionCleanupBatched(t *testing.T) {

@@ -43,7 +43,7 @@ func ReplayDLQ(ctx context.Context, db *gorm.DB, ids []uint64, limit int, now ti
 	if limit > MaxReplayLimit {
 		limit = MaxReplayLimit
 	}
-	var chosen []uint64
+	chosen := make([]uint64, 0)
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		q := tx.Model(&Row{}).
 			Where("status IN ?", []int8{StatusFailed, StatusDLQSent}).

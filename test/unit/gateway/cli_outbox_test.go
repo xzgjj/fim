@@ -23,6 +23,7 @@ func TestCLIOutboxReplayValidation(t *testing.T) {
 		{"bad id", []string{"outbox", "replay", "--dsn", "u:p@tcp(127.0.0.1:1)/fim", "--ids", "1,x"}, cli.ExitUsage, "invalid id"},
 		{"zero id", []string{"outbox", "replay", "--dsn", "u:p@tcp(127.0.0.1:1)/fim", "--ids", "0"}, cli.ExitUsage, "invalid id"},
 		{"unknown flag", []string{"outbox", "replay", "--nope"}, cli.ExitUsage, "flag provided"},
+		{"extra arg", []string{"outbox", "replay", "--dsn", "u:p@tcp(127.0.0.1:1)/fim", "extra"}, cli.ExitUsage, "unexpected argument"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

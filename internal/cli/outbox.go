@@ -71,6 +71,10 @@ func parseOutboxReplayFlags(args []string, stderr io.Writer) (outboxReplayOption
 	if err := fs.Parse(args); err != nil {
 		return opts, ExitUsage, false
 	}
+	if fs.NArg() > 0 {
+		_, _ = fmt.Fprintf(stderr, "outbox replay: unexpected argument %q\n", fs.Arg(0))
+		return opts, ExitUsage, false
+	}
 	if strings.TrimSpace(opts.dsn) == "" {
 		_, _ = fmt.Fprintln(stderr, "outbox replay: --dsn or FIM_DB_DSN is required")
 		return opts, ExitUsage, false
