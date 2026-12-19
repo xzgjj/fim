@@ -3,7 +3,10 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"strconv"
@@ -167,6 +170,85 @@ func (a *App) handleGetFile(w http.ResponseWriter, r *http.Request) {
 		"mime": resp.Mime, "category": resp.Category, "uploaderId": resp.UploaderID,
 		"url": resp.URL, "expiresAt": resp.ExpiresAt,
 	}, nil)
+}
+
+// handleDownloadFile proxies GET /api/v1/files/{id}/download through the gateway
+// so browsers receive the original filename/type via same-origin
+// Content-Disposition instead of relying on cross-origin object storage headers.
+func (a *App) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
+	caller, err := a.caller(r)
+	if err != nil {
+		response.Write(w, r, nil, err)
+		return
+	}
+	if a.file == nil {
+		response.Write(w, r, nil, errno.New(errno.InternalError, "文件服务未接入"))
+		return
+	}
+	id, ok := pathIDOrWrite(w, r)
+	if !ok {
+		return
+	}
+	meta, rpcErr := a.file.GetFile(r.Context(), &filepb.GetFileReq{UserID: caller.UserID, FileID: id, Download: true})
+	if a.rpcFailed(w, r, "file.GetFile", rpcErr) {
+		return
+	}
+	if meta == nil || strings.TrimSpace(meta.URL) == "" {
+		response.Write(w, r, nil, a.internal(r, "file.Download", errors.New("file service returned empty download url")))
+		return
+	}
+	if err := a.streamDownload(w, r, id, meta); err != nil {
+		a.logger.Warn("gateway file download failed", slog.String("op", "file.Download"),
+			slog.Int64("fileId", id), slog.Any("error", err))
+		response.Write(w, r, nil, a.internal(r, "file.Download", err))
+	}
+}
+
+func (a *App) streamDownload(w http.ResponseWriter, r *http.Request, id int64, meta *filepb.GetFileResp) error {
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, meta.URL, nil)
+	if err != nil {
+		return fmt.Errorf("build upstream request: %w", err)
+	}
+	upstream, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("fetch upstream object: %w", err)
+	}
+	defer func() { _ = upstream.Body.Close() }()
+	if upstream.StatusCode < http.StatusOK || upstream.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("upstream object status %d", upstream.StatusCode)
+	}
+	filename := strings.TrimSpace(meta.Name)
+	if filename == "" {
+		filename = fmt.Sprintf("file-%d", id)
+	}
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
+	if disposition == "" {
+		disposition = fmt.Sprintf("attachment; filename=\"file-%d\"", id)
+	}
+	contentType := strings.TrimSpace(meta.Mime)
+	if contentType == "" {
+		contentType = upstream.Header.Get("Content-Type")
+	}
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", disposition)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-store")
+	if upstream.ContentLength >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(upstream.ContentLength, 10))
+	} else if meta.Size > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(meta.Size, 10))
+	}
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.Copy(w, upstream.Body); err != nil {
+		// Headers are already sent; record the interrupted stream without writing
+		// a JSON envelope into the response body.
+		a.logger.Warn("gateway file download interrupted", slog.String("op", "file.Download"),
+			slog.Int64("fileId", id), slog.Any("error", err))
+	}
+	return nil
 }
 
 // handleDeleteFile serves DELETE /api/v1/files/{id}.

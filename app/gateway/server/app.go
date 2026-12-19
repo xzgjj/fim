@@ -125,6 +125,7 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodGet, "/api/v1/messages/{id}", true, a.handleGetMessageREST},
 		{http.MethodPost, "/api/v1/files/upload", true, a.handleUploadFile},
 		{http.MethodGet, "/api/v1/files/{id}", true, a.handleGetFile},
+		{http.MethodGet, "/api/v1/files/{id}/download", true, a.handleDownloadFile},
 		{http.MethodDelete, "/api/v1/files/{id}", true, a.handleDeleteFile},
 		{http.MethodGet, "/api/v1/call/ice", true, a.handleCallICE},
 		{http.MethodGet, "/api/v1/chat-files", true, a.handleListChatFiles},

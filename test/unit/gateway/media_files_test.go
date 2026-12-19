@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -326,6 +327,56 @@ func TestGatewayUploadRateLimitAndGetDeleteFile(t *testing.T) {
 	ck(t, env.Code == int(errno.InternalError), "nil file get: %+v", env)
 	env = parseEnv(t, hNil.do(http.MethodDelete, "/api/v1/files/1", nil, authNil))
 	ck(t, env.Code == int(errno.InternalError), "nil file delete: %+v", env)
+}
+
+func TestGatewayFileDownloadProxy(t *testing.T) {
+	pdfBytes := []byte("%PDF-1.7\nquarterly report")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/object" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(pdfBytes)))
+		_, _ = w.Write(pdfBytes)
+	}))
+	defer upstream.Close()
+
+	file := &fakeFileClient{getResp: &filepb.GetFileResp{
+		FileID: 42, Name: "季度报告.pdf", Size: int64(len(pdfBytes)), Mime: "application/pdf",
+		URL: upstream.URL + "/object",
+	}}
+	h, _ := newMediaGW(t, nil, file, nil)
+	auth := h.authed(t, 7, 77)
+	rec := h.do(http.MethodGet, "/api/v1/files/42/download", nil, auth)
+	ck(t, rec.Code == http.StatusOK, "download status: %d", rec.Code)
+	ck(t, bytes.Equal(rec.Body.Bytes(), pdfBytes), "download bytes mismatch")
+	ck(t, rec.Header().Get("Content-Type") == "application/pdf", "content-type: %q", rec.Header().Get("Content-Type"))
+	wantCD := mime.FormatMediaType("attachment", map[string]string{"filename": "季度报告.pdf"})
+	ck(t, rec.Header().Get("Content-Disposition") == wantCD, "content-disposition: %q want %q",
+		rec.Header().Get("Content-Disposition"), wantCD)
+	ck(t, rec.Header().Get("X-Content-Type-Options") == "nosniff", "nosniff header")
+	ck(t, all(file.getReq.UserID == 7, file.getReq.FileID == 42, file.getReq.Download), "download req: %+v", file.getReq)
+
+	// Bad id and RPC failure keep the unified JSON envelope.
+	env := parseEnv(t, h.do(http.MethodGet, "/api/v1/files/abc/download", nil, auth))
+	ck(t, env.Code == int(errno.InvalidParam), "bad id: %+v", env)
+	file.getErr = errno.New(errno.FileNotFound, "")
+	env = parseEnv(t, h.do(http.MethodGet, "/api/v1/files/42/download", nil, auth))
+	ck(t, env.Code == int(errno.FileNotFound), "rpc not found: %+v", env)
+
+	// Empty or failing upstream URL is reported as an internal error before streaming.
+	file.getErr = nil
+	file.getResp.URL = upstream.URL + "/missing"
+	env = parseEnv(t, h.do(http.MethodGet, "/api/v1/files/42/download", nil, auth))
+	ck(t, env.Code == int(errno.InternalError), "upstream error: %+v", env)
+	file.getResp.URL = ""
+	env = parseEnv(t, h.do(http.MethodGet, "/api/v1/files/42/download", nil, auth))
+	ck(t, env.Code == int(errno.InternalError), "empty url: %+v", env)
+
+	hNil, _ := newMediaGW(t, nil, nil, nil)
+	env = parseEnv(t, hNil.do(http.MethodGet, "/api/v1/files/1/download", nil, hNil.authed(t, 7, 78)))
+	ck(t, env.Code == int(errno.InternalError), "nil file download: %+v", env)
 }
 
 func TestGatewayGetUserAvatar(t *testing.T) {
