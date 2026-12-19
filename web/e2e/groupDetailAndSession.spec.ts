@@ -129,10 +129,36 @@ test("窄视口与页面缩放时聊天区保持三列，自己发送的短消�
   await page.setViewportSize({ width: 825, height: 900 });
   await page.goto("/contacts");
   await expect(page.getByTestId("contacts-view")).toBeVisible();
-  const contactsPanelWidth = await page.evaluate(
-    () => document.querySelector(".social-panel")?.getBoundingClientRect().width ?? 0
-  );
-  expect(contactsPanelWidth).toBeGreaterThan(300);
+  const contactsLayout = await page.evaluate(() => {
+    const panel = document.querySelector(".social-panel")?.getBoundingClientRect();
+    const detail = document.querySelector(".social-main")?.getBoundingClientRect();
+    return {
+      panelWidth: panel?.width ?? 0,
+      panelTop: panel?.top ?? 0,
+      detailWidth: detail?.width ?? 0,
+      detailTop: detail?.top ?? 0
+    };
+  });
+  expect(contactsLayout.panelWidth).toBeGreaterThan(150);
+  expect(contactsLayout.detailWidth).toBeGreaterThan(250);
+  expect(Math.abs(contactsLayout.detailTop - contactsLayout.panelTop)).toBeLessThan(5);
+
+  // 群聊页窄视口同样保持三列：右侧详情卡片不能被挤到第二行的窄列里竖排
+  await page.goto("/groups");
+  await expect(page.getByTestId("groups-view")).toBeVisible();
+  const groupsLayout = await page.evaluate(() => {
+    const panel = document.querySelector(".social-panel")?.getBoundingClientRect();
+    const detail = document.querySelector(".social-main")?.getBoundingClientRect();
+    return {
+      panelWidth: panel?.width ?? 0,
+      panelTop: panel?.top ?? 0,
+      detailWidth: detail?.width ?? 0,
+      detailTop: detail?.top ?? 0
+    };
+  });
+  expect(groupsLayout.panelWidth).toBeGreaterThan(150);
+  expect(groupsLayout.detailWidth).toBeGreaterThan(250);
+  expect(Math.abs(groupsLayout.detailTop - groupsLayout.panelTop)).toBeLessThan(5);
   await context.close();
 });
 

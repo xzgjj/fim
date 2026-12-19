@@ -2409,8 +2409,9 @@ select {
   .shell-layout {
     grid-template-columns: 56px minmax(0, 1fr);
   }
-  .shell-layout:has(> .conversation-pane) {
-    grid-template-columns: 56px 200px minmax(0, 1fr);
+  .shell-layout:has(> .conversation-pane),
+  .shell-layout:has(> .social-panel) {
+    grid-template-columns: 56px minmax(170px, 220px) minmax(0, 1fr);
   }
   .login-shell {
     grid-template-columns: 1fr;

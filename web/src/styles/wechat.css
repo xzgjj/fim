@@ -1066,7 +1066,10 @@ body {
 
   /* 聊天页有 导航栏 / 会话列表 / 聊天区 三个子项：若仍只有两列会把聊天区挤进第二行窄列，
      导致消息气泡被压缩成一字一行。这里显式保留第三列。 */
-  .shell-layout:has(> .conversation-pane) {
+  .shell-layout:has(> .conversation-pane),
+  /* 通讯录 / 群聊页有 导航栏 / 列表 / 详情 三个子项，同样需要保留三列，
+     否则右侧详情卡片会被挤到第二行 56px 的导航列里变成竖排文字。 */
+  .shell-layout:has(> .social-panel) {
     grid-template-columns: 56px minmax(170px, 220px) minmax(0, 1fr);
   }
 
