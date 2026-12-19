@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	gwcfg "fim/app/gateway/config"
 	groupcfg "fim/app/group/rpc/config"
 	usercfg "fim/app/user/rpc/config"
+	"fim/internal/reconcile"
 )
 
 // Build metadata may be overridden at link time via -ldflags.
@@ -39,6 +41,7 @@ commands:
   version                              print version metadata
   config check -f <file> --service <gateway|auth|user|conversation|file|group>
   health --url <base-url> [--timeout 3s]
+  reconcile [--conversation-dsn dsn] [--group-dsn dsn] [--user-dsn dsn] [--file-dsn dsn] [--fix] [--json]
 `
 
 // Run executes the CLI with args (excluding argv[0]) and returns an exit code.
@@ -59,6 +62,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runConfig(args[1:], stdout, stderr)
 	case "health":
 		return runHealth(args[1:], stdout, stderr)
+	case "reconcile":
+		return runReconcile(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		_, _ = io.WriteString(stdout, usageText)
 		return ExitOK
@@ -185,4 +190,122 @@ func runHealth(args []string, stdout, stderr io.Writer) int {
 	}
 	_, _ = fmt.Fprintf(stdout, "ok: %s healthy\n", *baseURL)
 	return ExitOK
+}
+
+type reconcileFlags struct {
+	conversation string
+	group        string
+	user         string
+	file         string
+	fix          bool
+	asJSON       bool
+}
+
+func runReconcile(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("reconcile", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var opts reconcileFlags
+	fs.StringVar(&opts.conversation, "conversation-dsn", os.Getenv("FIM_CONVERSATION_DB_DSN"), "conversation MySQL DSN")
+	fs.StringVar(&opts.group, "group-dsn", os.Getenv("FIM_GROUP_DB_DSN"), "group MySQL DSN")
+	fs.StringVar(&opts.user, "user-dsn", os.Getenv("FIM_USER_DB_DSN"), "user MySQL DSN")
+	fs.StringVar(&opts.file, "file-dsn", os.Getenv("FIM_FILE_DB_DSN"), "file MySQL DSN")
+	fs.BoolVar(&opts.fix, "fix", false, "repair fixable findings")
+	fs.BoolVar(&opts.asJSON, "json", false, "print JSON report")
+	if err := fs.Parse(args); err != nil {
+		return ExitUsage
+	}
+	if opts.conversation == "" && opts.group == "" && opts.user == "" && opts.file == "" {
+		_, _ = fmt.Fprintln(stderr, "reconcile: at least one --*-dsn (or FIM_*_DB_DSN) is required")
+		return ExitUsage
+	}
+	svc, closeFn, err := buildReconcileService(opts)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "reconcile: %v\n", err)
+		return ExitError
+	}
+	defer closeFn()
+	report, err := svc.Audit(context.Background(), opts.fix)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "reconcile: %v\n", err)
+		return ExitError
+	}
+	if err := writeReconcileReport(stdout, report, opts.asJSON); err != nil {
+		_, _ = fmt.Fprintf(stderr, "reconcile: write report: %v\n", err)
+		return ExitError
+	}
+	if report.Remaining > 0 {
+		return ExitError
+	}
+	return ExitOK
+}
+
+type reconcileBuilder struct {
+	svc    *reconcile.Service
+	stores []*reconcile.MySQLStore
+}
+
+func (b *reconcileBuilder) open(name, dsn string) (*reconcile.MySQLStore, error) {
+	if dsn == "" {
+		return nil, nil
+	}
+	st, err := reconcile.Open(context.Background(), dsn)
+	if err != nil {
+		b.close()
+		return nil, fmt.Errorf("%s database connection failed: %w", name, err)
+	}
+	b.stores = append(b.stores, st)
+	return st, nil
+}
+
+func (b *reconcileBuilder) close() {
+	for _, st := range b.stores {
+		_ = st.Close()
+	}
+}
+
+func buildReconcileService(opts reconcileFlags) (*reconcile.Service, func(), error) {
+	b := &reconcileBuilder{svc: &reconcile.Service{}}
+	conv, err := b.open("conversation", opts.conversation)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	if conv != nil {
+		b.svc.Conversations = conv
+	}
+	group, err := b.open("group", opts.group)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	if group != nil {
+		b.svc.Groups = group
+	}
+	user, err := b.open("user", opts.user)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	if user != nil {
+		b.svc.Users = user
+	}
+	file, err := b.open("file", opts.file)
+	if err != nil {
+		return nil, func() {}, err
+	}
+	if file != nil {
+		b.svc.Files = file
+	}
+	return b.svc, b.close, nil
+}
+
+func writeReconcileReport(w io.Writer, report reconcile.Report, asJSON bool) error {
+	if asJSON {
+		return json.NewEncoder(w).Encode(report)
+	}
+	for _, f := range report.Findings {
+		if _, err := fmt.Fprintf(w, "%s count=%d fixed=%d remaining=%d fixable=%t: %s\n",
+			f.Check, f.Count, f.Fixed, f.Remaining, f.Fixable, f.Detail); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintf(w, "summary remaining=%d\n", report.Remaining)
+	return err
 }

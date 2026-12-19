@@ -166,6 +166,26 @@ func TestCLIConfigCheckInvalidConfigs(t *testing.T) {
 	}
 }
 
+func TestCLIReconcileUsageAndConnectionError(t *testing.T) {
+	for _, k := range []string{"FIM_CONVERSATION_DB_DSN", "FIM_GROUP_DB_DSN", "FIM_USER_DB_DSN", "FIM_FILE_DB_DSN"} {
+		t.Setenv(k, "")
+	}
+	if code, _, errOut := runCLI("reconcile"); code != cli.ExitUsage || !strings.Contains(errOut, "at least one") {
+		t.Fatalf("no dsn code=%d err=%q", code, errOut)
+	}
+	if code, _, _ := runCLI("reconcile", "--bogus"); code != cli.ExitUsage {
+		t.Fatalf("bad flag code=%d", code)
+	}
+	badDSN := "fim:secret@tcp(127.0.0.1:1)/fim?timeout=100ms"
+	code, _, errOut := runCLI("reconcile", "--conversation-dsn", badDSN)
+	if code != cli.ExitError || !strings.Contains(errOut, "conversation database connection failed") {
+		t.Fatalf("bad dsn code=%d err=%q", code, errOut)
+	}
+	if strings.Contains(errOut, "secret") {
+		t.Fatalf("error leaked dsn password: %q", errOut)
+	}
+}
+
 func TestCLIExtraUsageBranches(t *testing.T) {
 	if code, _, _ := runCLI("version", "extra"); code != cli.ExitUsage {
 		t.Fatalf("version with extra args code=%d", code)
