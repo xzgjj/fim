@@ -1,6 +1,8 @@
 import { defineStore } from "pinia";
 
 import { useAuthStore } from "@/stores/auth";
+import type { ConversationDTO } from "@/types";
+import { conversationRemarkKey, groupRemarkKey, remarkOfConversation, remarkOfUser } from "@/utils/remark";
 
 /**
  * 账号级本地偏好（per-account preferences）。
@@ -130,7 +132,13 @@ export const usePreferencesStore = defineStore("preferences", {
   }),
   getters: {
     isMuted: (state) => (conversationId: number): boolean => state.prefs.muted.includes(conversationId),
-    remarkOf: (state) => (conversationId: number): string => state.prefs.remarks[String(conversationId)] ?? "",
+    remarkOf: (state) => (conversationId: number): string =>
+      state.prefs.remarks[groupRemarkKey(conversationId)] ?? state.prefs.remarks[String(conversationId)] ?? "",
+    remarkOfConversation: (state) => (
+      conv: Pick<ConversationDTO, "id" | "peer"> | undefined,
+      conversationId: number
+    ): string => remarkOfConversation(state.prefs, conv, conversationId),
+    remarkOfUser: (state) => (userId: number): string => remarkOfUser(state.prefs, userId),
     clearedSeqOf: (state) => (conversationId: number): number => state.prefs.cleared[String(conversationId)] ?? 0,
     isGroupSaved: (state) => (groupId: number): boolean => !state.prefs.unsavedGroups.includes(groupId),
     isConversationVisible: (state) => (conversationId: number, seq: number): boolean => {
@@ -186,6 +194,27 @@ export const usePreferencesStore = defineStore("preferences", {
       const trimmed = remark.trim();
       if (trimmed) this.prefs.remarks[key] = trimmed;
       else delete this.prefs.remarks[key];
+      this.persist();
+    },
+    /**
+     * 按会话写入备注：单聊落到 u:<userId>（通讯录与对话列表共用），群聊落到 g:<convId>，
+     * 同时镜像旧版会话 id 键，保证 `remarkOf(conversationId)` 与历史数据仍可读到。
+     */
+    setRemarkForConversation(
+      conversationId: number,
+      conv: Pick<ConversationDTO, "id" | "peer"> | undefined,
+      remark: string
+    ): void {
+      const canonical = conversationRemarkKey(conv, conversationId);
+      const legacy = String(conversationId);
+      const trimmed = remark.trim();
+      if (trimmed) {
+        this.prefs.remarks[canonical] = trimmed;
+        this.prefs.remarks[legacy] = trimmed;
+      } else {
+        delete this.prefs.remarks[canonical];
+        delete this.prefs.remarks[legacy];
+      }
       this.persist();
     },
     /** 记录清空水位；返回写入后的水位，方便页面同步本地列表。 */

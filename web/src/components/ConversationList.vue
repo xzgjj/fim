@@ -9,6 +9,7 @@ import type { ConversationDTO } from "@/types";
 import type { GroupDTO } from "@/types/social";
 import { usePreferencesStore } from "@/stores/preferences";
 import { messagePreview } from "@/utils/format";
+import { displayTitle } from "@/utils/remark";
 
 const props = defineProps<{
   conversations: ConversationDTO[];
@@ -38,7 +39,7 @@ function isMuted(conv: ConversationDTO): boolean {
 
 function titleOf(conv: ConversationDTO): string {
   const groupName = conv.group?.name || props.groups?.find((g) => g.conversationId === conv.id)?.name;
-  return conv.peer?.nickname || conv.peer?.account || groupName || `会话 ${conv.id}`;
+  return displayTitle(conv, prefs.remarkOfConversation(conv, conv.id), groupName);
 }
 
 function previewOf(conv: ConversationDTO): string {

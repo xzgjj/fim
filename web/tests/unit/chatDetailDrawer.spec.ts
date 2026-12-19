@@ -83,13 +83,17 @@ describe("ChatDetailDrawer（单聊好友面板）", () => {
     expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual([false]);
   });
 
-  it("备注保存到账号偏好", async () => {
-    const { wrapper, prefs } = await mountDrawer();
+  it("备注保存到账号偏好并同步通讯录与对话标题", async () => {
+    const { wrapper, prefs, conversation } = await mountDrawer();
     await wrapper.get('[data-testid="detail-peer-remark-edit"]').trigger("click");
     const input = wrapper.get('[data-testid="detail-peer-remark-input"]');
     await input.setValue("老同学");
     await input.trigger("keyup.enter");
     expect(prefs.remarkOf(20)).toBe("老同学");
+    expect(prefs.remarkOfUser(9)).toBe("老同学");
+    expect(conversation.titleOf(conversation.list[0]!)).toBe("老同学");
+    await flushPromises();
+    expect(wrapper.get('[data-testid="detail-peer-name"]').text()).toBe("老同学");
   });
 
   it("免打扰与置顶开关生效", async () => {

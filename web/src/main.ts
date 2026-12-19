@@ -1,4 +1,5 @@
 import { createPinia } from "pinia";
+import { watch } from "vue";
 import { createApp } from "vue";
 import "element-plus/dist/index.css";
 
@@ -32,8 +33,15 @@ async function bootstrap(): Promise<void> {
   const contactStore = useContactStore(pinia);
   const groupStore = useGroupStore(pinia);
   const preferences = usePreferencesStore(pinia);
-  preferences.bindAccount(auth.userId);
-  installUiScale(preferences.prefs.uiScale);
+  // 登录/切换账号后把偏好重新绑定到当前账号，避免备注等账号级偏误写到 guest 键。
+  watch(
+    () => auth.userId,
+    (userId) => {
+      preferences.bindAccount(userId);
+      installUiScale(preferences.prefs.uiScale);
+    },
+    { immediate: true }
+  );
 
   const clearSessionState = (): void => {
     messageStore.reset();

@@ -63,6 +63,33 @@ test("contacts, friend search, group creation and management work end to end", a
   await context.close();
 });
 
+test("修改好友备注后对话框标题、会话列表和通讯录同步更新", async ({ browser }) => {
+  const backend = new MockBackend();
+  const context = await browser.newContext();
+  await backend.install(context);
+  const page = await context.newPage();
+  await loginAs(page, "alice");
+
+  await page.getByTestId("conversation-item").filter({ hasText: "Bob" }).click();
+  await expect(page.getByTestId("chat-header-title")).toHaveText("Bob");
+  await page.getByTestId("open-chat-detail").click();
+  await page.getByTestId("detail-peer-remark-edit").click();
+  await page.getByTestId("detail-peer-remark-input").fill("老同学");
+  await page.getByTestId("detail-peer-remark-input").press("Enter");
+
+  await expect(page.getByTestId("chat-header-title")).toHaveText("老同学");
+  await expect(page.getByTestId("conversation-item").filter({ hasText: "老同学" })).toBeVisible();
+
+  await page.goto("/contacts");
+  await expect(page.getByTestId("friend-item").filter({ hasText: "老同学" })).toBeVisible();
+  await expect(page.getByTestId("contact-remark")).toContainText("老同学");
+
+  // 刷新后本地备注仍生效
+  await page.reload();
+  await expect(page.getByTestId("friend-item").filter({ hasText: "老同学" })).toBeVisible();
+  await context.close();
+});
+
 test("blocked friend remains recoverable after reload and can be unblocked", async ({ browser }) => {
   const backend = new MockBackend();
   const context = await browser.newContext();

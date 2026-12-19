@@ -114,6 +114,27 @@ describe("preferences 持久化", () => {
     expect(prefs.remarkOf(3)).toBe("");
   });
 
+  it("会话备注按单聊对端/群聊会话归一化存储，并能被通讯录与对话标题读取", () => {
+    const prefs = usePreferencesStore();
+    prefs.bindAccount(1);
+    prefs.setRemarkForConversation(20, { id: 20, peer: { userId: 9 } as never }, "  老同学 ");
+    expect(prefs.remarkOfUser(9)).toBe("老同学");
+    expect(prefs.remarkOfConversation({ id: 20, peer: { userId: 9 } as never }, 20)).toBe("老同学");
+    // 兼容旧接口按会话 id 读取
+    expect(prefs.remarkOf(20)).toBe("老同学");
+    prefs.setRemarkForConversation(20, { id: 20, peer: { userId: 9 } as never }, "");
+    expect(prefs.remarkOfUser(9)).toBe("");
+    expect(prefs.remarkOfConversation({ id: 20, peer: { userId: 9 } as never }, 20)).toBe("");
+    expect(prefs.remarkOf(20)).toBe("");
+
+    prefs.setRemarkForConversation(10, { id: 10 }, "研发群");
+    expect(prefs.remarkOfConversation({ id: 10 }, 10)).toBe("研发群");
+    expect(prefs.remarkOf(10)).toBe("研发群");
+    // 旧版本仅按会话 id 存储的备注仍可读取
+    prefs.prefs.remarks = { "30": "旧备注" };
+    expect(prefs.remarkOfConversation({ id: 30, peer: { userId: 15 } as never }, 30)).toBe("旧备注");
+  });
+
   it("setUiScale / setNotify 落盘", () => {
     const prefs = usePreferencesStore();
     prefs.bindAccount(4);

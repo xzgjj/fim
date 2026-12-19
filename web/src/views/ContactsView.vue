@@ -26,6 +26,7 @@ import { runtime } from "@/config/runtime";
 import { useAuthStore } from "@/stores/auth";
 import { useContactStore } from "@/stores/contact";
 import { useConversationStore } from "@/stores/conversation";
+import { usePreferencesStore } from "@/stores/preferences";
 import type { FriendDTO, PublicUserDTO } from "@/types/social";
 import { debounce } from "@/utils/debounce";
 import { errorMessage } from "@/utils/error";
@@ -33,6 +34,7 @@ import { errorMessage } from "@/utils/error";
 const auth = useAuthStore();
 const contact = useContactStore();
 const conversation = useConversationStore();
+const prefs = usePreferencesStore();
 const router = useRouter();
 const profile = useProfileDialog();
 
@@ -61,7 +63,7 @@ const filteredFriends = computed(() => {
   const keyword = friendKeyword.value.trim().toLowerCase();
   if (!keyword) return contact.friends;
   return contact.friends.filter((friend) =>
-    [friend.alias, friend.nickname, friend.account]
+    [prefs.remarkOfUser(friend.userId), friend.alias, friend.nickname, friend.account]
       .filter(Boolean)
       .some((field) => String(field).toLowerCase().includes(keyword))
   );
@@ -77,8 +79,12 @@ function isOnline(friend: FriendDTO): boolean {
   return contact.onlineMap[friend.userId] ?? friend.online;
 }
 
+function remarkOf(friend: FriendDTO): string {
+  return prefs.remarkOfUser(friend.userId) || friend.alias || "";
+}
+
 function displayName(friend: FriendDTO): string {
-  return friend.alias || friend.nickname || friend.account;
+  return remarkOf(friend) || friend.nickname || friend.account;
 }
 
 async function selectFriend(friend: FriendDTO): Promise<void> {
@@ -415,7 +421,7 @@ onMounted(() => {
             />
             <h2>{{ displayName(selected) }}</h2>
             <div class="contact-account">账号：{{ selected.account }}</div>
-            <div v-if="selected.alias" class="contact-meta">备注：{{ selected.alias }}</div>
+            <div v-if="remarkOf(selected)" class="contact-meta" data-testid="contact-remark">备注：{{ remarkOf(selected) }}</div>
             <div v-if="selectedProfile?.signature" class="contact-signature">{{ selectedProfile.signature }}</div>
             <div class="contact-status">
               <span :class="['status-dot', isOnline(selected) ? 'open' : 'closed']" />

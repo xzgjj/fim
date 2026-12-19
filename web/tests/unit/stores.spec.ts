@@ -9,6 +9,7 @@ import { setRealtimeClient } from "@/realtime/instance";
 import { useAuthStore } from "@/stores/auth";
 import { useConversationStore } from "@/stores/conversation";
 import { useMessageStore } from "@/stores/message";
+import { usePreferencesStore } from "@/stores/preferences";
 import type { ConversationDTO, Frame, MessageDTO } from "@/types";
 import { ApiError, ErrorCode } from "@/utils/error";
 
@@ -24,7 +25,8 @@ function setup() {
   });
   const conv = useConversationStore();
   const messages = useMessageStore();
-  return { auth, conv, messages };
+  const prefs = usePreferencesStore();
+  return { auth, conv, messages, prefs };
 }
 
 function stubRealtime() {
@@ -222,6 +224,22 @@ describe("conversation store", () => {
     expect(item?.lastSeq).toBe(2);
     conv.applyConversationUpdate({ id: 20, lastSeq: 3 });
     expect(conv.list.find((c) => c.id === 20)?.groupId).toBe(88);
+  });
+
+  it("conversation.titleOf 实时反映备注，清除备注后恢复原名", () => {
+    const { conv, prefs } = setup();
+    prefs.bindAccount(1);
+    conv.upsertConversation({
+      id: 10,
+      type: 1,
+      peer: { userId: 2, account: "bob", nickname: "Bob", avatarFileId: 0 }
+    });
+    const item = conv.list[0]!;
+    expect(conv.titleOf(item)).toBe("Bob");
+    prefs.setRemarkForConversation(10, item, "老同学");
+    expect(conv.titleOf(item)).toBe("老同学");
+    prefs.setRemarkForConversation(10, item, "");
+    expect(conv.titleOf(item)).toBe("Bob");
   });
 });
 

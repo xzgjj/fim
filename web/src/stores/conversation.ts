@@ -2,7 +2,9 @@ import { defineStore } from "pinia";
 
 import { conversationApi } from "@/api/conversation";
 import { runtime } from "@/config/runtime";
+import { usePreferencesStore } from "@/stores/preferences";
 import type { ConversationDTO, MessageDTO, PresenceState } from "@/types";
+import { displayTitle } from "@/utils/remark";
 
 function sortConversations(list: ConversationDTO[]): void {
   list.sort((a, b) => {
@@ -15,10 +17,8 @@ function sortConversations(list: ConversationDTO[]): void {
   });
 }
 
-function conversationTitle(conv: ConversationDTO): string {
-  if (conv.peer) return conv.peer.nickname || conv.peer.account || `用户 ${conv.peer.userId}`;
-  if (conv.group) return conv.group.name;
-  return `会话 ${conv.id}`;
+function conversationTitle(conv: ConversationDTO, remark = ""): string {
+  return displayTitle(conv, remark);
 }
 
 export const useConversationStore = defineStore("conversation", {
@@ -33,7 +33,10 @@ export const useConversationStore = defineStore("conversation", {
   getters: {
     activeConversation: (state): ConversationDTO | undefined =>
       state.list.find((c) => c.id === state.activeId),
-    titleOf: () => conversationTitle
+    titleOf() {
+      const prefs = usePreferencesStore();
+      return (conv: ConversationDTO): string => conversationTitle(conv, prefs.remarkOfConversation(conv, conv.id));
+    }
   },
   actions: {
     async fetchList(reset = true): Promise<void> {

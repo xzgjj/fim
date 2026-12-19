@@ -134,7 +134,7 @@ watch(
       searchKeyword.value = "";
       return;
     }
-    remark.value = convId ? prefs.remarkOf(convId) : "";
+    remark.value = convId ? prefs.remarkOfConversation(conversationItem.value, convId) : "";
     if (props.groupId !== null && props.groupId > 0) void loadGroup();
   },
   { immediate: true }
@@ -198,7 +198,7 @@ async function onAvatarChange(event: Event): Promise<void> {
 
 function saveRemark(): void {
   if (!props.conversationId) return;
-  prefs.setRemark(props.conversationId, remark.value);
+  prefs.setRemarkForConversation(props.conversationId, conversationItem.value, remark.value);
   editingRemark.value = false;
   ElMessage.success("备注已保存");
 }

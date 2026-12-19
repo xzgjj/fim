@@ -57,7 +57,7 @@ watch(
       editingRemark.value = false;
       return;
     }
-    remark.value = convId ? prefs.remarkOf(convId) : "";
+    remark.value = convId ? prefs.remarkOfConversation(conversationItem.value, convId) : "";
   },
   { immediate: true }
 );
@@ -70,7 +70,7 @@ function openFiles(): void {
 
 function saveRemark(): void {
   if (!props.conversationId) return;
-  prefs.setRemark(props.conversationId, remark.value);
+  prefs.setRemarkForConversation(props.conversationId, conversationItem.value, remark.value);
   editingRemark.value = false;
   ElMessage.success("备注已保存");
 }
