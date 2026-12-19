@@ -35,6 +35,14 @@ func (s *Service) RecallMessage(ctx context.Context, req *pb.RecallMessageReq) (
 	if err != nil {
 		return nil, mapSendErr(s.storeErr("get message", err, errno.MessageNotFound))
 	}
+	// Idempotent recall is read-only and keeps working even after the
+	// conversation is dissolved, matching the previous behavior.
+	if hint.Status == model.MessageRecalled {
+		if hint.SenderID != uint64(req.UserID) {
+			return nil, errno.New(errno.RecallExpired, "仅本人消息可撤回")
+		}
+		return recallResp(hint, hint.ConversationID, recalledTime(hint)), nil
+	}
 	var resp *pb.RecallMessageResp
 	err = s.o.Store.Transaction(ctx, func(tx model.Store) error {
 		var txErr error

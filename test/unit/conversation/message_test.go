@@ -280,6 +280,10 @@ func TestRecallMessage(t *testing.T) {
 	again, err := svc.RecallMessage(ctx, &convpb.RecallMessageReq{UserID: 1, MessageID: sent.MessageID})
 	require(t, err == nil && again.RecalledAt == resp.RecalledAt, "idempotent recall resp=%+v err=%v", again, err)
 	require(t, len(st.msgs) == tipsBefore, "idempotent recall inserted extra message")
+	st.convs[10].Status = model.ConversationDissolved
+	afterDissolve, err := svc.RecallMessage(ctx, &convpb.RecallMessageReq{UserID: 1, MessageID: sent.MessageID})
+	require(t, err == nil && afterDissolve.RecalledAt == resp.RecalledAt, "dissolved idempotent recall resp=%+v err=%v", afterDissolve, err)
+	wantCode(t, recallErr(svc, 2, sent.MessageID), errno.RecallExpired)
 }
 
 func TestMarkReadClampAndMonotonic(t *testing.T) {
