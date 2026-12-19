@@ -44,6 +44,7 @@ for svc in "${accounts[@]}"; do
   for host in 127.0.0.1 localhost; do
     sql_parts+=("CREATE USER IF NOT EXISTS 'fim_${svc}'@'${host}' IDENTIFIED BY '${pw}'${REQUIRE_CLAUSE};")
     sql_parts+=("ALTER USER 'fim_${svc}'@'${host}' IDENTIFIED BY '${pw}'${REQUIRE_CLAUSE};")
+    sql_parts+=("REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'fim_${svc}'@'${host}';")
     sql_parts+=("GRANT SELECT, INSERT, UPDATE, DELETE ON fim_${svc}.* TO 'fim_${svc}'@'${host}';")
   done
 done
