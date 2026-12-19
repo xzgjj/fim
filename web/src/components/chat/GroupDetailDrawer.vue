@@ -627,19 +627,6 @@ async function disbandGroup(): Promise<void> {
   margin-top: 4px;
 }
 
-.notice-textarea {
-  width: 100%;
-  height: auto;
-  margin-top: 10px;
-  padding: 8px;
-  resize: vertical;
-  font-family: inherit;
-}
-
-.notice-item small {
-  color: #999;
-}
-
 .invite-friends {
   display: flex;
   flex-direction: column;
