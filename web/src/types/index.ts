@@ -183,6 +183,9 @@ export interface UploadResult {
 export interface FileAccess {
   fileId: number;
   uploaderId?: number;
+  name?: string;
+  size?: number;
+  mime?: string;
   url: string;
   expiresAt: number;
 }

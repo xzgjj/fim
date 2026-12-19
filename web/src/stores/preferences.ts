@@ -21,6 +21,15 @@ export interface NotifyPreferences {
   preview: boolean;
 }
 
+export interface FilePreferences {
+  /** 收到不超过 200MB 的文件时自动保存到默认保存文件夹。 */
+  autoDownload: boolean;
+  /** 以只读方式打开聊天中的文件。 */
+  openReadonly: boolean;
+  /** 用户授权的默认保存文件夹名称；为空表示跟随浏览器下载目录。 */
+  savePath: string;
+}
+
 export interface Preferences {
   /** 界面缩放："auto" 跟随视口，数字为固定比例（100/110/125）。 */
   uiScale: "auto" | number;
@@ -35,6 +44,7 @@ export interface Preferences {
   remarks: Record<string, string>;
   /** 取消「保存到通讯录」的群 id（默认全部已保存）。 */
   unsavedGroups: number[];
+  files: FilePreferences;
 }
 
 const PREF_KEY_PREFIX = "fim.prefs.";
@@ -48,7 +58,8 @@ export function defaultPreferences(): Preferences {
     muted: [],
     cleared: {},
     remarks: {},
-    unsavedGroups: []
+    unsavedGroups: [],
+    files: { autoDownload: true, openReadonly: true, savePath: "" }
   };
 }
 
@@ -105,6 +116,13 @@ export function parsePreferences(raw: string | null): Preferences {
   base.remarks = stringRecord(data.remarks);
   if (Array.isArray(data.unsavedGroups)) {
     base.unsavedGroups = data.unsavedGroups.filter((id): id is number => typeof id === "number" && Number.isFinite(id));
+  }
+  const files = data.files;
+  if (files && typeof files === "object") {
+    const f = files as Record<string, unknown>;
+    if (typeof f.autoDownload === "boolean") base.files.autoDownload = f.autoDownload;
+    if (typeof f.openReadonly === "boolean") base.files.openReadonly = f.openReadonly;
+    if (typeof f.savePath === "string") base.files.savePath = f.savePath.trim();
   }
   return base;
 }
@@ -170,6 +188,10 @@ export const usePreferencesStore = defineStore("preferences", {
     },
     setNotify(patch: Partial<NotifyPreferences>): void {
       this.prefs.notify = { ...this.prefs.notify, ...patch };
+      this.persist();
+    },
+    setFiles(patch: Partial<FilePreferences>): void {
+      this.prefs.files = { ...this.prefs.files, ...patch };
       this.persist();
     },
     toggleMute(conversationId: number, muted?: boolean): boolean {

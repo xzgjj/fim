@@ -155,6 +155,20 @@ describe("preferences 持久化", () => {
     expect(prefs.prefs).toEqual(defaultPreferences());
   });
 
+  it("文件管理偏好逐字段解析并落盘", () => {
+    const parsed = parsePreferences(
+      JSON.stringify({ files: { autoDownload: false, openReadonly: "no", savePath: "  FIM Files  " } })
+    );
+    expect(parsed.files).toEqual({ autoDownload: false, openReadonly: true, savePath: "FIM Files" });
+    expect(defaultPreferences().files).toEqual({ autoDownload: true, openReadonly: true, savePath: "" });
+
+    const prefs = usePreferencesStore();
+    prefs.bindAccount(6);
+    prefs.setFiles({ autoDownload: false });
+    prefs.setFiles({ savePath: "聊天文件" });
+    expect(readPreferences(6).files).toEqual({ autoDownload: false, openReadonly: true, savePath: "聊天文件" });
+  });
+
   it("保存到通讯录开关默认保存，取消后落盘且跨登录恢复", () => {
     const prefs = usePreferencesStore();
     prefs.bindAccount(5);

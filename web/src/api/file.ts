@@ -18,6 +18,9 @@ export const fileApi = {
   getAccess(fileId: number): Promise<FileAccess> {
     return http.get<FileAccess>(`/files/${fileId}`);
   },
+  getDownloadAccess(fileId: number): Promise<FileAccess> {
+    return http.get<FileAccess>(`/files/${fileId}?download=1`);
+  },
   deleteFile(fileId: number): Promise<{ fileId: number }> {
     return http.delete<{ fileId: number }>(`/files/${fileId}`);
   }

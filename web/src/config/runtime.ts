@@ -71,9 +71,15 @@ export interface RuntimeConfig {
     broadcastThreshold: number;
   };
   file: {
-    /** [需实测/查询硬件手册后填写] local pre-check max upload size in bytes; mirrors server file.max_size */
+    /** max upload size in bytes for documents, images and voice; mirrors server file.max_size */
     maxSize: number;
-    /** [需实测/查询硬件手册后填写] signed URL TTL hint in ms; mirrors server file.url_ttl */
+    /** max upload size in bytes for videos; mirrors server file.video_max_size */
+    videoMaxSize: number;
+    /** max files attached to one send action */
+    maxCount: number;
+    /** files at or below this size may be auto-downloaded */
+    autoDownloadMaxSize: number;
+    /** signed URL TTL hint in ms; mirrors server file.url_ttl */
     urlTtl: number;
   };
   voice: {
@@ -140,8 +146,11 @@ const DEFAULTS: RuntimeConfig = {
     broadcastThreshold: 200 // [需实测/查询硬件手册后填写]
   },
   file: {
-    maxSize: 50 * 1024 * 1024, // [需实测/查询硬件手册后填写]
-    urlTtl: 5 * 60 * 1000 // [需实测/查询硬件手册后填写]
+    maxSize: 100 * 1024 * 1024,
+    videoMaxSize: 500 * 1024 * 1024,
+    maxCount: 20,
+    autoDownloadMaxSize: 200 * 1024 * 1024,
+    urlTtl: 5 * 60 * 1000
   },
   voice: {
     maxDuration: 60 // [需实测/查询硬件手册后填写]
@@ -252,6 +261,11 @@ function applyMediaSnakeSections(source: Record<string, unknown>): void {
   const file = source.file as Record<string, unknown> | undefined;
   if (file) {
     if (typeof file.max_size === "number") runtime.file.maxSize = file.max_size;
+    if (typeof file.video_max_size === "number") runtime.file.videoMaxSize = file.video_max_size;
+    if (typeof file.max_count === "number") runtime.file.maxCount = file.max_count;
+    if (typeof file.auto_download_max_size === "number") {
+      runtime.file.autoDownloadMaxSize = file.auto_download_max_size;
+    }
     if (typeof file.url_ttl === "number") runtime.file.urlTtl = file.url_ttl;
   }
   const voice = source.voice as Record<string, unknown> | undefined;
