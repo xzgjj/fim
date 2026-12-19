@@ -61,6 +61,34 @@ CREATE TABLE IF NOT EXISTS message (
   KEY idx_poster_ref (poster_ref_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+-- 消息冷归档（迁移 006）：结构同热表并保留文件引用生成列；归档任务计划见 006_message_archive.sql。
+CREATE TABLE IF NOT EXISTS message_archive (
+  id BIGINT UNSIGNED NOT NULL,
+  conversation_id BIGINT UNSIGNED NOT NULL,
+  seq BIGINT NOT NULL,
+  sender_id BIGINT UNSIGNED NOT NULL,
+  msg_type TINYINT NOT NULL DEFAULT 1,
+  content JSON NOT NULL,
+  client_msg_id VARCHAR(64) NOT NULL DEFAULT '',
+  reply_to_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  status TINYINT NOT NULL DEFAULT 0 COMMENT '0=正常 1=已撤回',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  recalled_at DATETIME(3) NULL DEFAULT NULL,
+  file_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS (
+    CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.fileId')) AS UNSIGNED)
+  ) STORED,
+  poster_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS (
+    CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.posterFileId')) AS UNSIGNED)
+  ) STORED,
+  archived_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY idx_archive_conv_seq (conversation_id, seq),
+  KEY idx_archive_created (created_at, id),
+  KEY idx_archive_file_ref (file_ref_id),
+  KEY idx_archive_poster_ref (poster_ref_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 -- 统一事务性 outbox（五库同构，见 spec4-5）
 CREATE TABLE IF NOT EXISTS outbox_event (
   id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,

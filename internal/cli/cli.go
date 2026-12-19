@@ -42,6 +42,7 @@ commands:
   config check -f <file> --service <gateway|auth|user|conversation|file|group>
   health --url <base-url> [--timeout 3s]
   reconcile [--conversation-dsn dsn] [--group-dsn dsn] [--user-dsn dsn] [--file-dsn dsn] [--fix] [--json]
+  outbox replay --dsn dsn [--ids id,id] [--limit 100] [--json]
 `
 
 // Run executes the CLI with args (excluding argv[0]) and returns an exit code.
@@ -64,6 +65,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runHealth(args[1:], stdout, stderr)
 	case "reconcile":
 		return runReconcile(args[1:], stdout, stderr)
+	case "outbox":
+		return runOutbox(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		_, _ = io.WriteString(stdout, usageText)
 		return ExitOK

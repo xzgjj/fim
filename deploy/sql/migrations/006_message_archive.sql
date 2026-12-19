@@ -1,0 +1,37 @@
+-- 006: 消息冷归档表与归档方案（仅建表，不自动搬迁现有数据）。
+--
+-- 归档触发与执行方案：
+-- 1. 触发条件：message 热表超过 1000 万行或最老消息 created_at 超过 180 天（可按产品保留期调整）。
+-- 2. 迁移批次：低峰期按 (created_at, id) 游标每批 1000 条；同事务先 INSERT IGNORE 到 message_archive，
+--    再按 id + created_at < cutoff 删除热表对应行，并校验两边 RowsAffected 相等。
+-- 3. 一致性：收藏表 user_favorite 保存消息快照，不受搬迁影响；归档表保留 file_ref_id/poster_ref_id，
+--    启用归档历史查询前需让 IsFileReferenced/CanAccessFile 同时覆盖 message_archive。
+-- 4. 冷存储：归档表保留 2 年后导出对象存储并清理；任务使用最小权限账号，不持有长事务。
+USE fim_conversation;
+
+CREATE TABLE IF NOT EXISTS message_archive (
+  id BIGINT UNSIGNED NOT NULL,
+  conversation_id BIGINT UNSIGNED NOT NULL,
+  seq BIGINT NOT NULL,
+  sender_id BIGINT UNSIGNED NOT NULL,
+  msg_type TINYINT NOT NULL DEFAULT 1,
+  content JSON NOT NULL,
+  client_msg_id VARCHAR(64) NOT NULL DEFAULT '',
+  reply_to_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  status TINYINT NOT NULL DEFAULT 0 COMMENT '0=正常 1=已撤回',
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  recalled_at DATETIME(3) NULL DEFAULT NULL,
+  file_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS (
+    CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.fileId')) AS UNSIGNED)
+  ) STORED,
+  poster_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS (
+    CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.posterFileId')) AS UNSIGNED)
+  ) STORED,
+  archived_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY idx_archive_conv_seq (conversation_id, seq),
+  KEY idx_archive_created (created_at, id),
+  KEY idx_archive_file_ref (file_ref_id),
+  KEY idx_archive_poster_ref (poster_ref_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

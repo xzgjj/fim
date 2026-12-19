@@ -231,6 +231,49 @@ func TestOutboxRelayConcurrentRelayersPublishOnce(t *testing.T) {
 	mustTrue(t, pending == 0, "pending rows left=%d", pending)
 }
 
+func TestOutboxReplayDLQResetsEligibleRows(t *testing.T) {
+	fx := newServiceFixture(t, nil)
+	now := time.Now()
+	old := now.Add(-2 * time.Hour)
+	future := now.Add(time.Hour)
+	rows := []outbox.Row{
+		{EventID: "replay-failed", Topic: "t", MsgKey: "k", Payload: []byte(`{"n":1}`), Status: outbox.StatusFailed, RetryCount: 3, NextRetryAt: &old},
+		{EventID: "replay-dlq", Topic: "t", MsgKey: "k", Payload: []byte(`{"n":2}`), Status: outbox.StatusDLQSent, RetryCount: 4, PublishedAt: &old, NextRetryAt: &old},
+		{EventID: "replay-pending", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPending},
+		{EventID: "replay-published", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusPublished, PublishedAt: &old},
+		{EventID: "replay-leased", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusFailed, LockedUntil: &future},
+		{EventID: "replay-selected", Topic: "t", MsgKey: "k", Payload: []byte(`{}`), Status: outbox.StatusDLQSent, PublishedAt: &old},
+	}
+	for i := range rows {
+		mustNoErr(t, fx.db.Create(&rows[i]).Error, "seed replay row")
+	}
+	byEvent := map[string]uint64{}
+	for _, r := range rows {
+		byEvent[r.EventID] = r.ID
+	}
+	res, err := outbox.ReplayDLQ(context.Background(), fx.db, nil, 2, now)
+	mustNoErr(t, err, "ReplayDLQ first batch")
+	mustTrue(t, res.Replayed == 2 && len(res.IDs) == 2, "first replay result=%+v", res)
+	for _, id := range res.IDs {
+		var row outbox.Row
+		mustNoErr(t, fx.db.First(&row, id).Error, "reload replayed row")
+		mustTrue(t, row.Status == outbox.StatusPending && row.RetryCount == 0, "replayed row=%+v", row)
+		mustTrue(t, row.PublishedAt == nil && row.LockedUntil == nil && row.NextRetryAt != nil, "replayed timestamps=%+v", row)
+	}
+	res, err = outbox.ReplayDLQ(context.Background(), fx.db, []uint64{byEvent["replay-selected"], byEvent["replay-published"]}, 10, now)
+	mustNoErr(t, err, "ReplayDLQ selected")
+	mustTrue(t, res.Replayed == 1 && res.IDs[0] == byEvent["replay-selected"], "selected replay=%+v", res)
+	var leased outbox.Row
+	mustNoErr(t, fx.db.First(&leased, byEvent["replay-leased"]).Error, "reload leased row")
+	mustTrue(t, leased.Status == outbox.StatusFailed, "actively leased row must not be reset: %+v", leased)
+
+	sender := newFlakySender()
+	relayer := &outbox.Relayer{DB: fx.db, Sender: sender, BatchSize: 10, MaxRetry: 3, Logger: discardLogger()}
+	published, err := relayer.RelayOnce(context.Background())
+	mustNoErr(t, err, "RelayOnce replayed rows")
+	mustTrue(t, published == 3 && len(sender.sentTo("t")) == 3, "published replayed=%d sent=%d", published, len(sender.sentTo("t")))
+}
+
 func TestOutboxRetentionCleanupBatched(t *testing.T) {
 	fx := newServiceFixture(t, nil)
 	now := time.Now()

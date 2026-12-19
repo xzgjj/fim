@@ -33,6 +33,21 @@ class SqlBaselineValidationTests(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("MODIFY next_retry_at DATETIME(3) NULL DEFAULT NULL", migration)
 
+    def test_message_archive_plan_exists_in_baseline_and_migration(self):
+        baseline = (ci.ROOT / "deploy" / "sql" / "30_conversation.sql").read_text(encoding="utf-8")
+        migration = (
+            ci.ROOT / "deploy" / "sql" / "migrations" / "006_message_archive.sql"
+        ).read_text(encoding="utf-8")
+        for text in (baseline, migration):
+            for needle in (
+                "CREATE TABLE IF NOT EXISTS message_archive",
+                "file_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS",
+                "poster_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS",
+                "archived_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)",
+            ):
+                self.assertIn(needle, text)
+        self.assertIn("归档触发与执行方案", migration)
+
     def test_expected_tables_follow_use_statements(self):
         scripts = [
             ("a.sql", "USE fim_verify_auth;\nCREATE TABLE IF NOT EXISTS t1 (id INT);"),
