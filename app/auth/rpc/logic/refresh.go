@@ -15,9 +15,17 @@ import (
 // Refresh rotates the refresh token. Presenting a rotated (old) token is treated
 // as replay: all sessions of that user+device are revoked and 20002 is returned.
 func (s *Service) Refresh(ctx context.Context, req *authpb.RefreshReq) (*authpb.RefreshResp, error) {
-	if req == nil || req.RefreshToken == "" || req.DeviceID == "" {
+	if req == nil || req.RefreshToken == "" || len(req.RefreshToken) > maxRefreshTokenLen {
 		return nil, errno.New(errno.InvalidParam, "")
 	}
+	deviceID, err := validateDeviceID(req.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateClientMeta("", req.IP, req.UserAgent); err != nil {
+		return nil, err
+	}
+	req.DeviceID = deviceID
 	sid, ok := jwtx.ParseRefreshSessionID(req.RefreshToken)
 	if !ok {
 		return nil, errno.New(errno.Unauthorized, "")

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
@@ -16,15 +17,58 @@ import (
 	"fim/pkg/jwtx"
 )
 
-// maxDeviceIDLen bounds device ids accepted from clients (schema column size).
-const maxDeviceIDLen = 64
+// Input bounds derived from schema columns; oversized metadata from clients is
+// rejected instead of being silently truncated by MySQL (BIZ-008).
+const (
+	maxDeviceIDLen   = 64
+	maxDeviceNameLen = 128
+	maxIPLen         = 64
+	maxUserAgentLen  = 512
+	maxPasswordLen   = 128
+	// maxRefreshTokenLen bounds malformed refresh tokens before hashing/lookup.
+	maxRefreshTokenLen = 512
+)
+
+func validateDeviceID(deviceID string) (string, error) {
+	id := strings.TrimSpace(deviceID)
+	if id == "" || utf8.RuneCountInString(id) > maxDeviceIDLen {
+		return "", errno.New(errno.InvalidParam, "设备标识不合法")
+	}
+	return id, nil
+}
+
+func validateClientMeta(deviceName, ip, userAgent string) error {
+	if utf8.RuneCountInString(deviceName) > maxDeviceNameLen {
+		return errno.New(errno.InvalidParam, "设备名称过长")
+	}
+	if len(ip) > maxIPLen || len(userAgent) > maxUserAgentLen {
+		return errno.New(errno.InvalidParam, "客户端信息过长")
+	}
+	return nil
+}
 
 // Login verifies credentials, creates a session + outbox event atomically and
 // returns an RS256 access token plus a session-bound refresh token.
 func (s *Service) Login(ctx context.Context, req *authpb.LoginReq) (*authpb.LoginResp, error) {
-	if req == nil || req.DeviceID == "" || utf8.RuneCountInString(req.DeviceID) > maxDeviceIDLen {
+	if req == nil {
 		return nil, errno.New(errno.InvalidParam, "设备标识不合法")
 	}
+	deviceID, err := validateDeviceID(req.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateClientMeta(req.DeviceName, req.IP, req.UserAgent); err != nil {
+		return nil, err
+	}
+	account := strings.TrimSpace(req.Account)
+	if err := s.opts.Validator.Account(account); err != nil {
+		return nil, err
+	}
+	if len(req.Password) == 0 || len(req.Password) > maxPasswordLen {
+		return nil, errno.New(errno.InvalidParam, "密码长度不合法")
+	}
+	req.DeviceID = deviceID
+	req.Account = account
 	acc, err := s.opts.Store.AccountByAccount(ctx, req.Account)
 	if err != nil {
 		if errors.Is(err, model.ErrNotFound) {

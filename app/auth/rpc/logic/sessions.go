@@ -118,9 +118,14 @@ func (s *Service) supersedeDuplicateSessions(ctx context.Context, userID uint64,
 // Logout marks the caller's device session as logged out, writes user.logout
 // and deletes the Redis session markers. It is idempotent for the device.
 func (s *Service) Logout(ctx context.Context, req *authpb.LogoutReq) (*authpb.LogoutResp, error) {
-	if req == nil || req.UserID <= 0 || req.DeviceID == "" {
+	if req == nil || req.UserID <= 0 {
 		return nil, errno.New(errno.InvalidParam, "")
 	}
+	deviceID, err := validateDeviceID(req.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	req.DeviceID = deviceID
 	now := s.now()
 	ev := s.newEvent(ctx, EventTypeUserLogout, userKey(uint64(req.UserID)), map[string]any{
 		"userId":   req.UserID,
@@ -200,9 +205,14 @@ func (s *Service) ListSessions(ctx context.Context, req *authpb.ListSessionsReq)
 
 // KickSession revokes all active sessions of the target device.
 func (s *Service) KickSession(ctx context.Context, req *authpb.KickSessionReq) (*authpb.KickSessionResp, error) {
-	if req == nil || req.UserID <= 0 || req.TargetDeviceID == "" {
+	if req == nil || req.UserID <= 0 {
 		return nil, errno.New(errno.InvalidParam, "")
 	}
+	targetDeviceID, err := validateDeviceID(req.TargetDeviceID)
+	if err != nil {
+		return nil, err
+	}
+	req.TargetDeviceID = targetDeviceID
 	reason := req.Reason
 	if reason == "" {
 		reason = "kick"
@@ -226,9 +236,14 @@ func (s *Service) KickSession(ctx context.Context, req *authpb.KickSessionReq) (
 // CreateWsTicket issues a short-lived single-use WS ticket. Cache failure fails
 // closed with 80001 so a ticket can never bypass one-time semantics.
 func (s *Service) CreateWsTicket(ctx context.Context, req *authpb.CreateWsTicketReq) (*authpb.CreateWsTicketResp, error) {
-	if req == nil || req.UserID <= 0 || req.DeviceID == "" || req.SessionID <= 0 {
+	if req == nil || req.UserID <= 0 || req.SessionID <= 0 {
 		return nil, errno.New(errno.InvalidParam, "")
 	}
+	deviceID, err := validateDeviceID(req.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	req.DeviceID = deviceID
 	// Tickets may only be minted for a live session owned by the caller
 	// (review P2-14).
 	sess, err := s.opts.Store.SessionByID(ctx, uint64(req.SessionID))

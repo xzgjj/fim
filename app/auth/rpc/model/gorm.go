@@ -233,12 +233,16 @@ func (s *GormStore) UpdateSessionActivity(ctx context.Context, id uint64, ip, us
 	return translate(s.db.WithContext(ctx).Model(&Session{}).Where("id = ?", id).Updates(updates).Error)
 }
 
-// ListActiveSessions lists active, unexpired sessions newest first.
+// maxActiveSessionsPerUser caps one user's active session read so a runaway
+// device_id generator can never force an unbounded scan/list (BIZ-010).
+const maxActiveSessionsPerUser = 200
+
+// ListActiveSessions lists active, unexpired sessions newest first (capped).
 func (s *GormStore) ListActiveSessions(ctx context.Context, userID uint64, now time.Time) ([]Session, error) {
 	var sessions []Session
 	err := s.db.WithContext(ctx).
 		Where("user_id = ? AND status = ? AND expires_at > ?", userID, SessionStatusActive, now).
-		Order("last_active_at DESC").Find(&sessions).Error
+		Order("last_active_at DESC").Limit(maxActiveSessionsPerUser).Find(&sessions).Error
 	return sessions, translate(err)
 }
 
