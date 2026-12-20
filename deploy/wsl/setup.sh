@@ -189,6 +189,44 @@ apply_migrations() {
   done
 }
 
+bcrypt_hash() {
+  local binary="${REPO_ROOT}/build/bin/fim"
+  if [[ -x "${binary}" ]]; then
+    printf '%s' "$1" | "${binary}" admin hash-password
+  else
+    (cd "${REPO_ROOT}" && printf '%s' "$1" | go run ./cmd/fim admin hash-password)
+  fi
+}
+
+seed_admin() {
+  local admin_pw="${FIM_ADMIN_PASSWORD:-}"
+  local generated=0
+  if [[ -z "${admin_pw}" ]]; then
+    admin_pw="$(openssl rand -hex 12)1a"
+    generated=1
+  fi
+  local admin_hash
+  admin_hash="$(bcrypt_hash "${admin_pw}")" || {
+    log "failed to hash initial admin password"
+    exit 1
+  }
+  mysql <<SQL
+INSERT IGNORE INTO fim_system.sys_admin
+  (id, username, password_hash, role, status, must_change_password, created_at, updated_at)
+VALUES
+  (1, 'admin', '${admin_hash}', 'super', 0, 1, NOW(3), NOW(3));
+SQL
+  if [[ "${generated}" -eq 1 ]]; then
+    umask 077
+    printf '%s\n' "${admin_pw}" > "${ETC_DIR}/admin-initial-password"
+    chmod 600 "${ETC_DIR}/admin-initial-password"
+    umask 022
+    log "generated initial admin password in ${ETC_DIR}/admin-initial-password (forced change on first login)"
+  else
+    log "initial admin seeded from FIM_ADMIN_PASSWORD (forced change on first login)"
+  fi
+}
+
 init_mysql() {
   log "creating schemas and service tables"
   systemctl enable --now fim-mysql.service
@@ -205,6 +243,7 @@ init_mysql() {
   mysql < "${REPO_ROOT}/deploy/sql/60_log_system.sql"
   apply_migrations
   FIM_DB_PASSWORD="${FIM_DB_PASSWORD}" bash "${REPO_ROOT}/deploy/wsl/db_accounts.sh"
+  seed_admin
 }
 
 init_kafka() {

@@ -72,6 +72,30 @@ func TestGormStoreAdminAndConfig(t *testing.T) {
 	}
 }
 
+func TestGormStoreAdminPassword(t *testing.T) {
+	db := openSystemDB(t)
+	store := model.NewGormStore(db)
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Second)
+	admin := &model.Admin{ID: 2, Username: "ops", PasswordHash: "old-hash", Role: "operator", MustChangePassword: true, CreatedAt: now, UpdatedAt: now}
+	if err := db.Create(admin).Error; err != nil {
+		t.Fatalf("create admin: %v", err)
+	}
+	if got, err := store.AdminByID(ctx, 2); err != nil || !got.MustChangePassword {
+		t.Fatalf("admin=%+v err=%v", got, err)
+	}
+	if err := store.UpdateAdminPassword(ctx, 2, "new-hash"); err != nil {
+		t.Fatalf("update password: %v", err)
+	}
+	after, err := store.AdminByID(ctx, 2)
+	if err != nil || after.PasswordHash != "new-hash" || after.MustChangePassword {
+		t.Fatalf("admin after change=%+v err=%v", after, err)
+	}
+	if err := store.UpdateAdminPassword(ctx, 999, "x"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("missing admin password err=%v", err)
+	}
+}
+
 func TestGormStoreAnnouncementAndStat(t *testing.T) {
 	store := model.NewGormStore(openSystemDB(t))
 	ctx := context.Background()

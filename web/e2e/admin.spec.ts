@@ -129,6 +129,72 @@ test("operator cannot open super-only admin pages or write", async ({ browser })
   await context.close();
 });
 
+test("admin forced password change on first login", async ({ browser }) => {
+  const backend = new MockBackend();
+  const context = await browser.newContext();
+  await backend.install(context);
+  let changedBody: { oldPassword?: string; newPassword?: string } = {};
+  await context.route("**/api/v1/admin/**", async (route: Route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname.replace(/^\/api\/v1\/admin/, "");
+    if (path === "/login") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: ok({
+          token: "initial-token",
+          expiresIn: 7200,
+          admin: { adminId: 1, username: "admin", role: "super", mustChangePassword: true }
+        }).body
+      });
+      return;
+    }
+    if (path === "/password") {
+      expect(req.headers()["authorization"]).toBe("Bearer initial-token");
+      changedBody = JSON.parse(req.postData() ?? "{}") as typeof changedBody;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: ok({ token: "fresh-token", expiresIn: 7200, admin: { adminId: 1, username: "admin", role: "super" } }).body
+      });
+      return;
+    }
+    if (path === "/stats/overview") {
+      expect(req.headers()["authorization"]).toBe("Bearer fresh-token");
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: ok({ totalUsers: 1, totalGroups: 0, todayNewUsers: 0, todayActiveUsers: 0, todayMessages: 0, todayFiles: 0, todayRecalls: 0, onlineConnections: 0 }).body
+      });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: "application/json", body: ok({ items: [] }).body });
+  });
+  const page = await context.newPage();
+  await page.goto("/admin/login");
+  await page.locator("input[autocomplete=username]").fill("admin");
+  await page.locator("input[autocomplete=current-password]").fill("initial-pass1");
+  await page.getByRole("button", { name: "登录" }).click();
+  await expect(page).toHaveURL(/\/admin\/password$/);
+  await expect(page.getByText("首次登录须修改初始密码")).toBeVisible();
+  await page.goto("/admin/dashboard");
+  await expect(page).toHaveURL(/\/admin\/password$/);
+  await page.locator("input[autocomplete=current-password]").fill("initial-pass1");
+  await page.locator("input[autocomplete=new-password]").first().fill("short1");
+  await page.locator("input[autocomplete=new-password]").nth(1).fill("short1");
+  await page.getByRole("button", { name: "修改密码" }).click();
+  await expect(page.getByText("新密码长度需为 8-72 位")).toBeVisible();
+  await page.locator("input[autocomplete=new-password]").first().fill("StrongPass123");
+  await page.locator("input[autocomplete=new-password]").nth(1).fill("StrongPass123");
+  await page.getByRole("button", { name: "修改密码" }).click();
+  await expect(page).toHaveURL(/\/admin\/dashboard$/);
+  expect(changedBody).toEqual({ oldPassword: "initial-pass1", newPassword: "StrongPass123" });
+  await expect(page.getByRole("heading", { name: "概览" })).toBeVisible();
+  const session = await page.evaluate(() => localStorage.getItem("fim.admin.session"));
+  expect(session).toContain("fresh-token");
+  await context.close();
+});
+
 test("admin 20003/20001 clears session and redirects to admin login", async ({ browser }) => {
   const backend = new MockBackend();
   const context = await browser.newContext();

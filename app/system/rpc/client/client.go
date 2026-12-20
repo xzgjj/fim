@@ -37,6 +37,9 @@ func call[R rpcx.Envelope](ctx context.Context, conn *grpc.ClientConn, method st
 func (c *Client) AdminLogin(ctx context.Context, req *pb.AdminLoginReq) (*pb.AdminLoginResp, error) {
 	return call(ctx, c.conn, pb.MethodAdminLogin, req, &pb.AdminLoginResp{})
 }
+func (c *Client) AdminChangePassword(ctx context.Context, req *pb.AdminChangePasswordReq) (*pb.AdminChangePasswordResp, error) {
+	return call(ctx, c.conn, pb.MethodAdminChangePassword, req, &pb.AdminChangePasswordResp{})
+}
 func (c *Client) AdminListUsers(ctx context.Context, req *pb.AdminListUsersReq) (*pb.AdminListUsersResp, error) {
 	return call(ctx, c.conn, pb.MethodAdminListUsers, req, &pb.AdminListUsersResp{})
 }

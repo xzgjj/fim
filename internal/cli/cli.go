@@ -41,6 +41,7 @@ const (
 const usageText = `usage: fim <command> [flags]
 commands:
   version                              print version metadata
+  admin hash-password                  read a password from stdin and print its bcrypt hash
   config check -f <file> --service <gateway|auth|user|conversation|file|group|log|system>
   health --url <base-url> [--timeout 3s]
   reconcile [--conversation-dsn dsn] [--group-dsn dsn] [--user-dsn dsn] [--file-dsn dsn] [--fix] [--json]
@@ -49,6 +50,11 @@ commands:
 
 // Run executes the CLI with args (excluding argv[0]) and returns an exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
+	return RunWithInput(args, os.Stdin, stdout, stderr)
+}
+
+// RunWithInput is Run with an explicit stdin reader for testability.
+func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		writeUsage(stderr)
 		return ExitUsage
@@ -61,6 +67,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		}
 		_, _ = fmt.Fprintf(stdout, "fim %s (commit %s, built %s)\n", Version, Commit, BuildTime)
 		return ExitOK
+	case "admin":
+		return runAdmin(args[1:], stdin, stdout, stderr)
 	case "config":
 		return runConfig(args[1:], stdout, stderr)
 	case "health":

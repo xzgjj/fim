@@ -110,6 +110,4 @@ CREATE TABLE IF NOT EXISTS outbox_event (
   KEY idx_claim (status, next_retry_at, id),
   KEY idx_published (status, published_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
--- 默认超级管理员（dev 初始口令 fim-admin-dev-2026，部署后须立即修改）
-INSERT IGNORE INTO fim_system.sys_admin (id, username, password_hash, role, status, created_at, updated_at)
-VALUES (1, 'admin', '$2a$10$2XC/I60xvxr7gnOt.FcfsuKr8d6dupwFmCige7ME6veL3zgIiZi6K', 'super', 0, NOW(3), NOW(3));
+-- 管理员初始账号由部署脚本 deploy/wsl/setup.sh 按环境注入随机密码并强制首次改密。

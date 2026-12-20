@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"fim/internal/cli"
 )
 
@@ -183,6 +185,36 @@ func TestCLIReconcileUsageAndConnectionError(t *testing.T) {
 	}
 	if strings.Contains(errOut, "secret") {
 		t.Fatalf("error leaked dsn password: %q", errOut)
+	}
+}
+
+func TestCLIAdminHashPassword(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	code := cli.RunWithInput([]string{"admin", "hash-password"}, strings.NewReader("Passw0rd!\n"), &out, &errBuf)
+	if code != cli.ExitOK {
+		t.Fatalf("hash code=%d err=%q", code, errBuf.String())
+	}
+	hash := strings.TrimSpace(out.String())
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte("Passw0rd!")) != nil {
+		t.Fatalf("hash does not match password: %q", hash)
+	}
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		input string
+		code  int
+	}{
+		{"usage", []string{"admin"}, "", cli.ExitUsage},
+		{"unknown", []string{"admin", "unknown"}, "", cli.ExitUsage},
+		{"empty", []string{"admin", "hash-password"}, "\n", cli.ExitUsage},
+		{"too-long", []string{"admin", "hash-password"}, strings.Repeat("a", 73), cli.ExitUsage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var o, e bytes.Buffer
+			if got := cli.RunWithInput(tc.args, strings.NewReader(tc.input), &o, &e); got != tc.code {
+				t.Fatalf("code=%d want %d stderr=%q", got, tc.code, e.String())
+			}
+		})
 	}
 }
 

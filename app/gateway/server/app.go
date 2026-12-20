@@ -142,6 +142,7 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodGet, "/api/v1/announcements/active", true, a.handleActiveAnnouncements},
 		{http.MethodPost, "/api/v1/logs/client", true, a.handleClientLog},
 		{http.MethodPost, "/api/v1/admin/login", false, a.handleAdminLogin},
+		{http.MethodPost, "/api/v1/admin/password", false, a.handleAdminChangePassword},
 		{http.MethodGet, "/api/v1/admin/users", false, a.handleAdminListUsers},
 		{http.MethodPut, "/api/v1/admin/users/{id}/status", false, a.handleAdminSetUserStatus},
 		{http.MethodGet, "/api/v1/admin/groups", false, a.handleAdminListGroups},

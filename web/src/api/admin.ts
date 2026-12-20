@@ -4,6 +4,7 @@ export interface AdminProfile {
   adminId: number;
   username: string;
   role: string;
+  mustChangePassword?: boolean;
 }
 
 export interface AdminSession {
@@ -104,6 +105,10 @@ function authOptions() {
 
 export function adminLogin(username: string, password: string): Promise<AdminSession> {
   return http.post<AdminSession>("admin/login", { username, password }, { skipAuthRefresh: true });
+}
+
+export function adminChangePassword(oldPassword: string, newPassword: string): Promise<AdminSession> {
+  return http.post<AdminSession>("admin/password", { oldPassword, newPassword }, authOptions());
 }
 
 export function listUsers(params: { keyword?: string; status?: number; page: number; pageSize: number }): Promise<Page<AdminUser>> {

@@ -18,14 +18,15 @@ var ErrNotFound = errors.New("system: not found")
 
 // Admin is the gorm projection of sys_admin.
 type Admin struct {
-	ID           uint64     `gorm:"primaryKey;column:id;autoIncrement"`
-	Username     string     `gorm:"column:username;size:64;uniqueIndex:uk_username"`
-	PasswordHash string     `gorm:"column:password_hash;size:100"`
-	Role         string     `gorm:"column:role;size:16"`
-	Status       int8       `gorm:"column:status"`
-	LastLoginAt  *time.Time `gorm:"column:last_login_at;type:datetime(3)"`
-	CreatedAt    time.Time  `gorm:"column:created_at;type:datetime(3)"`
-	UpdatedAt    time.Time  `gorm:"column:updated_at;type:datetime(3)"`
+	ID                 uint64     `gorm:"primaryKey;column:id;autoIncrement"`
+	Username           string     `gorm:"column:username;size:64;uniqueIndex:uk_username"`
+	PasswordHash       string     `gorm:"column:password_hash;size:100"`
+	Role               string     `gorm:"column:role;size:16"`
+	Status             int8       `gorm:"column:status"`
+	MustChangePassword bool       `gorm:"column:must_change_password"`
+	LastLoginAt        *time.Time `gorm:"column:last_login_at;type:datetime(3)"`
+	CreatedAt          time.Time  `gorm:"column:created_at;type:datetime(3)"`
+	UpdatedAt          time.Time  `gorm:"column:updated_at;type:datetime(3)"`
 }
 
 // TableName pins the physical table name.
@@ -98,7 +99,9 @@ var statColumns = map[string]bool{
 // Store is the persistence port consumed by system logic.
 type Store interface {
 	AdminByUsername(ctx context.Context, username string) (*Admin, error)
+	AdminByID(ctx context.Context, id uint64) (*Admin, error)
 	UpdateAdminLogin(ctx context.Context, id uint64, now time.Time) error
+	UpdateAdminPassword(ctx context.Context, id uint64, hash string) error
 
 	ListConfigs(ctx context.Context) ([]Config, error)
 	GetConfigs(ctx context.Context, keys []string) ([]Config, error)
@@ -152,9 +155,24 @@ func (s *GormStore) AdminByUsername(ctx context.Context, username string) (*Admi
 	return &a, nil
 }
 
+// AdminByID loads one administrator by primary key.
+func (s *GormStore) AdminByID(ctx context.Context, id uint64) (*Admin, error) {
+	var a Admin
+	if err := s.db.WithContext(ctx).Where("id = ?", id).First(&a).Error; err != nil {
+		return nil, translate(err)
+	}
+	return &a, nil
+}
+
 // UpdateAdminLogin records last_login_at.
 func (s *GormStore) UpdateAdminLogin(ctx context.Context, id uint64, now time.Time) error {
 	return s.db.WithContext(ctx).Model(&Admin{}).Where("id = ?", id).Update("last_login_at", now).Error
+}
+
+// UpdateAdminPassword replaces the bcrypt hash and clears the forced-change flag.
+func (s *GormStore) UpdateAdminPassword(ctx context.Context, id uint64, hash string) error {
+	return requireAffected(s.db.WithContext(ctx).Model(&Admin{}).Where("id = ?", id).
+		Updates(map[string]any{"password_hash": hash, "must_change_password": false}))
 }
 
 // ListConfigs returns all config rows ordered by key.

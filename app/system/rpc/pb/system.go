@@ -12,6 +12,7 @@ import (
 // System RPC method paths.
 const (
 	MethodAdminLogin          = "/fim.system.System/AdminLogin"
+	MethodAdminChangePassword = "/fim.system.System/AdminChangePassword"
 	MethodAdminListUsers      = "/fim.system.System/AdminListUsers"
 	MethodAdminSetUserStatus  = "/fim.system.System/AdminSetUserStatus"
 	MethodAdminListGroups     = "/fim.system.System/AdminListGroups"
@@ -40,10 +41,28 @@ type AdminLoginReq struct {
 
 // AdminInfo is the public administrator projection.
 type AdminInfo struct {
-	AdminID  int64  `json:"adminId"`
-	Username string `json:"username"`
-	Role     string `json:"role"`
+	AdminID            int64  `json:"adminId"`
+	Username           string `json:"username"`
+	Role               string `json:"role"`
+	MustChangePassword bool   `json:"mustChangePassword,omitempty"`
 }
+
+// AdminChangePasswordReq rotates the current administrator's password.
+type AdminChangePasswordReq struct {
+	OldPassword string `json:"oldPassword"`
+	NewPassword string `json:"newPassword"`
+}
+
+// AdminChangePasswordResp carries a refreshed token without the change flag.
+type AdminChangePasswordResp struct {
+	rpcx.Base
+	Token     string     `json:"token"`
+	ExpiresIn int64      `json:"expiresIn"`
+	Admin     *AdminInfo `json:"admin,omitempty"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *AdminChangePasswordResp) RespBase() *rpcx.Base { return &r.Base }
 
 // AdminLoginResp carries the admin JWT.
 type AdminLoginResp struct {

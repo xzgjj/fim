@@ -45,8 +45,28 @@ func (s *fakeStore) AdminByUsername(_ context.Context, username string) (*model.
 	}
 	return nil, model.ErrNotFound
 }
+func (s *fakeStore) AdminByID(_ context.Context, id uint64) (*model.Admin, error) {
+	for _, a := range s.admins {
+		if a.ID == id {
+			return a, nil
+		}
+	}
+	return nil, model.ErrNotFound
+}
 func (s *fakeStore) UpdateAdminLogin(_ context.Context, _ uint64, _ time.Time) error {
 	return s.updateErr
+}
+func (s *fakeStore) UpdateAdminPassword(_ context.Context, id uint64, hash string) error {
+	if s.updateErr != nil {
+		return s.updateErr
+	}
+	a, err := s.AdminByID(context.Background(), id)
+	if err != nil {
+		return err
+	}
+	a.PasswordHash = hash
+	a.MustChangePassword = false
+	return nil
 }
 func (s *fakeStore) ListConfigs(context.Context) ([]model.Config, error) {
 	out := make([]model.Config, 0, len(s.configs))
@@ -275,6 +295,100 @@ func TestAdminLogin(t *testing.T) {
 		_, err := f.svc.AdminLogin(context.Background(), &syspb.AdminLoginReq{Username: "root", Password: "pass123"})
 		wantCode(t, err, errno.Forbidden)
 	}
+}
+
+func TestAdminChangePasswordValidation(t *testing.T) {
+	f := newFixture(t)
+	f.store.admins["root"].MustChangePassword = true
+	ctx := adminauth.WithIncoming(context.Background(), "tok", 1, adminauth.RoleAdmin)
+	{
+		_, err := f.svc.AdminChangePassword(context.Background(), &syspb.AdminChangePasswordReq{OldPassword: "pass123", NewPassword: "newpass123"})
+		wantCode(t, err, errno.Unauthorized)
+	}
+	cases := []struct {
+		name     string
+		req      *syspb.AdminChangePasswordReq
+		wantCode errno.Code
+	}{
+		{"nil", nil, errno.InvalidParam},
+		{"empty-old", &syspb.AdminChangePasswordReq{NewPassword: "newpass123"}, errno.InvalidParam},
+		{"short", &syspb.AdminChangePasswordReq{OldPassword: "pass123", NewPassword: "a1"}, errno.InvalidParam},
+		{"no-digit", &syspb.AdminChangePasswordReq{OldPassword: "pass123", NewPassword: "abcdefgh"}, errno.InvalidParam},
+		{"no-letter", &syspb.AdminChangePasswordReq{OldPassword: "pass123", NewPassword: "12345678"}, errno.InvalidParam},
+		{"same", &syspb.AdminChangePasswordReq{OldPassword: "pass123", NewPassword: "pass123"}, errno.InvalidParam},
+		{"wrong-old", &syspb.AdminChangePasswordReq{OldPassword: "bad", NewPassword: "newpass123"}, errno.PasswordIncorrect},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := f.svc.AdminChangePassword(ctx, tc.req)
+			wantCode(t, err, tc.wantCode)
+		})
+	}
+	ctxMissing := adminauth.WithIncoming(context.Background(), "tok", 99, adminauth.RoleAdmin)
+	_, err := f.svc.AdminChangePassword(ctxMissing, &syspb.AdminChangePasswordReq{OldPassword: "pass123", NewPassword: "newpass123"})
+	wantCode(t, err, errno.Unauthorized)
+	f.store.admins["root"].Status = 1
+	_, err = f.svc.AdminChangePassword(ctx, &syspb.AdminChangePasswordReq{OldPassword: "pass123", NewPassword: "newpass123"})
+	wantCode(t, err, errno.Forbidden)
+	f.store.admins["root"].Status = 0
+	f.store.updateErr = errors.New("db down")
+	_, err = f.svc.AdminChangePassword(ctx, &syspb.AdminChangePasswordReq{OldPassword: "pass123", NewPassword: "newpass123"})
+	wantCode(t, err, errno.InternalError)
+}
+
+func TestAdminLoginMustChangeClaims(t *testing.T) {
+	f := newFixture(t)
+	f.store.admins["root"].MustChangePassword = true
+	login, err := f.svc.AdminLogin(context.Background(), &syspb.AdminLoginReq{Username: "root", Password: "pass123"})
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	if login.Admin == nil || !login.Admin.MustChangePassword {
+		t.Fatalf("login admin=%+v", login.Admin)
+	}
+	claims, err := jwtx.ParseAdminWithKey(login.Token, &f.key.PublicKey)
+	if err != nil || !claims.MustChangePassword {
+		t.Fatalf("initial claims=%+v err=%v", claims, err)
+	}
+}
+
+func TestAdminChangePasswordSuccess(t *testing.T) {
+	f := newFixture(t)
+	f.store.admins["root"].MustChangePassword = true
+	ctx := adminauth.WithIncoming(context.Background(), "tok", 1, adminauth.RoleAdmin)
+	resp, err := f.svc.AdminChangePassword(ctx, &syspb.AdminChangePasswordReq{OldPassword: "pass123", NewPassword: "newpass123"})
+	if err != nil {
+		t.Fatalf("change password: %v", err)
+	}
+	claims, err := jwtx.ParseAdminWithKey(resp.Token, &f.key.PublicKey)
+	if err != nil {
+		t.Fatalf("parse token: %v", err)
+	}
+	if claims.MustChangePassword || claims.AdminID != 1 {
+		t.Fatalf("refreshed claims=%+v", claims)
+	}
+	if resp.Admin == nil || resp.Admin.MustChangePassword || f.store.admins["root"].MustChangePassword {
+		t.Fatalf("flag not cleared resp=%+v admin=%+v", resp.Admin, f.store.admins["root"])
+	}
+	if _, err := f.svc.AdminLogin(context.Background(), &syspb.AdminLoginReq{Username: "root", Password: "pass123"}); err == nil {
+		t.Fatal("old password still accepted")
+	}
+	next, err := f.svc.AdminLogin(context.Background(), &syspb.AdminLoginReq{Username: "root", Password: "newpass123"})
+	if err != nil || next.Admin.MustChangePassword {
+		t.Fatalf("login with new password resp=%+v err=%v", next, err)
+	}
+	if !hasAuditAction(f.store.outbox, "admin.change_password") {
+		t.Fatalf("change_password audit missing: %+v", f.store.outbox)
+	}
+}
+
+func hasAuditAction(events []outbox.Event, action string) bool {
+	for _, ev := range events {
+		if payload, ok := ev.Payload.(map[string]any); ok && payload["action"] == action {
+			return true
+		}
+	}
+	return false
 }
 
 //nolint:gocyclo

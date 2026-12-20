@@ -23,6 +23,7 @@ import (
 // SystemClient is the system RPC surface consumed by admin handlers.
 type SystemClient interface {
 	AdminLogin(ctx context.Context, req *syspb.AdminLoginReq) (*syspb.AdminLoginResp, error)
+	AdminChangePassword(ctx context.Context, req *syspb.AdminChangePasswordReq) (*syspb.AdminChangePasswordResp, error)
 	AdminListUsers(ctx context.Context, req *syspb.AdminListUsersReq) (*syspb.AdminListUsersResp, error)
 	AdminSetUserStatus(ctx context.Context, req *syspb.AdminSetUserStatusReq) (*syspb.AdminSetUserStatusResp, error)
 	AdminListGroups(ctx context.Context, req *syspb.AdminListGroupsReq) (*syspb.AdminListGroupsResp, error)
@@ -72,8 +73,14 @@ func (a *App) protectAdmin(next http.HandlerFunc) http.HandlerFunc {
 			response.Write(w, r, nil, err)
 			return
 		}
+		changePassword := r.Method == http.MethodPost && r.URL.Path == "/api/v1/admin/password"
+		if claims.MustChangePassword && !changePassword {
+			response.Write(w, r, nil, errno.New(errno.Forbidden, "请先修改初始密码"))
+			return
+		}
 		readOnly := r.Method == http.MethodGet || r.Method == http.MethodHead
-		if claims.Role != jwtx.AdminRoleSuper && (claims.Role != jwtx.AdminRoleOperator || !readOnly) {
+		if !changePassword && claims.Role != jwtx.AdminRoleSuper &&
+			(claims.Role != jwtx.AdminRoleOperator || !readOnly) {
 			response.Write(w, r, nil, errno.New(errno.Forbidden, ""))
 			return
 		}
@@ -129,6 +136,7 @@ func adminPathID(w http.ResponseWriter, r *http.Request, name string) (int64, bo
 	return id, true
 }
 
+//nolint:dupl
 func (a *App) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
 	if !a.requireSystem(w, r) {
 		return
@@ -147,6 +155,29 @@ func (a *App) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
 	response.Write(w, r, map[string]any{
 		"token": resp.Token, "expiresIn": resp.ExpiresIn,
 		"admin": resp.Admin,
+	}, nil)
+}
+
+//nolint:dupl
+func (a *App) handleAdminChangePassword(w http.ResponseWriter, r *http.Request) {
+	if !a.requireSystem(w, r) {
+		return
+	}
+	var req struct {
+		OldPassword string `json:"oldPassword"`
+		NewPassword string `json:"newPassword"`
+	}
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	resp, err := a.system.AdminChangePassword(r.Context(), &syspb.AdminChangePasswordReq{
+		OldPassword: req.OldPassword, NewPassword: req.NewPassword,
+	})
+	if a.rpcFailed(w, r, "system.AdminChangePassword", err) {
+		return
+	}
+	response.Write(w, r, map[string]any{
+		"token": resp.Token, "expiresIn": resp.ExpiresIn, "admin": resp.Admin,
 	}, nil)
 }
 

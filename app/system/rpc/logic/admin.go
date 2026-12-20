@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -42,7 +43,7 @@ func (s *Service) AdminLogin(ctx context.Context, req *syspb.AdminLoginReq) (*sy
 		return nil, errno.New(errno.Forbidden, "管理员账号已禁用")
 	}
 	now := s.opts.Now()
-	token, err := jwtx.SignAdmin(s.opts.PrivateKey, int64(a.ID), a.Username, a.Role, s.opts.AdminTTL)
+	token, err := jwtx.SignAdmin(s.opts.PrivateKey, int64(a.ID), a.Username, a.Role, a.MustChangePassword, s.opts.AdminTTL)
 	if err != nil {
 		s.logError("AdminLogin sign", err)
 		return nil, errno.New(errno.InternalError, "")
@@ -53,8 +54,82 @@ func (s *Service) AdminLogin(ctx context.Context, req *syspb.AdminLoginReq) (*sy
 	s.audit(ctx, int64(a.ID), "admin.login", "admin", int64(a.ID), map[string]any{"ip": req.IP, "userAgent": req.UserAgent})
 	return &syspb.AdminLoginResp{
 		Token: token, ExpiresIn: int64(s.opts.AdminTTL.Seconds()),
+		Admin: &syspb.AdminInfo{
+			AdminID: int64(a.ID), Username: a.Username, Role: a.Role,
+			MustChangePassword: a.MustChangePassword,
+		},
+	}, nil
+}
+
+// AdminChangePassword verifies the current password, stores a new bcrypt hash,
+// clears the forced-change flag and returns a token without that flag.
+func (s *Service) AdminChangePassword(ctx context.Context, req *syspb.AdminChangePasswordReq) (*syspb.AdminChangePasswordResp, error) {
+	ident, err := s.admin.Authorize(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req == nil || req.OldPassword == "" {
+		return nil, errno.New(errno.InvalidParam, "")
+	}
+	if msg := validateAdminPassword(req.NewPassword); msg != "" {
+		return nil, errno.New(errno.InvalidParam, msg)
+	}
+	if req.NewPassword == req.OldPassword {
+		return nil, errno.New(errno.InvalidParam, "新密码不能与旧密码相同")
+	}
+	a, err := s.opts.Store.AdminByID(ctx, uint64(ident.ActorID))
+	if err != nil {
+		if errors.Is(err, model.ErrNotFound) {
+			return nil, errno.New(errno.Unauthorized, "管理员不存在")
+		}
+		s.logError("AdminChangePassword lookup", err)
+		return nil, errno.New(errno.InternalError, "")
+	}
+	if a.Status != 0 {
+		return nil, errno.New(errno.Forbidden, "管理员账号已禁用")
+	}
+	if bcrypt.CompareHashAndPassword([]byte(a.PasswordHash), []byte(req.OldPassword)) != nil {
+		return nil, errno.New(errno.PasswordIncorrect, "原密码错误")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)
+	if err != nil {
+		s.logError("AdminChangePassword hash", err)
+		return nil, errno.New(errno.InternalError, "")
+	}
+	if err := s.opts.Store.UpdateAdminPassword(ctx, a.ID, string(hash)); err != nil {
+		s.logError("AdminChangePassword update", err)
+		return nil, errno.New(errno.InternalError, "")
+	}
+	token, err := jwtx.SignAdmin(s.opts.PrivateKey, int64(a.ID), a.Username, a.Role, false, s.opts.AdminTTL)
+	if err != nil {
+		s.logError("AdminChangePassword sign", err)
+		return nil, errno.New(errno.InternalError, "")
+	}
+	s.audit(ctx, ident.ActorID, "admin.change_password", "admin", int64(a.ID), nil)
+	return &syspb.AdminChangePasswordResp{
+		Token: token, ExpiresIn: int64(s.opts.AdminTTL.Seconds()),
 		Admin: &syspb.AdminInfo{AdminID: int64(a.ID), Username: a.Username, Role: a.Role},
 	}, nil
+}
+
+// validateAdminPassword enforces 8-72 bytes with at least one letter and digit.
+func validateAdminPassword(pw string) string {
+	if len(pw) < 8 || len(pw) > 72 {
+		return "新密码长度需为 8-72 位"
+	}
+	hasLetter, hasDigit := false, false
+	for _, r := range pw {
+		if unicode.IsLetter(r) {
+			hasLetter = true
+		}
+		if unicode.IsDigit(r) {
+			hasDigit = true
+		}
+	}
+	if !hasLetter || !hasDigit {
+		return "新密码需同时包含字母和数字"
+	}
+	return ""
 }
 
 // audit enqueues one admin operation event to im.log.service.

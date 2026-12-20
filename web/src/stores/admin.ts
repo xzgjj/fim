@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
 
-import { adminLogin, setAdminToken, type AdminProfile } from "@/api/admin";
+import { adminChangePassword, adminLogin, setAdminToken, type AdminProfile, type AdminSession } from "@/api/admin";
 
 const STORAGE_KEY = "fim.admin.session";
 
@@ -37,8 +37,7 @@ export const useAdminStore = defineStore("admin", {
     isSuper: (state): boolean => state.admin?.role === "super"
   },
   actions: {
-    async login(username: string, password: string): Promise<void> {
-      const session = await adminLogin(username, password);
+    applySession(session: AdminSession): void {
       this.token = session.token;
       this.admin = session.admin;
       this.expiresAt = Date.now() + session.expiresIn * 1000;
@@ -48,6 +47,12 @@ export const useAdminStore = defineStore("admin", {
       } catch {
         // storage is optional
       }
+    },
+    async login(username: string, password: string): Promise<void> {
+      this.applySession(await adminLogin(username, password));
+    },
+    async changePassword(oldPassword: string, newPassword: string): Promise<void> {
+      this.applySession(await adminChangePassword(oldPassword, newPassword));
     },
     logout(): void {
       this.token = "";

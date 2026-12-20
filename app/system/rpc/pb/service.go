@@ -11,6 +11,7 @@ import (
 // SystemServer is the implementation interface of fim.system.System.
 type SystemServer interface {
 	AdminLogin(ctx context.Context, req *AdminLoginReq) (*AdminLoginResp, error)
+	AdminChangePassword(ctx context.Context, req *AdminChangePasswordReq) (*AdminChangePasswordResp, error)
 	AdminListUsers(ctx context.Context, req *AdminListUsersReq) (*AdminListUsersResp, error)
 	AdminSetUserStatus(ctx context.Context, req *AdminSetUserStatusReq) (*AdminSetUserStatusResp, error)
 	AdminListGroups(ctx context.Context, req *AdminListGroupsReq) (*AdminListGroupsResp, error)
@@ -40,6 +41,7 @@ var SystemServiceDesc = grpc.ServiceDesc{
 	HandlerType: (*SystemServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{MethodName: "AdminLogin", Handler: rpcx.UnaryHandler(newAdminLoginResp, SystemServer.AdminLogin)},
+		{MethodName: "AdminChangePassword", Handler: rpcx.UnaryHandler(newAdminChangePasswordResp, SystemServer.AdminChangePassword)},
 		{MethodName: "AdminListUsers", Handler: rpcx.UnaryHandler(newAdminListUsersResp, SystemServer.AdminListUsers)},
 		{MethodName: "AdminSetUserStatus", Handler: rpcx.UnaryHandler(newAdminSetUserStatusResp, SystemServer.AdminSetUserStatus)},
 		{MethodName: "AdminListGroups", Handler: rpcx.UnaryHandler(newAdminListGroupsResp, SystemServer.AdminListGroups)},
@@ -62,6 +64,7 @@ var SystemServiceDesc = grpc.ServiceDesc{
 }
 
 func newAdminLoginResp() *AdminLoginResp                   { return &AdminLoginResp{} }
+func newAdminChangePasswordResp() *AdminChangePasswordResp { return &AdminChangePasswordResp{} }
 func newAdminListUsersResp() *AdminListUsersResp           { return &AdminListUsersResp{} }
 func newAdminSetUserStatusResp() *AdminSetUserStatusResp   { return &AdminSetUserStatusResp{} }
 func newAdminListGroupsResp() *AdminListGroupsResp         { return &AdminListGroupsResp{} }

@@ -33,7 +33,8 @@ const routes: RouteRecordRaw[] = [
       { path: "groups", name: "admin-groups", component: () => import("@/views/admin/AdminGroups.vue"), meta: { roles: ["super", "operator"] } },
       { path: "logs", name: "admin-logs", component: () => import("@/views/admin/AdminLogs.vue"), meta: { roles: ["super", "operator"] } },
       { path: "configs", name: "admin-configs", component: () => import("@/views/admin/AdminConfigs.vue"), meta: { roles: ["super"] } },
-      { path: "announcements", name: "admin-announcements", component: () => import("@/views/admin/AdminAnnouncements.vue"), meta: { roles: ["super"] } }
+      { path: "announcements", name: "admin-announcements", component: () => import("@/views/admin/AdminAnnouncements.vue"), meta: { roles: ["super"] } },
+      { path: "password", name: "admin-password", component: () => import("@/views/admin/AdminPassword.vue"), meta: { roles: ["super", "operator"] } }
     ]
   },
   { path: "/:pathMatch(.*)*", redirect: "/" }
@@ -48,8 +49,13 @@ router.beforeEach((to) => {
   const isAdmin = to.meta.admin === true || to.path === "/admin" || to.path.startsWith("/admin/");
   if (isAdmin) {
     const admin = useAdminStore();
-    if (to.name === "admin-login") return admin.isAuthenticated ? { name: "admin-dashboard" } : true;
+    const mustChange = admin.admin?.mustChangePassword === true;
+    if (to.name === "admin-login") {
+      if (!admin.isAuthenticated) return true;
+      return { name: mustChange ? "admin-password" : "admin-dashboard" };
+    }
     if (!admin.isAuthenticated) return { name: "admin-login" };
+    if (mustChange && to.name !== "admin-password") return { name: "admin-password" };
     const roles = to.meta.roles as string[] | undefined;
     if (roles && !roles.includes(admin.admin?.role ?? "")) return { name: "admin-dashboard" };
     return true;

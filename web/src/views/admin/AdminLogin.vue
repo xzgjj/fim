@@ -22,7 +22,7 @@ async function submit(): Promise<void> {
   error.value = "";
   try {
     await admin.login(username.value.trim(), password.value);
-    await router.replace({ name: "admin-dashboard" });
+    await router.replace({ name: admin.admin?.mustChangePassword ? "admin-password" : "admin-dashboard" });
   } catch (err) {
     error.value = errorMessage(-1, err instanceof Error ? err.message : "");
   } finally {

@@ -22,14 +22,16 @@ const AdminAudience = "admin"
 
 // AdminClaims is the payload carried by an administrator JWT.
 type AdminClaims struct {
-	AdminID  int64  `json:"aid"`
-	Username string `json:"adm"`
-	Role     string `json:"role"`
+	AdminID            int64  `json:"aid"`
+	Username           string `json:"adm"`
+	Role               string `json:"role"`
+	MustChangePassword bool   `json:"pwdchg,omitempty"`
 	jwt.RegisteredClaims
 }
 
 // SignAdmin signs an RS256 admin token with the shared private key.
-func SignAdmin(priv *rsa.PrivateKey, adminID int64, username, role string, ttl time.Duration) (string, error) {
+// mustChange marks tokens issued before the initial password is replaced.
+func SignAdmin(priv *rsa.PrivateKey, adminID int64, username, role string, mustChange bool, ttl time.Duration) (string, error) {
 	if priv == nil {
 		return "", errors.New("jwtx: nil private key")
 	}
@@ -38,9 +40,10 @@ func SignAdmin(priv *rsa.PrivateKey, adminID int64, username, role string, ttl t
 	}
 	now := time.Now()
 	claims := AdminClaims{
-		AdminID:  adminID,
-		Username: username,
-		Role:     role,
+		AdminID:            adminID,
+		Username:           username,
+		Role:               role,
+		MustChangePassword: mustChange,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Audience:  jwt.ClaimStrings{AdminAudience},
 			IssuedAt:  jwt.NewNumericDate(now),
