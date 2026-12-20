@@ -466,10 +466,11 @@ func TestValidateUploadMeta(t *testing.T) {
 		meta *filepb.UploadMeta
 		code errno.Code
 	}{
-		{&filepb.UploadMeta{Filename: "a.bin", DeclaredMime: "application/octet-stream", Category: 1}, errno.FileTypeNotAllowed},
-		{&filepb.UploadMeta{Filename: "a.png", DeclaredMime: "text/plain", Category: 1}, errno.FileTypeNotAllowed},
-		{&filepb.UploadMeta{Filename: "a.txt", DeclaredMime: "", Category: 2}, 0},
-		{&filepb.UploadMeta{Filename: "a.png", DeclaredMime: "image/png", Category: 9}, errno.InvalidParam},
+		{&filepb.UploadMeta{UploaderID: 7, Filename: "a.bin", DeclaredMime: "application/octet-stream", Category: 1}, errno.FileTypeNotAllowed},
+		{&filepb.UploadMeta{UploaderID: 7, Filename: "a.png", DeclaredMime: "text/plain", Category: 1}, errno.FileTypeNotAllowed},
+		{&filepb.UploadMeta{UploaderID: 7, Filename: "a.txt", DeclaredMime: "", Category: 2}, 0},
+		{&filepb.UploadMeta{UploaderID: 7, Filename: "a.png", DeclaredMime: "image/png", Category: 9}, errno.InvalidParam},
+		{&filepb.UploadMeta{Filename: "a.txt", DeclaredMime: "", Category: 2}, errno.InvalidParam}, // missing uploader (AUX-002)
 	}
 	for i, tc := range cases {
 		err := logic.ValidateUploadMeta(tc.meta, cfg)
@@ -538,7 +539,7 @@ func TestValidateUploadMetaAcceptsExtendedTypes(t *testing.T) {
 		{"录音.wav", "audio/x-wav"},
 	}
 	for _, tc := range cases {
-		meta := &filepb.UploadMeta{Filename: tc.name, DeclaredMime: tc.mime, Category: 2}
+		meta := &filepb.UploadMeta{UploaderID: 7, Filename: tc.name, DeclaredMime: tc.mime, Category: 2}
 		needNoErr(t, logic.ValidateUploadMeta(meta, cfg), tc.name)
 	}
 }

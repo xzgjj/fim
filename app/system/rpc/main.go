@@ -85,7 +85,7 @@ func buildService(cfg syscfg.Config, logger *slog.Logger) (*logic.Service, *outb
 	svc, err := logic.New(logic.Options{
 		Store: model.NewGormStore(db), Auth: authCli, Users: userCli, Groups: groupCli,
 		Dedup: dedup, Active: dedup, PrivateKey: priv, AdminToken: cfg.Admin.Token,
-		AdminTTL: cfg.JWT.AdminTokenTTL, Location: loc, Logger: logger,
+		AdminTTL: cfg.JWT.AdminTokenTTL, Location: loc, Logger: logger, MaxRangeDays: cfg.Stat.MaxRangeDays,
 	})
 	if err != nil {
 		_ = authCli.Close()

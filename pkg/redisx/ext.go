@@ -2,6 +2,7 @@ package redisx
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 
@@ -108,9 +109,16 @@ type DeviceConn struct {
 	ConnID    string
 }
 
+// PKG-005: bound the SCAN work per user so a malformed/forged device-id
+// namespace cannot pin a goroutine in an unbounded SCAN loop; also fetch
+// records in one pipeline per scan page instead of one RTT per key.
+const (
+	maxScanIterations = 100
+	maxUserConns      = 256
+)
+
 // ScanUserConns returns all registered connections of a user using bounded
-// SCAN COUNT batches (spec2-2 requires SCAN instead of unsupported wildcard
-// HGETALL).
+// SCAN COUNT batches and pipelined reads.
 func ScanUserConns(ctx context.Context, rdb redis.Cmdable, userID int64, scanCount int64) ([]DeviceConn, error) {
 	if scanCount <= 0 {
 		scanCount = 100
@@ -118,19 +126,32 @@ func ScanUserConns(ctx context.Context, rdb redis.Cmdable, userID int64, scanCou
 	prefix := ConnPrefix(userID)
 	var cursor uint64
 	var out []DeviceConn
-	for {
+	for iter := 0; iter < maxScanIterations; iter++ {
 		keys, next, err := rdb.Scan(ctx, cursor, prefix+"*", scanCount).Result()
 		if err != nil {
 			return nil, err
 		}
-		for _, key := range keys {
-			rec, ok, err := readConn(ctx, rdb, key)
-			if err != nil {
+		if len(keys) > 0 {
+			pipe := rdb.Pipeline()
+			cmds := make([]*redis.MapStringStringCmd, len(keys))
+			for i, key := range keys {
+				cmds[i] = pipe.HGetAll(ctx, key)
+			}
+			if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 				return nil, err
 			}
-			if ok {
-				rec.DeviceID = key[len(prefix):]
-				out = append(out, rec)
+			for i, key := range keys {
+				rec, ok, parseErr := parseConnMap(cmds[i].Val())
+				if parseErr != nil {
+					continue
+				}
+				if ok {
+					rec.DeviceID = key[len(prefix):]
+					out = append(out, rec)
+					if len(out) >= maxUserConns {
+						return out, nil
+					}
+				}
 			}
 		}
 		cursor = next
@@ -138,6 +159,7 @@ func ScanUserConns(ctx context.Context, rdb redis.Cmdable, userID int64, scanCou
 			return out, nil
 		}
 	}
+	return out, nil
 }
 
 // GetConn reads one connection hash.
@@ -155,6 +177,10 @@ func readConn(ctx context.Context, rdb redis.Cmdable, key string) (DeviceConn, b
 	if err != nil {
 		return DeviceConn{}, false, err
 	}
+	return parseConnMap(vals)
+}
+
+func parseConnMap(vals map[string]string) (DeviceConn, bool, error) {
 	if len(vals) == 0 {
 		return DeviceConn{}, false, nil
 	}

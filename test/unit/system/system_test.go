@@ -553,7 +553,12 @@ func TestConfigsAndAnnouncements(t *testing.T) {
 		mustNoErr(t, err)
 	}
 	{
+		// AUX-005: DeleteConfig only accepts whitelisted keys.
 		_, err := f.svc.DeleteConfig(adminCtx(), &syspb.DeleteConfigReq{Key: "missing"})
+		wantCode(t, err, errno.InvalidParam)
+	}
+	{
+		_, err := f.svc.DeleteConfig(adminCtx(), &syspb.DeleteConfigReq{Key: "presence.hidden"})
 		wantCode(t, err, errno.ConfigNotFound)
 	}
 	{

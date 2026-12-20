@@ -38,20 +38,27 @@ type S3Config struct {
 	// PartSize is the multipart part buffer size; values below the S3 minimum
 	// of 5 MiB are raised to 5 MiB.
 	PartSize int
-	Client   *http.Client
-	Now      func() time.Time
+	// MaxPutBytes caps PutObject payloads (including size=-1 streaming
+	// uploads). Zero uses a conservative 512 MiB default (PKG-002).
+	MaxPutBytes int64
+	Client      *http.Client
+	Now         func() time.Time
 }
+
+// defaultMaxPutBytes is used when S3Config.MaxPutBytes is unset.
+const defaultMaxPutBytes = 512 << 20
 
 // S3 implements Store against MinIO/S3 using path-style requests signed with
 // AWS Signature Version 4 built only on the standard library.
 type S3 struct {
-	endpoint  string
-	accessKey string
-	secretKey string
-	region    string
-	partSize  int
-	client    *http.Client
-	now       func() time.Time
+	endpoint    string
+	accessKey   string
+	secretKey   string
+	region      string
+	partSize    int
+	maxPutBytes int64
+	client      *http.Client
+	now         func() time.Time
 }
 
 // NewS3 validates cfg and builds an S3 client.
@@ -78,15 +85,31 @@ func NewS3(cfg S3Config) (*S3, error) {
 	if now == nil {
 		now = time.Now
 	}
+	maxPut := cfg.MaxPutBytes
+	if maxPut <= 0 {
+		maxPut = defaultMaxPutBytes
+	}
 	return &S3{
-		endpoint:  strings.TrimRight(cfg.Endpoint, "/"),
-		accessKey: cfg.AccessKey,
-		secretKey: cfg.SecretKey,
-		region:    region,
-		partSize:  partSize,
-		client:    client,
-		now:       now,
+		endpoint:    strings.TrimRight(cfg.Endpoint, "/"),
+		accessKey:   cfg.AccessKey,
+		secretKey:   cfg.SecretKey,
+		region:      region,
+		partSize:    partSize,
+		maxPutBytes: maxPut,
+		client:      client,
+		now:         now,
 	}, nil
+}
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // EnsureBucket creates the private bucket when it does not exist.
@@ -123,6 +146,12 @@ func (s *S3) PutObject(ctx context.Context, bucket, key string, r io.Reader, siz
 	if key == "" {
 		return errors.New("oss: object key is required")
 	}
+	if size < -1 {
+		return errors.New("oss: invalid object size")
+	}
+	if size > s.maxPutBytes {
+		return fmt.Errorf("oss: object size %d exceeds limit %d", size, s.maxPutBytes)
+	}
 	if size == 0 {
 		headers := map[string]string{"Content-Type": contentType}
 		status, body, _, err := s.do(ctx, http.MethodPut, bucket, key, []byte{}, headers, nil)
@@ -134,6 +163,10 @@ func (s *S3) PutObject(ctx context.Context, bucket, key string, r io.Reader, siz
 		}
 		return nil
 	}
+	limit := s.maxPutBytes
+	if size > 0 {
+		limit = size
+	}
 	uploadID, err := s.initMultipart(ctx, bucket, key, contentType)
 	if err != nil {
 		return err
@@ -144,9 +177,16 @@ func (s *S3) PutObject(ctx context.Context, bucket, key string, r io.Reader, siz
 			s.abortMultipart(bucket, key, uploadID)
 		}
 	}()
-	partETags, err := s.uploadParts(ctx, bucket, key, uploadID, r)
+	cr := &countingReader{r: io.LimitReader(r, limit+1)}
+	partETags, err := s.uploadParts(ctx, bucket, key, uploadID, cr)
 	if err != nil {
 		return err
+	}
+	if cr.n > limit {
+		return fmt.Errorf("oss: object payload exceeds limit %d", limit)
+	}
+	if size > 0 && cr.n != size {
+		return fmt.Errorf("oss: object payload size %d does not match declared %d", cr.n, size)
 	}
 	if err := s.completeMultipart(ctx, bucket, key, uploadID, partETags); err != nil {
 		return err
