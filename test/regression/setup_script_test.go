@@ -63,3 +63,22 @@ func TestSetupScriptGrantsAllSchemasForBothHosts(t *testing.T) {
 		t.Fatal("setup.sh must support --group core|full")
 	}
 }
+
+// TestStartScriptSyncsConfigs guards the stale /etc/fim regression: start.sh
+// must refresh deployed configs from configs/*.yaml before starting services,
+// otherwise newly required sections (e.g. SystemRPC) make services fail to boot.
+func TestStartScriptSyncsConfigs(t *testing.T) {
+	lib := repoFile(t, "deploy/wsl/lib.sh")
+	for _, needle := range []string{"sync_configs()", "FIM_ETC_DIR:-/etc/fim", "gateway auth user conversation group file log system", `install -m 0644 "${REPO_ROOT}/configs/${name}.yaml"`} {
+		if !strings.Contains(lib, needle) {
+			t.Fatalf("lib.sh sync_configs missing %q", needle)
+		}
+	}
+	start := repoFile(t, "deploy/wsl/start.sh")
+	if !strings.Contains(start, "\nsync_configs\n") {
+		t.Fatal("start.sh must call sync_configs before starting services")
+	}
+	if strings.Index(start, "sync_configs") > strings.Index(start, "build_binaries") {
+		t.Fatal("start.sh must sync configs before building/starting")
+	}
+}

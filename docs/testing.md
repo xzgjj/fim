@@ -39,7 +39,7 @@
 | system | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/system/...` | dir=test/integration/system; files=2; tests=5; benchmarks=0 |
 | user | integration | go test | `-tags=integration -count=1 -timeout=5m ./test/integration/user/...` | dir=test/integration/user; files=2; tests=7; benchmarks=0 |
 | cross-service | e2e | go test | `-tags=e2e -count=1 -timeout=10m ./test/e2e/...` | dir=test/e2e; files=1; tests=1; benchmarks=0 |
-| cross-service | regression | go test | `-tags=regression -count=1 -timeout=10m ./test/regression/...` | dir=test/regression; files=1; tests=1; benchmarks=0 |
+| cross-service | regression | go test | `-tags=regression -count=1 -timeout=10m ./test/regression/...` | dir=test/regression; files=1; tests=2; benchmarks=0 |
 | web | unit | vitest | `pnpm test:unit` | kind=vitest; dir=web/tests/unit; files=29; tests=281; benchmarks=0 |
 | web | e2e | playwright | `pnpm test:e2e` | kind=playwright; dir=web/e2e; files=14; tests=52; benchmarks=0 |
 <!-- END:TEST_STRATEGY -->
