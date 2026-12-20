@@ -124,49 +124,41 @@ func buildService(cfg usercfg.Config, logger *slog.Logger) (*logic.Service, *out
 	if err := idgen.InitDefault(cfg.NodeID); err != nil {
 		return nil, nil, nil, err
 	}
+	closer := &rpcboot.Closer{}
+	ok := false
+	defer func() {
+		if !ok {
+			closer.Close()
+		}
+	}()
 	db, sqlDB, err := rpcboot.OpenMySQL(cfg.MySQL.DataSource)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	closer.Add(func() { _ = sqlDB.Close() })
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB})
-	store := model.NewGormStore(db)
+	closer.Add(func() { _ = rdb.Close() })
 	svc, err := logic.New(logic.Options{
-		Store:            store,
-		Social:           model.NewGormSocialStore(db),
-		Redis:            rdb,
-		NicknameMin:      cfg.User.NicknameMin,
-		NicknameMax:      cfg.User.NicknameMax,
-		SignatureMax:     cfg.User.SignatureMax,
-		AvatarMax:        cfg.User.AvatarFileIDMax,
-		SearchMax:        cfg.Search.MaxResults,
-		PageMax:          cfg.Page.MaxSize,
-		FriendMessageMax: cfg.Friend.MessageMax,
-		FriendRequestTTL: cfg.Friend.RequestTTL,
-		ConsumedDedupTTL: cfg.Kafka.DedupTTL,
-		Producer:         "user",
-		AdminToken:       cfg.Admin.Token,
-		IDs:              idgen.NextID,
-		Logger:           logger,
+		Store: model.NewGormStore(db), Social: model.NewGormSocialStore(db), Redis: rdb,
+		NicknameMin: cfg.User.NicknameMin, NicknameMax: cfg.User.NicknameMax,
+		SignatureMax: cfg.User.SignatureMax, AvatarMax: cfg.User.AvatarFileIDMax,
+		SearchMax: cfg.Search.MaxResults, PageMax: cfg.Page.MaxSize,
+		FriendMessageMax: cfg.Friend.MessageMax, FriendRequestTTL: cfg.Friend.RequestTTL,
+		ConsumedDedupTTL: cfg.Kafka.DedupTTL, Producer: "user", AdminToken: cfg.Admin.Token,
+		IDs: idgen.NextID, Logger: logger,
 	})
 	if err != nil {
-		_ = rdb.Close()
-		_ = sqlDB.Close()
 		return nil, nil, nil, err
 	}
 	producer := kafka.NewProducer(cfg.Kafka.Brokers)
+	closer.Add(func() { _ = producer.Close() })
 	relayer := &outbox.Relayer{
 		DB: db, Sender: producer, BatchSize: cfg.Outbox.RelayBatch,
-		MaxRetry: cfg.Outbox.MaxRetry, DLQTopic: cfg.Kafka.DLQTopic,
-		Logger: logger, Now: time.Now,
+		MaxRetry: cfg.Outbox.MaxRetry, DLQTopic: cfg.Kafka.DLQTopic, Logger: logger, Now: time.Now,
 	}
-	cleanup := func() {
-		_ = producer.Close()
-		_ = rdb.Close()
-		_ = sqlDB.Close()
-	}
-	return svc, relayer, cleanup, nil
+	ok = true
+	return svc, relayer, closer.Func(), nil
 }
-
 func expireLoop(ctx context.Context, svc *logic.Service, interval time.Duration, logger *slog.Logger) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()

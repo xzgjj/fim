@@ -158,22 +158,30 @@ func buildService(cfg groupcfg.Config, logger *slog.Logger) (*logic.Service, *ou
 	if err := idgen.InitDefault(cfg.NodeID); err != nil {
 		return nil, nil, nil, err
 	}
+	closer := &rpcboot.Closer{}
+	ok := false
+	defer func() {
+		if !ok {
+			closer.Close()
+		}
+	}()
 	db, sqlDB, err := rpcboot.OpenMySQL(cfg.MySQL.DataSource)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	closer.Add(func() { _ = sqlDB.Close() })
 	userCli, err := userclient.New(cfg.UserRPC.Endpoints, cfg.UserRPC.Timeout)
 	if err != nil {
-		_ = sqlDB.Close()
 		return nil, nil, nil, err
 	}
+	closer.Add(func() { _ = userCli.Close() })
 	convCli, err := convclient.New(cfg.ConvRPC.Endpoints, cfg.ConvRPC.Timeout)
 	if err != nil {
-		_ = userCli.Close()
-		_ = sqlDB.Close()
 		return nil, nil, nil, err
 	}
+	closer.Add(func() { _ = convCli.Close() })
 	producer := kafka.NewProducer(cfg.Kafka.Brokers)
+	closer.Add(func() { _ = producer.Close() })
 	svc, err := logic.New(logic.Options{
 		Store: model.NewGormStore(db), Users: userAdapter{c: userCli}, Conv: convAdapter{c: convCli},
 		IDs: idgen.NextID, Now: time.Now,
@@ -186,22 +194,12 @@ func buildService(cfg groupcfg.Config, logger *slog.Logger) (*logic.Service, *ou
 		Producer: "group", AdminToken: cfg.Admin.Token, Logger: logger,
 	})
 	if err != nil {
-		_ = producer.Close()
-		_ = convCli.Close()
-		_ = userCli.Close()
-		_ = sqlDB.Close()
 		return nil, nil, nil, err
 	}
 	relayer := &outbox.Relayer{
 		DB: db, Sender: producer, BatchSize: cfg.Outbox.RelayBatch,
-		MaxRetry: cfg.Outbox.MaxRetry, DLQTopic: cfg.Kafka.DLQTopic,
-		Logger: logger, Now: time.Now,
+		MaxRetry: cfg.Outbox.MaxRetry, DLQTopic: cfg.Kafka.DLQTopic, Logger: logger, Now: time.Now,
 	}
-	cleanup := func() {
-		_ = producer.Close()
-		_ = convCli.Close()
-		_ = userCli.Close()
-		_ = sqlDB.Close()
-	}
-	return svc, relayer, cleanup, nil
+	ok = true
+	return svc, relayer, closer.Func(), nil
 }
