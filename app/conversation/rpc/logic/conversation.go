@@ -60,14 +60,28 @@ func (s *Service) buildConversationItems(ctx context.Context, uid uint64, rows [
 	peers := make(map[int64]*imdto.UserDTO)
 	peerIDs := make([]int64, 0, len(rows))
 	peerOf := make([]int64, len(rows))
+	singleIDs := make([]uint64, 0, len(rows))
 	for i := range rows {
-		row := &rows[i]
-		items = append(items, conversationDTO(row))
-		if row.Type == model.TypeSingle {
-			if peerID, err := otherMemberID(ctx, s.o.Store, row.ID, uid); err == nil && peerID > 0 {
-				peerOf[i] = int64(peerID)
-				peerIDs = append(peerIDs, int64(peerID))
-			}
+		items = append(items, conversationDTO(&rows[i]))
+		if rows[i].Type == model.TypeSingle {
+			singleIDs = append(singleIDs, rows[i].ID)
+		}
+	}
+	batchPeers, batchErr := s.o.Store.SingleChatPeers(ctx, uid, singleIDs)
+	if batchErr != nil {
+		s.o.Logger.Warn("batch resolve single peers failed, falling back", slog.Any("error", batchErr))
+	}
+	for i := range rows {
+		if rows[i].Type != model.TypeSingle {
+			continue
+		}
+		peerID, ok := batchPeers[rows[i].ID]
+		if !ok && batchErr != nil {
+			peerID, _ = otherMemberID(ctx, s.o.Store, rows[i].ID, uid)
+		}
+		if peerID > 0 {
+			peerOf[i] = int64(peerID)
+			peerIDs = append(peerIDs, int64(peerID))
 		}
 	}
 	s.loadPeerDTOs(ctx, peerIDs, peers)

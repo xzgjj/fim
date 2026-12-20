@@ -261,6 +261,19 @@ func (s *memStore) GetMember(_ context.Context, gid, uid uint64) (*model.GroupMe
 	return &cp, nil
 }
 
+func (s *memStore) MembersForViewer(_ context.Context, uid uint64, gids []uint64) (map[uint64]*model.GroupMember, error) {
+	out := make(map[uint64]*model.GroupMember, len(gids))
+	for _, gid := range gids {
+		m, ok := s.members[mkey(gid, uid)]
+		if !ok || m.Status != model.MemberActive {
+			continue
+		}
+		cp := *m
+		out[gid] = &cp
+	}
+	return out, nil
+}
+
 func (s *memStore) LockMember(ctx context.Context, gid, uid uint64) (*model.GroupMember, error) {
 	key := mkey(gid, uid)
 	if s.skipLock[key] {

@@ -209,6 +209,31 @@ func (s *GormStore) ActiveMemberIDs(ctx context.Context, convID uint64) ([]uint6
 	return ids, translate(err)
 }
 
+// SingleChatPeers resolves the other member of each single conversation in
+// one IN query, bounded by the caller's page size.
+func (s *GormStore) SingleChatPeers(ctx context.Context, userID uint64, convIDs []uint64) (map[uint64]uint64, error) {
+	out := make(map[uint64]uint64, len(convIDs))
+	if len(convIDs) == 0 {
+		return out, nil
+	}
+	type row struct {
+		ConversationID uint64
+		PeerID         uint64
+	}
+	var rows []row
+	err := s.db.WithContext(ctx).Model(&ConversationMember{}).
+		Select("conversation_id, MIN(user_id) AS peer_id").
+		Where("conversation_id IN ? AND user_id <> ? AND status = ?", convIDs, userID, MemberActive).
+		Group("conversation_id").Scan(&rows).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	for _, r := range rows {
+		out[r.ConversationID] = r.PeerID
+	}
+	return out, nil
+}
+
 // UpdateReadSeq advances read_seq monotonically; it returns the effective seq
 // and whether a row changed.
 func (s *GormStore) UpdateReadSeq(ctx context.Context, convID, userID uint64, readSeq int64, now time.Time) (int64, bool, error) {

@@ -146,6 +146,9 @@ type Store interface {
 
 	InsertMember(ctx context.Context, m *GroupMember) error
 	GetMember(ctx context.Context, groupID, userID uint64) (*GroupMember, error)
+	// MembersForViewer returns the viewer's member rows for the given groups in
+	// one IN query (list/search batch, eliminates per-row GetMember N+1).
+	MembersForViewer(ctx context.Context, viewerID uint64, groupIDs []uint64) (map[uint64]*GroupMember, error)
 	LockMember(ctx context.Context, groupID, userID uint64) (*GroupMember, error)
 	UpdateMember(ctx context.Context, groupID, userID uint64, fields map[string]any) error
 	ListActiveMembers(ctx context.Context, groupID uint64) ([]GroupMember, error)
@@ -296,6 +299,25 @@ func (s *GormStore) GetMember(ctx context.Context, groupID, userID uint64) (*Gro
 		return nil, translate(err)
 	}
 	return &m, nil
+}
+
+// MembersForViewer batch-loads the viewer's active member rows for groupIDs.
+func (s *GormStore) MembersForViewer(ctx context.Context, viewerID uint64, groupIDs []uint64) (map[uint64]*GroupMember, error) {
+	out := make(map[uint64]*GroupMember, len(groupIDs))
+	if len(groupIDs) == 0 {
+		return out, nil
+	}
+	var rows []GroupMember
+	err := s.db.WithContext(ctx).
+		Where("group_id IN ? AND user_id = ? AND status = ?", groupIDs, viewerID, MemberActive).
+		Find(&rows).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	for i := range rows {
+		out[rows[i].GroupID] = &rows[i]
+	}
+	return out, nil
 }
 
 // LockMember loads a member row with FOR UPDATE.

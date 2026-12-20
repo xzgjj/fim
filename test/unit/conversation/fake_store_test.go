@@ -365,6 +365,23 @@ func (s *memStore) ListMessagesAfter(_ context.Context, convID uint64, afterSeq 
 	return out, nil
 }
 
+func (s *memStore) SingleChatPeers(_ context.Context, userID uint64, convIDs []uint64) (map[uint64]uint64, error) {
+	want := make(map[uint64]bool, len(convIDs))
+	for _, id := range convIDs {
+		want[id] = true
+	}
+	out := make(map[uint64]uint64, len(convIDs))
+	for _, m := range s.members {
+		if !want[m.ConversationID] || m.UserID == userID || m.Status != model.MemberActive {
+			continue
+		}
+		if _, ok := out[m.ConversationID]; !ok {
+			out[m.ConversationID] = m.UserID
+		}
+	}
+	return out, nil
+}
+
 func (s *memStore) ListConversationRows(_ context.Context, userID uint64, offset, limit int) ([]model.ConversationRow, error) {
 	var rows []model.ConversationRow
 	for _, m := range s.members {

@@ -291,10 +291,7 @@ func (s *Service) SearchGroups(ctx context.Context, req *groupb.SearchGroupsReq)
 	if err != nil {
 		return nil, s.logErr("SearchGroups", err)
 	}
-	items := make([]*groupb.GroupDTO, 0, len(rows))
-	for i := range rows {
-		items = append(items, s.viewerDTO(ctx, s.o.Store, &rows[i], req.ViewerID))
-	}
+	items := s.viewerDTOList(ctx, rows, req.ViewerID)
 	return &groupb.SearchGroupsResp{Items: items}, nil
 }
 
@@ -319,10 +316,7 @@ func (s *Service) ListMyGroups(ctx context.Context, req *groupb.ListMyGroupsReq)
 	if hasMore {
 		rows = rows[:size]
 	}
-	items := make([]*groupb.GroupDTO, 0, len(rows))
-	for i := range rows {
-		items = append(items, s.viewerDTO(ctx, s.o.Store, &rows[i], req.UserID))
-	}
+	items := s.viewerDTOList(ctx, rows, req.UserID)
 	return &groupb.ListMyGroupsResp{Items: items, HasMore: hasMore}, nil
 }
 
