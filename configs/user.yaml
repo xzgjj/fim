@@ -48,7 +48,7 @@ Friend:
   SweepInterval: 1m
 
 Outbox:
-  RelayInterval: 500ms
+  RelayInterval: 100ms # 社交事件推送体感：兜底轮询收紧至 100ms
   RelayBatch: 50
   MaxRetry: 5
   Retention: 168h # 终态 outbox 保留期（7 天），CI/迁移可调
