@@ -56,10 +56,11 @@ func (w *Watcher) PollOnce(ctx context.Context) error {
 	if w.Fetcher == nil || w.Apply == nil {
 		return nil
 	}
-	if w.Timeout <= 0 {
-		w.Timeout = 3 * time.Second
+	timeout := w.Timeout
+	if timeout <= 0 {
+		timeout = 3 * time.Second
 	}
-	pollCtx, cancel := context.WithTimeout(ctx, w.Timeout)
+	pollCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	values, err := w.Fetcher.Fetch(pollCtx, w.Keys)
 	if err != nil {
