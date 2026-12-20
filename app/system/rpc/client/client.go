@@ -3,11 +3,13 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"google.golang.org/grpc"
 
 	"fim/app/system/rpc/pb"
+	"fim/pkg/adminauth"
 	"fim/pkg/rpcx"
 )
 
@@ -61,6 +63,9 @@ func (c *Client) StatsDaily(ctx context.Context, req *pb.StatsDailyReq) (*pb.Sta
 func (c *Client) ListConfigs(ctx context.Context, req *pb.ListConfigsReq) (*pb.ListConfigsResp, error) {
 	return call(ctx, c.conn, pb.MethodListConfigs, req, &pb.ListConfigsResp{})
 }
+func (c *Client) GetConfigs(ctx context.Context, req *pb.GetConfigsReq) (*pb.GetConfigsResp, error) {
+	return call(ctx, c.conn, pb.MethodGetConfigs, req, &pb.GetConfigsResp{})
+}
 func (c *Client) SetConfig(ctx context.Context, req *pb.SetConfigReq) (*pb.SetConfigResp, error) {
 	return call(ctx, c.conn, pb.MethodSetConfig, req, &pb.SetConfigResp{})
 }
@@ -87,4 +92,30 @@ func (c *Client) DeleteAnnouncement(ctx context.Context, req *pb.AnnouncementAct
 }
 func (c *Client) ActiveAnnouncements(ctx context.Context, req *pb.ActiveAnnouncementsReq) (*pb.ActiveAnnouncementsResp, error) {
 	return call(ctx, c.conn, pb.MethodActiveAnnouncements, req, &pb.ActiveAnnouncementsResp{})
+}
+
+// configPollActorID identifies read-only service-side config polling calls.
+const configPollActorID = 1
+
+// ConfigFetcher adapts System.GetConfigs for pkg/hotconfig watchers.
+type ConfigFetcher struct {
+	Client *Client
+	Token  string
+}
+
+// Fetch pulls the selected keys with internal admin metadata attached.
+func (f ConfigFetcher) Fetch(ctx context.Context, keys []string) (map[string]json.RawMessage, error) {
+	ctx = adminauth.WithOutgoing(ctx, f.Token, configPollActorID, adminauth.RoleAdmin)
+	resp, err := f.Client.GetConfigs(ctx, &pb.GetConfigsReq{Keys: keys})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]json.RawMessage, len(resp.Items))
+	for _, item := range resp.Items {
+		if item == nil {
+			continue
+		}
+		out[item.Key] = append(json.RawMessage(nil), item.Value...)
+	}
+	return out, nil
 }

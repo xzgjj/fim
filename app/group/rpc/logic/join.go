@@ -163,7 +163,7 @@ func (s *Service) acceptJoin(ctx context.Context, tx model.Store, info *model.Gr
 	}
 	added := false
 	if existing == nil || existing.Status != model.MemberActive {
-		if int(info.MemberCount)+1 > s.o.Limits.MaxMember {
+		if int(info.MemberCount)+1 > s.CurrentMaxMember() {
 			return errno.New(errno.GroupMemberFull, "群成员已达上限")
 		}
 		changed, uErr := s.upsertInvitedMember(ctx, tx, info.ID, int64(row.UserID), existing, now)

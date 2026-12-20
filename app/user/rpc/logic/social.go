@@ -97,8 +97,9 @@ func (s *Service) SearchUsers(ctx context.Context, req *userpb.SearchUsersReq) (
 		return nil, errno.New(errno.InvalidParam, "搜索关键词不合法")
 	}
 	limit := int(req.Limit)
-	if limit <= 0 || limit > s.opts.SearchMax {
-		limit = s.opts.SearchMax
+	limit2 := s.CurrentSearchMax()
+	if limit <= 0 || limit > limit2 {
+		limit = limit2
 	}
 	social, err := s.socialStore()
 	if err != nil {

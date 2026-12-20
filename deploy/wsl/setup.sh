@@ -132,15 +132,19 @@ EOF
   cat > "${ETC_DIR}/user.env" <<EOF
 FIM_DB_DSN=fim_user:${user_pw}@tcp(127.0.0.1:3306)/fim_user?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
 FIM_ADMIN_TOKEN=${admin_token}
+FIM_SYSTEM_RPC_ENDPOINTS=127.0.0.1:9099
 EOF
   cat > "${ETC_DIR}/group.env" <<EOF
 FIM_GROUP_DB_DSN=fim_group:${group_pw}@tcp(127.0.0.1:3306)/fim_group?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
 FIM_KAFKA_BROKERS=127.0.0.1:9092
 FIM_ADMIN_TOKEN=${admin_token}
+FIM_SYSTEM_RPC_ENDPOINTS=127.0.0.1:9099
 EOF
   cat > "${ETC_DIR}/conversation.env" <<EOF
 FIM_DB_DSN=fim_conversation:${conv_pw}@tcp(127.0.0.1:3306)/fim_conversation?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}
 FIM_KAFKA_BROKERS=127.0.0.1:9092
+FIM_ADMIN_TOKEN=${admin_token}
+FIM_SYSTEM_RPC_ENDPOINTS=127.0.0.1:9099
 EOF
   cat > "${ETC_DIR}/file.env" <<EOF
 FIM_FILE_DB_DSN=fim_file:${file_pw}@tcp(127.0.0.1:3306)/fim_file?charset=utf8mb4&parseTime=True&loc=Local${tls_suffix}

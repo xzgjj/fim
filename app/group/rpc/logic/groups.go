@@ -22,7 +22,7 @@ func (s *Service) CreateGroup(ctx context.Context, req *groupb.CreateGroupReq) (
 	if err != nil {
 		return nil, err
 	}
-	if 1+len(invitees) > s.o.Limits.MaxMember {
+	if 1+len(invitees) > s.CurrentMaxMember() {
 		return nil, errno.New(errno.GroupMemberFull, "群成员已达上限")
 	}
 	allIDs := append([]int64{req.OwnerID}, invitees...)
@@ -77,7 +77,7 @@ func (s *Service) insertGroupWithMembers(ctx context.Context, req *groupb.Create
 		info := &model.GroupInfo{
 			ID: uint64(groupID), GroupNo: groupNo, ConversationID: uint64(convID), Name: name,
 			AvatarFileID: uint64(req.Avatar), OwnerID: uint64(req.OwnerID), MemberCount: int32(len(allIDs)),
-			MaxMember: int32(s.o.Limits.MaxMember), Status: model.GroupActive, CreatedAt: now, UpdatedAt: now,
+			MaxMember: int32(s.CurrentMaxMember()), Status: model.GroupActive, CreatedAt: now, UpdatedAt: now,
 		}
 		err = s.o.Store.Transaction(ctx, func(tx model.Store) error {
 			if err := tx.InsertGroup(ctx, info); err != nil {

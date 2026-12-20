@@ -57,6 +57,9 @@ func (f *fakeSystem) StatsDaily(context.Context, *syspb.StatsDailyReq) (*syspb.S
 func (f *fakeSystem) ListConfigs(context.Context, *syspb.ListConfigsReq) (*syspb.ListConfigsResp, error) {
 	return &syspb.ListConfigsResp{}, nil
 }
+func (f *fakeSystem) GetConfigs(context.Context, *syspb.GetConfigsReq) (*syspb.GetConfigsResp, error) {
+	return &syspb.GetConfigsResp{}, nil
+}
 func (f *fakeSystem) SetConfig(context.Context, *syspb.SetConfigReq) (*syspb.SetConfigResp, error) {
 	return &syspb.SetConfigResp{}, nil
 }

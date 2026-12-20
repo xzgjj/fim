@@ -19,6 +19,7 @@ type SystemServer interface {
 	StatsOverview(ctx context.Context, req *StatsOverviewReq) (*StatsOverviewResp, error)
 	StatsDaily(ctx context.Context, req *StatsDailyReq) (*StatsDailyResp, error)
 	ListConfigs(ctx context.Context, req *ListConfigsReq) (*ListConfigsResp, error)
+	GetConfigs(ctx context.Context, req *GetConfigsReq) (*GetConfigsResp, error)
 	SetConfig(ctx context.Context, req *SetConfigReq) (*SetConfigResp, error)
 	DeleteConfig(ctx context.Context, req *DeleteConfigReq) (*DeleteConfigResp, error)
 	ListAnnouncements(ctx context.Context, req *ListAnnouncementsReq) (*ListAnnouncementsResp, error)
@@ -49,6 +50,7 @@ var SystemServiceDesc = grpc.ServiceDesc{
 		{MethodName: "StatsOverview", Handler: rpcx.UnaryHandler(newStatsOverviewResp, SystemServer.StatsOverview)},
 		{MethodName: "StatsDaily", Handler: rpcx.UnaryHandler(newStatsDailyResp, SystemServer.StatsDaily)},
 		{MethodName: "ListConfigs", Handler: rpcx.UnaryHandler(newListConfigsResp, SystemServer.ListConfigs)},
+		{MethodName: "GetConfigs", Handler: rpcx.UnaryHandler(newGetConfigsResp, SystemServer.GetConfigs)},
 		{MethodName: "SetConfig", Handler: rpcx.UnaryHandler(newSetConfigResp, SystemServer.SetConfig)},
 		{MethodName: "DeleteConfig", Handler: rpcx.UnaryHandler(newDeleteConfigResp, SystemServer.DeleteConfig)},
 		{MethodName: "ListAnnouncements", Handler: rpcx.UnaryHandler(newListAnnouncementsResp, SystemServer.ListAnnouncements)},
@@ -72,6 +74,7 @@ func newAdminSetGroupStatusResp() *AdminSetGroupStatusResp { return &AdminSetGro
 func newStatsOverviewResp() *StatsOverviewResp             { return &StatsOverviewResp{} }
 func newStatsDailyResp() *StatsDailyResp                   { return &StatsDailyResp{} }
 func newListConfigsResp() *ListConfigsResp                 { return &ListConfigsResp{} }
+func newGetConfigsResp() *GetConfigsResp                   { return &GetConfigsResp{} }
 func newSetConfigResp() *SetConfigResp                     { return &SetConfigResp{} }
 func newDeleteConfigResp() *DeleteConfigResp               { return &DeleteConfigResp{} }
 func newListAnnouncementsResp() *ListAnnouncementsResp     { return &ListAnnouncementsResp{} }

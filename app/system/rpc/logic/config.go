@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 
 	"fim/app/system/rpc/model"
@@ -37,7 +38,37 @@ func validateConfig(key string, value json.RawMessage) error {
 	if len(value) == 0 || len(value) > configValueMaxBytes || !json.Valid(value) || string(value) == "null" {
 		return errno.New(errno.InvalidParam, "配置值不合法")
 	}
+	if !validConfigValue(key, value) {
+		return errno.New(errno.InvalidParam, "配置值超出允许类型或范围")
+	}
 	return nil
+}
+
+// validConfigValue enforces per-key JSON type and range constraints.
+func validConfigValue(key string, value json.RawMessage) bool {
+	switch key {
+	case "conv.recall_window":
+		return intInRange(value, 1, 7*24*3600)
+	case "file.auto_download_max_size":
+		return intInRange(value, 1, 1<<30)
+	case "search.max_results":
+		return intInRange(value, 1, 100)
+	case "group.max_member":
+		return intInRange(value, 1, 10000)
+	case "presence.hidden":
+		var b bool
+		return json.Unmarshal(value, &b) == nil
+	default:
+		return false
+	}
+}
+
+func intInRange(raw json.RawMessage, minV, maxV int64) bool {
+	n, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil {
+		return false
+	}
+	return n >= minV && n <= maxV
 }
 
 func configItem(c *model.Config) *syspb.ConfigItem {
@@ -62,6 +93,43 @@ func (s *Service) ListConfigs(ctx context.Context, _ *syspb.ListConfigsReq) (*sy
 		items = append(items, configItem(&rows[i]))
 	}
 	return &syspb.ListConfigsResp{Items: items}, nil
+}
+
+// GetConfigs returns selected config rows for service-side hot refresh.
+// Missing keys are simply omitted from the response.
+func (s *Service) GetConfigs(ctx context.Context, req *syspb.GetConfigsReq) (*syspb.GetConfigsResp, error) {
+	if _, err := s.admin.Authorize(ctx); err != nil {
+		return nil, err
+	}
+	if req == nil || len(req.Keys) == 0 {
+		return &syspb.GetConfigsResp{Items: []*syspb.ConfigItem{}}, nil
+	}
+	if len(req.Keys) > 64 {
+		return nil, errno.New(errno.InvalidParam, "配置键数量过多")
+	}
+	keys := make([]string, 0, len(req.Keys))
+	seen := make(map[string]bool, len(req.Keys))
+	for _, raw := range req.Keys {
+		key := strings.TrimSpace(raw)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		keys = append(keys, key)
+	}
+	if len(keys) == 0 {
+		return &syspb.GetConfigsResp{Items: []*syspb.ConfigItem{}}, nil
+	}
+	rows, err := s.opts.Store.GetConfigs(ctx, keys)
+	if err != nil {
+		s.logError("GetConfigs", err)
+		return nil, errno.New(errno.InternalError, "")
+	}
+	items := make([]*syspb.ConfigItem, 0, len(rows))
+	for i := range rows {
+		items = append(items, configItem(&rows[i]))
+	}
+	return &syspb.GetConfigsResp{Items: items}, nil
 }
 
 // SetConfig upserts one whitelisted config key (admin).

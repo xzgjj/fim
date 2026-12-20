@@ -20,6 +20,7 @@ const (
 	MethodStatsOverview       = "/fim.system.System/StatsOverview"
 	MethodStatsDaily          = "/fim.system.System/StatsDaily"
 	MethodListConfigs         = "/fim.system.System/ListConfigs"
+	MethodGetConfigs          = "/fim.system.System/GetConfigs"
 	MethodSetConfig           = "/fim.system.System/SetConfig"
 	MethodDeleteConfig        = "/fim.system.System/DeleteConfig"
 	MethodListAnnouncements   = "/fim.system.System/ListAnnouncements"
@@ -212,6 +213,20 @@ type ListConfigsResp struct {
 
 // RespBase implements rpcx.Envelope.
 func (r *ListConfigsResp) RespBase() *rpcx.Base { return &r.Base }
+
+// GetConfigsReq selects config keys for service-side hot refresh.
+type GetConfigsReq struct {
+	Keys []string `json:"keys"`
+}
+
+// GetConfigsResp carries found config rows; missing keys are omitted.
+type GetConfigsResp struct {
+	rpcx.Base
+	Items []*ConfigItem `json:"items"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *GetConfigsResp) RespBase() *rpcx.Base { return &r.Base }
 
 // SetConfigReq creates or updates one config key.
 type SetConfigReq struct {

@@ -75,7 +75,15 @@ func (s *fakeStore) ListConfigs(context.Context) ([]model.Config, error) {
 	}
 	return out, nil
 }
-func (s *fakeStore) GetConfigs(context.Context, []string) ([]model.Config, error) { return nil, nil }
+func (s *fakeStore) GetConfigs(_ context.Context, keys []string) ([]model.Config, error) {
+	out := make([]model.Config, 0, len(keys))
+	for _, key := range keys {
+		if c, ok := s.configs[key]; ok {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
 func (s *fakeStore) SetConfig(_ context.Context, c model.Config) error {
 	s.configs[c.Key] = c
 	return nil
@@ -484,6 +492,52 @@ func TestStatsAndConsumeRaw(t *testing.T) {
 }
 
 //nolint:gocyclo
+func TestGetConfigsForHotRefresh(t *testing.T) {
+	f := newFixture(t)
+	ctx := adminauth.WithIncoming(context.Background(), "tok", 1, adminauth.RoleAdmin)
+	{
+		_, err := f.svc.GetConfigs(context.Background(), &syspb.GetConfigsReq{Keys: []string{"conv.recall_window"}})
+		wantCode(t, err, errno.Unauthorized)
+	}
+	for _, tc := range []struct {
+		key   string
+		value string
+		ok    bool
+	}{
+		{"conv.recall_window", "3600", true},
+		{"conv.recall_window", "0", false},
+		{"conv.recall_window", "604801", false},
+		{"conv.recall_window", `"1h"`, false},
+		{"search.max_results", "50", true},
+		{"search.max_results", "101", false},
+		{"group.max_member", "500", true},
+		{"group.max_member", "10001", false},
+		{"presence.hidden", "true", true},
+		{"presence.hidden", `"true"`, false},
+		{"file.auto_download_max_size", "1048576", true},
+		{"file.auto_download_max_size", "-1", false},
+	} {
+		_, err := f.svc.SetConfig(ctx, &syspb.SetConfigReq{Key: tc.key, Value: json.RawMessage(tc.value)})
+		if tc.ok && err != nil {
+			t.Fatalf("%s=%s unexpected err=%v", tc.key, tc.value, err)
+		}
+		if !tc.ok && err == nil {
+			t.Fatalf("%s=%s should be rejected", tc.key, tc.value)
+		}
+	}
+	empty, err := f.svc.GetConfigs(ctx, nil)
+	if err != nil || len(empty.Items) != 0 {
+		t.Fatalf("empty resp=%+v err=%v", empty, err)
+	}
+	if _, err := f.svc.GetConfigs(ctx, &syspb.GetConfigsReq{Keys: make([]string, 65)}); err == nil {
+		t.Fatal("too many keys should be rejected")
+	}
+	resp, err := f.svc.GetConfigs(ctx, &syspb.GetConfigsReq{Keys: []string{"conv.recall_window", "missing.key", "conv.recall_window"}})
+	if err != nil || len(resp.Items) != 1 || resp.Items[0].Key != "conv.recall_window" || string(resp.Items[0].Value) != "3600" {
+		t.Fatalf("get resp=%+v err=%v", resp, err)
+	}
+}
+
 func TestConfigsAndAnnouncements(t *testing.T) {
 	f := newFixture(t)
 	{

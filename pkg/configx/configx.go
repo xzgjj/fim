@@ -42,6 +42,11 @@ type AdminConfig struct {
 	Token string
 }
 
+// ConfigOptions controls remote hot-config refresh behavior.
+type ConfigOptions struct {
+	RefreshInterval time.Duration
+}
+
 // OutboxOptions controls an outbox relay loop.
 type OutboxOptions struct {
 	RelayInterval time.Duration
@@ -79,5 +84,14 @@ func Env(lookup func(string) string, key string, dst *string) {
 func EnvList(lookup func(string) string, key string, dst *[]string) {
 	if v := lookup(key); v != "" {
 		*dst = strings.Split(v, ",")
+	}
+}
+
+// EnvDuration sets *dst from a Go duration string when present and valid.
+func EnvDuration(lookup func(string) string, key string, dst *time.Duration) {
+	if v := lookup(key); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			*dst = d
+		}
 	}
 }

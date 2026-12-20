@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"log/slog"
 	"os"
@@ -18,8 +19,10 @@ import (
 	convpb "fim/app/conversation/rpc/pb"
 	groupclient "fim/app/group/rpc/client"
 	grouppb "fim/app/group/rpc/pb"
+	systemclient "fim/app/system/rpc/client"
 	userclient "fim/app/user/rpc/client"
 	userpb "fim/app/user/rpc/pb"
+	"fim/pkg/hotconfig"
 	"fim/pkg/idgen"
 	"fim/pkg/kafka"
 	"fim/pkg/lifecycle"
@@ -58,6 +61,7 @@ func main() {
 	bg.Go("outbox relay", func(ctx context.Context) { logic.RunRelay(ctx, relayer, cfg.Outbox.RelayInterval, logger) })
 	bg.Go("outbox retention", func(ctx context.Context) { outbox.RunRelayerRetention(ctx, relayer, cfg.Outbox.Retention, logger) })
 	bg.Go("group event consumer", func(ctx context.Context) { consumeGroupLoop(ctx, cfg, svc, logger) })
+	bg.Go("config refresh", func(ctx context.Context) { runConfigRefresh(ctx, cfg, svc, logger) })
 
 	srv, err := rpcboot.NewServer(rpcboot.ServerConfig{
 		Name: cfg.Name, ListenOn: cfg.ListenOn, Timeout: cfg.Timeout,
@@ -146,6 +150,35 @@ func buildService(cfg convcfg.Config, logger *slog.Logger) (*logic.Service, *out
 		_ = sqlDB.Close()
 	}
 	return svc, relayer, cleanup, nil
+}
+
+func runConfigRefresh(ctx context.Context, cfg convcfg.Config, svc *logic.Service, logger *slog.Logger) {
+	if len(cfg.SystemRPC.Endpoints) == 0 {
+		return
+	}
+	client, err := systemclient.New(cfg.SystemRPC.Endpoints, cfg.SystemRPC.Timeout)
+	if err != nil {
+		logger.Warn("config refresh client init failed", slog.Any("error", err))
+		return
+	}
+	defer func() { _ = client.Close() }()
+	fallback := cfg.Conv.RecallWindow
+	watcher := hotconfig.Watcher{
+		Fetcher:  systemclient.ConfigFetcher{Client: client, Token: cfg.Admin.Token},
+		Keys:     []string{"conv.recall_window"},
+		Interval: cfg.Config.RefreshInterval,
+		Logger:   logger,
+		Apply: func(values map[string]json.RawMessage) {
+			window := fallback
+			if raw, ok := values["conv.recall_window"]; ok {
+				if sec, ok := hotconfig.PositiveInt64(raw); ok && sec <= 7*24*3600 {
+					window = time.Duration(sec) * time.Second
+				}
+			}
+			svc.SetRecallWindow(window)
+		},
+	}
+	watcher.Run(ctx)
 }
 
 func dialUsers(cfg convcfg.Config) (logic.UserClient, error) {

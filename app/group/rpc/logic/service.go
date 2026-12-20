@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/big"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"fim/app/group/rpc/model"
@@ -89,8 +90,9 @@ type Options struct {
 
 // Service implements groupb.GroupServer.
 type Service struct {
-	o     Options
-	admin adminauth.Authorizer
+	o         Options
+	admin     adminauth.Authorizer
+	maxMember atomic.Int64
 }
 
 // New validates options and builds a Service.
@@ -116,7 +118,26 @@ func New(o Options) (*Service, error) {
 	if err := checkLimits(o.Limits); err != nil {
 		return nil, err
 	}
-	return &Service{o: o, admin: adminauth.New(o.AdminToken)}, nil
+	svc := &Service{o: o, admin: adminauth.New(o.AdminToken)}
+	svc.maxMember.Store(int64(o.Limits.MaxMember))
+	return svc, nil
+}
+
+// SetMaxMember updates the hot-refreshable group member cap.
+func (s *Service) SetMaxMember(n int) bool {
+	if n <= 0 {
+		return false
+	}
+	s.maxMember.Store(int64(n))
+	return true
+}
+
+// CurrentMaxMember returns the active group member cap.
+func (s *Service) CurrentMaxMember() int {
+	if n := int(s.maxMember.Load()); n > 0 {
+		return n
+	}
+	return s.o.Limits.MaxMember
 }
 
 func checkLimits(l Limits) error {
