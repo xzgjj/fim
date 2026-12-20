@@ -16,6 +16,7 @@ import (
 	"fim/app/gateway/response"
 	"fim/pkg/errno"
 	"fim/pkg/middleware"
+	"fim/pkg/observability"
 	"fim/pkg/ratelimit"
 )
 
@@ -177,7 +178,7 @@ func (a *App) Handler() http.Handler {
 		} else if isAdminRoute(rt) {
 			h = a.protectAdmin(h)
 		}
-		mux.HandleFunc(rt.method+" "+rt.pattern, h)
+		mux.Handle(rt.method+" "+rt.pattern, observability.HTTPHandler(rt.pattern, h))
 	}
 	return a.wrapGlobal(mux)
 }

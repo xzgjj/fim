@@ -37,6 +37,7 @@ import (
 	pkgkafka "fim/pkg/kafka"
 	"fim/pkg/lifecycle"
 	"fim/pkg/logging"
+	"fim/pkg/observability"
 	"fim/pkg/ratelimit"
 	"fim/pkg/rpcboot"
 )
@@ -68,6 +69,8 @@ func main() {
 
 	// 标准库 http.Server 直接承载统一路由，使 http.read_timeout /
 	// write_timeout / idle_timeout 真正落到连接生命周期（审查 GWHTTP-001）。
+	stopMetrics := observability.StartMetricsServer(context.Background(), cfg.MetricsListenOn, logger)
+	defer stopMetrics()
 	httpSrv := &http.Server{
 		Addr:              net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
 		Handler:           app.Handler(),
@@ -88,6 +91,7 @@ func main() {
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("gateway server failed", slog.Any("error", err))
 			cleanup()
+			stopMetrics()
 			_ = logCloser.Close()
 			os.Exit(1)
 		}

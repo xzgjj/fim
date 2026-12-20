@@ -14,6 +14,7 @@ import (
 	"gorm.io/gorm"
 	glog "gorm.io/gorm/logger"
 
+	"fim/pkg/observability"
 	"fim/pkg/rpccodec"
 )
 
@@ -50,6 +51,8 @@ func NewServer(cfg ServerConfig, register func(*grpc.Server)) (*zrpc.RpcServer, 
 		return nil, err
 	}
 	srv.AddOptions(rpccodec.ServerOptions()...)
+	srv.AddUnaryInterceptors(observability.UnaryServerInterceptor(cfg.Name))
+	observability.StartFromEnv(nil)
 	return srv, nil
 }
 

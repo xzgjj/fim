@@ -7,6 +7,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=/mnt/d/go_project/fim
 Environment=FIM_CONFIG=/etc/fim/file.yaml
+Environment=FIM_METRICS_LISTEN=127.0.0.1:9104
 EnvironmentFile=-/etc/fim/file.env
 ExecStart=/mnt/d/go_project/fim/build/bin/fim-file
 Restart=on-failure

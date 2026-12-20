@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -39,6 +40,13 @@ func WithRequestID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, ctxKeyRequestID, id)
 }
 
+func traceIDOf(ctx context.Context) string {
+	if tc, ok := TraceFrom(ctx); ok {
+		return tc.TraceID
+	}
+	return ""
+}
+
 // TraceID returns the request/trace id stored in ctx, or "".
 func TraceID(ctx context.Context) string {
 	id, _ := ctx.Value(ctxKeyRequestID).(string)
@@ -64,17 +72,41 @@ func Chain(h http.Handler, mws ...func(http.Handler) http.Handler) http.Handler 
 	return h
 }
 
-// RequestID reads X-Request-Id (generating a UUID when absent), writes it to
-// the response header and stores it in the request context.
+// RequestID reads X-Request-Id (generating a UUID when absent), honors an
+// incoming W3C traceparent for the trace id, writes X-Request-Id and
+// traceparent response headers and stores both in the request context.
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := r.Header.Get(RequestIDHeader)
+		id := strings.TrimSpace(r.Header.Get(RequestIDHeader))
+		tc, hasTrace := ParseTraceparent(r.Header.Get("traceparent"))
 		if id == "" {
-			id = uuid.NewString()
+			if hasTrace {
+				id = tc.TraceID
+			} else {
+				id = uuid.NewString()
+			}
+		}
+		if !hasTrace {
+			traceID := id
+			if !IsTraceID(traceID) {
+				traceID = NewTraceContext().TraceID
+			}
+			tc = TraceContext{TraceID: traceID, SpanID: NewSpanID(), Flags: "01"}
 		}
 		w.Header().Set(RequestIDHeader, id)
-		next.ServeHTTP(w, r.WithContext(WithRequestID(r.Context(), id)))
+		w.Header().Set("traceparent", FormatTraceparent(tc))
+		ctx := WithTrace(WithRequestID(r.Context(), id), tc)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// EnsureTrace returns the context carrying a trace context, generating one
+// when absent (used by non-HTTP entry points such as RPC handlers).
+func EnsureTrace(ctx context.Context) context.Context {
+	if _, ok := TraceFrom(ctx); ok {
+		return ctx
+	}
+	return WithTrace(ctx, NewTraceContext())
 }
 
 type statusRecorder struct {
@@ -114,6 +146,7 @@ func AccessLog(logger *slog.Logger, next http.Handler) http.Handler {
 				slog.Int("status", rec.status),
 				slog.Int64("durationMs", time.Since(start).Milliseconds()),
 				slog.String("requestId", TraceID(r.Context())),
+				slog.String("traceId", traceIDOf(r.Context())),
 			)
 		}
 	})

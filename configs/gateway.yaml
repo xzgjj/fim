@@ -3,6 +3,8 @@ Name: fim-gateway
 Host: 127.0.0.1
 Port: 8888
 Timeout: 5000
+# 审查2：独立 loopback 指标端口，仅暴露 /metrics，主端口不暴露；置空可关闭
+MetricsListenOn: 127.0.0.1:9100
 
 Log:
   Level: info

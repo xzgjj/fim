@@ -40,6 +40,9 @@ type Config struct {
 	File            FileConfig
 	Voice           VoiceConfig
 	Call            CallConfig
+	// MetricsListenOn enables the dedicated loopback Prometheus /metrics
+	// listener (empty disables it; the main public port never exposes it).
+	MetricsListenOn string `json:",optional"`
 }
 
 // AdminConfig holds the shared internal admin token (spec5-2).

@@ -32,6 +32,51 @@ func TestRequestIDUsesHeaderOrGenerates(t *testing.T) {
 	}
 }
 
+func TestRequestIDPropagatesW3CTraceparent(t *testing.T) {
+	var gotTrace middleware.TraceContext
+	var ok bool
+	h := middleware.RequestID(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotTrace, ok = middleware.TraceFrom(r.Context())
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if !ok || gotTrace.TraceID != "4bf92f3577b34da6a3ce929d0e0e4736" {
+		t.Fatalf("trace=%+v ok=%v", gotTrace, ok)
+	}
+	// Trace id is reused as request id when X-Request-Id is absent.
+	if rec.Header().Get(middleware.RequestIDHeader) != gotTrace.TraceID {
+		t.Fatalf("request id header = %q", rec.Header().Get(middleware.RequestIDHeader))
+	}
+	if !strings.HasPrefix(rec.Header().Get("traceparent"), "00-4bf92f3577b34da6a3ce929d0e0e4736-") {
+		t.Fatalf("traceparent header = %q", rec.Header().Get("traceparent"))
+	}
+	// Invalid/absent traceparent still yields a valid new trace context.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/x", nil))
+	if !ok || !middleware.IsTraceID(gotTrace.TraceID) || !strings.HasPrefix(rec.Header().Get("traceparent"), "00-"+gotTrace.TraceID+"-") {
+		t.Fatalf("generated trace=%+v header=%q", gotTrace, rec.Header().Get("traceparent"))
+	}
+	// Malformed incoming traceparent is ignored rather than trusted.
+	req = httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Set("traceparent", "00-zzzz-1111111111111111-01")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if _, isBad := middleware.ParseTraceparent(req.Header.Get("traceparent")); isBad || gotTrace.TraceID == "" {
+		t.Fatalf("malformed traceparent accepted: %+v", gotTrace)
+	}
+	// X-Request-Id wins for the request id while trace id stays W3C.
+	req = httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Set(middleware.RequestIDHeader, "req-keep")
+	req.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Header().Get(middleware.RequestIDHeader) != "req-keep" || gotTrace.TraceID != "4bf92f3577b34da6a3ce929d0e0e4736" {
+		t.Fatalf("id header=%q trace=%+v", rec.Header().Get(middleware.RequestIDHeader), gotTrace)
+	}
+}
+
 func TestAccessLogDoesNotLeakSensitiveData(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, nil))

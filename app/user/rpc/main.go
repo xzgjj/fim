@@ -26,6 +26,7 @@ import (
 	"fim/pkg/kafka"
 	"fim/pkg/lifecycle"
 	"fim/pkg/logging"
+	"fim/pkg/observability"
 	"fim/pkg/outbox"
 	"fim/pkg/rpcboot"
 	"fim/pkg/rpccodec"
@@ -83,6 +84,9 @@ func main() {
 		os.Exit(1)
 	}
 	srv.AddOptions(rpccodec.ServerOptions()...)
+	srv.AddUnaryInterceptors(observability.UnaryServerInterceptor(cfg.Name))
+	stopMetrics := observability.StartFromEnv(logger)
+	defer stopMetrics()
 	logger.Info("user listening", slog.String("listenOn", cfg.ListenOn), slog.String("name", cfg.Name))
 	srv.Start()
 }
