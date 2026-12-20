@@ -478,6 +478,41 @@ func (s *Service) IsBlocked(ctx context.Context, req *userpb.IsBlockedReq) (*use
 		func(blocked bool) *userpb.IsBlockedResp { return &userpb.IsBlockedResp{Blocked: blocked} })
 }
 
+// IsBlockedBatch reports which other users have a block relation in either
+// direction with UserID, using one query for up to 500 targets.
+func (s *Service) IsBlockedBatch(ctx context.Context, req *userpb.IsBlockedBatchReq) (*userpb.IsBlockedBatchResp, error) {
+	if req == nil || !validID(req.UserID) || len(req.OtherIDs) > 500 {
+		return nil, errno.New(errno.InvalidParam, "")
+	}
+	seen := make(map[uint64]bool, len(req.OtherIDs))
+	targets := make([]uint64, 0, len(req.OtherIDs))
+	for _, id := range req.OtherIDs {
+		if !validID(id) {
+			return nil, errno.New(errno.InvalidParam, "")
+		}
+		if !seen[uint64(id)] {
+			seen[uint64(id)] = true
+			targets = append(targets, uint64(id))
+		}
+	}
+	if len(targets) == 0 {
+		return &userpb.IsBlockedBatchResp{}, nil
+	}
+	social, err := s.socialStore()
+	if err != nil {
+		return nil, err
+	}
+	ids, err := social.BlockedTargets(ctx, uint64(req.UserID), targets)
+	if err != nil {
+		return nil, s.logMap("IsBlockedBatch", err)
+	}
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, int64(id))
+	}
+	return &userpb.IsBlockedBatchResp{BlockedIDs: out}, nil
+}
+
 // AdminSetUserStatus bans (1) or restores (0) a profile.
 func (s *Service) AdminSetUserStatus(ctx context.Context, req *userpb.AdminSetUserStatusReq) (*userpb.AdminSetUserStatusResp, error) {
 	if _, err := s.admin.Authorize(ctx); err != nil {

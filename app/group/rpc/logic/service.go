@@ -54,6 +54,7 @@ type UserInfo struct {
 type UserClient interface {
 	GetUsers(ctx context.Context, ids []int64) ([]UserInfo, error)
 	IsBlocked(ctx context.Context, a, b int64) (bool, error)
+	IsBlockedBatch(ctx context.Context, a int64, others []int64) (map[int64]bool, error)
 }
 
 // ConversationClient creates and compensates group conversations.

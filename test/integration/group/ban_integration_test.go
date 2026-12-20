@@ -24,6 +24,9 @@ type banTestUsers struct{}
 
 func (banTestUsers) GetUsers(context.Context, []int64) ([]logic.UserInfo, error) { return nil, nil }
 func (banTestUsers) IsBlocked(context.Context, int64, int64) (bool, error)       { return false, nil }
+func (banTestUsers) IsBlockedBatch(context.Context, int64, []int64) (map[int64]bool, error) {
+	return nil, nil
+}
 
 type banTestConv struct{}
 

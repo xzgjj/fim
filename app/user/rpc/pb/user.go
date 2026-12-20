@@ -19,6 +19,7 @@ const (
 	MethodBlockUser           = "/fim.user.User/BlockUser"
 	MethodUnblockUser         = "/fim.user.User/UnblockUser"
 	MethodIsBlocked           = "/fim.user.User/IsBlocked"
+	MethodIsBlockedBatch      = "/fim.user.User/IsBlockedBatch"
 	MethodIsFriend            = "/fim.user.User/IsFriend"
 	MethodAdminSetUserStatus  = "/fim.user.User/AdminSetUserStatus"
 	MethodAdminListUsers      = "/fim.user.User/AdminListUsers"
@@ -316,6 +317,21 @@ type IsBlockedResp struct {
 
 // RespBase implements rpcx.Envelope.
 func (r *IsBlockedResp) RespBase() *rpcx.Base { return &r.Base }
+
+// IsBlockedBatchReq checks block relations against many targets in one call.
+type IsBlockedBatchReq struct {
+	UserID   int64   `json:"userId"`
+	OtherIDs []int64 `json:"otherIds"`
+}
+
+// IsBlockedBatchResp lists targets with a block in either direction.
+type IsBlockedBatchResp struct {
+	rpcx.Base
+	BlockedIDs []int64 `json:"blockedIds"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *IsBlockedBatchResp) RespBase() *rpcx.Base { return &r.Base }
 
 // AdminSetUserStatusReq updates user.status (admin ban/unban).
 type AdminSetUserStatusReq struct {

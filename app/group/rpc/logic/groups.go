@@ -199,12 +199,15 @@ func (s *Service) checkNotBlocked(ctx context.Context, operator int64, targets [
 	if s.o.Users == nil {
 		return nil
 	}
+	if len(targets) == 0 {
+		return nil
+	}
+	blocked, err := s.o.Users.IsBlockedBatch(ctx, operator, targets)
+	if err != nil {
+		return s.logErr("IsBlockedBatch", err)
+	}
 	for _, uid := range targets {
-		blocked, err := s.o.Users.IsBlocked(ctx, operator, uid)
-		if err != nil {
-			return s.logErr("IsBlocked", err)
-		}
-		if blocked {
+		if blocked[uid] {
 			return errno.New(errno.BlockedRelation, "")
 		}
 	}

@@ -25,6 +25,7 @@ type UserServer interface {
 	BlockUser(ctx context.Context, req *BlockUserReq) (*BlockUserResp, error)
 	UnblockUser(ctx context.Context, req *UnblockUserReq) (*UnblockUserResp, error)
 	IsBlocked(ctx context.Context, req *IsBlockedReq) (*IsBlockedResp, error)
+	IsBlockedBatch(ctx context.Context, req *IsBlockedBatchReq) (*IsBlockedBatchResp, error)
 	IsFriend(ctx context.Context, req *IsFriendReq) (*IsFriendResp, error)
 	AdminSetUserStatus(ctx context.Context, req *AdminSetUserStatusReq) (*AdminSetUserStatusResp, error)
 	AdminListUsers(ctx context.Context, req *AdminListUsersReq) (*AdminListUsersResp, error)
@@ -56,6 +57,7 @@ var UserServiceDesc = grpc.ServiceDesc{
 		{MethodName: "BlockUser", Handler: rpcx.UnaryHandler(newBlockUserResp, UserServer.BlockUser)},
 		{MethodName: "UnblockUser", Handler: rpcx.UnaryHandler(newUnblockUserResp, UserServer.UnblockUser)},
 		{MethodName: "IsBlocked", Handler: rpcx.UnaryHandler(newIsBlockedResp, UserServer.IsBlocked)},
+		{MethodName: "IsBlockedBatch", Handler: rpcx.UnaryHandler(newIsBlockedBatchResp, UserServer.IsBlockedBatch)},
 		{MethodName: "IsFriend", Handler: rpcx.UnaryHandler(newIsFriendResp, UserServer.IsFriend)},
 		{MethodName: "AdminSetUserStatus", Handler: rpcx.UnaryHandler(newAdminSetUserStatusResp, UserServer.AdminSetUserStatus)},
 		{MethodName: "AdminListUsers", Handler: rpcx.UnaryHandler(newAdminListUsersResp, UserServer.AdminListUsers)},
@@ -80,6 +82,7 @@ func newListFriendsResp() *ListFriendsResp                 { return &ListFriends
 func newBlockUserResp() *BlockUserResp                     { return &BlockUserResp{} }
 func newUnblockUserResp() *UnblockUserResp                 { return &UnblockUserResp{} }
 func newIsBlockedResp() *IsBlockedResp                     { return &IsBlockedResp{} }
+func newIsBlockedBatchResp() *IsBlockedBatchResp           { return &IsBlockedBatchResp{} }
 func newIsFriendResp() *IsFriendResp                       { return &IsFriendResp{} }
 func newAdminSetUserStatusResp() *AdminSetUserStatusResp   { return &AdminSetUserStatusResp{} }
 func newAdminListUsersResp() *AdminListUsersResp           { return &AdminListUsersResp{} }

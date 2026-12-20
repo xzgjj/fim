@@ -90,6 +90,18 @@ func (a userAdapter) GetUsers(ctx context.Context, ids []int64) ([]logic.UserInf
 	return out, nil
 }
 
+func (a userAdapter) IsBlockedBatch(ctx context.Context, aID int64, others []int64) (map[int64]bool, error) {
+	resp, err := a.c.IsBlockedBatch(ctx, &userpb.IsBlockedBatchReq{UserID: aID, OtherIDs: others})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]bool, len(resp.BlockedIDs))
+	for _, id := range resp.BlockedIDs {
+		out[id] = true
+	}
+	return out, nil
+}
+
 func (a userAdapter) IsBlocked(ctx context.Context, aID, bID int64) (bool, error) {
 	resp, err := a.c.IsBlocked(ctx, &userpb.IsBlockedReq{UserID: aID, OtherID: bID})
 	if err != nil {

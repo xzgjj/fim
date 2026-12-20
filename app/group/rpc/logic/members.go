@@ -243,14 +243,16 @@ func (s *Service) addInvitedRows(ctx context.Context, tx model.Store, info *mode
 
 func (s *Service) prepareInviteRows(ctx context.Context, tx model.Store, groupID uint64, candidates []int64, _ time.Time) ([]invitePlan, error) {
 	plans := make([]invitePlan, 0, len(candidates))
+	ids := make([]uint64, 0, len(candidates))
 	for _, uid := range candidates {
-		m, err := tx.LockMember(ctx, groupID, uint64(uid))
-		if errors.Is(err, model.ErrNotFound) {
-			m, err = nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
+		ids = append(ids, uint64(uid))
+	}
+	locked, err := tx.LockMembers(ctx, groupID, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, uid := range candidates {
+		m := locked[uint64(uid)]
 		if m != nil && m.Status == model.MemberActive {
 			continue
 		}

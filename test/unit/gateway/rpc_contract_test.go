@@ -58,6 +58,10 @@ func (s *contractAuthServer) BanAccount(context.Context, *authpb.BanAccountReq) 
 
 type contractUserServer struct{ err error }
 
+func (s *contractUserServer) IsBlockedBatch(context.Context, *userpb.IsBlockedBatchReq) (*userpb.IsBlockedBatchResp, error) {
+	return &userpb.IsBlockedBatchResp{}, s.err
+}
+
 func (s *contractUserServer) CreateUser(context.Context, *userpb.CreateUserReq) (*userpb.CreateUserResp, error) {
 	return &userpb.CreateUserResp{}, s.err
 }
@@ -124,7 +128,7 @@ func TestRPCDescriptorRegistrationAndEnvelopes(t *testing.T) {
 	}
 	ureg := &contractRegistrar{}
 	userpb.RegisterUserServer(ureg, &contractUserServer{})
-	if ureg.desc == nil || ureg.desc.ServiceName != "fim.user.User" || len(ureg.desc.Methods) != 19 {
+	if ureg.desc == nil || ureg.desc.ServiceName != "fim.user.User" || len(ureg.desc.Methods) != 20 {
 		t.Fatalf("unexpected user desc: %+v", ureg.desc)
 	}
 	envs := []rpcx.Envelope{

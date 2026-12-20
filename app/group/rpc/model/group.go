@@ -4,6 +4,7 @@ package model
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
@@ -150,6 +151,7 @@ type Store interface {
 	// one IN query (list/search batch, eliminates per-row GetMember N+1).
 	MembersForViewer(ctx context.Context, viewerID uint64, groupIDs []uint64) (map[uint64]*GroupMember, error)
 	LockMember(ctx context.Context, groupID, userID uint64) (*GroupMember, error)
+	LockMembers(ctx context.Context, groupID uint64, userIDs []uint64) (map[uint64]*GroupMember, error)
 	UpdateMember(ctx context.Context, groupID, userID uint64, fields map[string]any) error
 	ListActiveMembers(ctx context.Context, groupID uint64) ([]GroupMember, error)
 	ListActiveMembersPage(ctx context.Context, groupID uint64, offset, limit int) ([]GroupMember, error)
@@ -331,6 +333,27 @@ func (s *GormStore) LockMember(ctx context.Context, groupID, userID uint64) (*Gr
 		return nil, ErrNotFound
 	}
 	return &m, nil
+}
+
+// LockMembers loads up to 500 member rows with one FOR UPDATE query ordered by
+// user_id, keeping lock acquisition order deterministic across concurrent invites.
+func (s *GormStore) LockMembers(ctx context.Context, groupID uint64, userIDs []uint64) (map[uint64]*GroupMember, error) {
+	out := map[uint64]*GroupMember{}
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	ids := append([]uint64(nil), userIDs...)
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	var rows []GroupMember
+	if err := s.db.WithContext(ctx).Raw(
+		"SELECT * FROM group_member WHERE group_id = ? AND user_id IN ? ORDER BY user_id FOR UPDATE",
+		groupID, ids).Scan(&rows).Error; err != nil {
+		return nil, translate(err)
+	}
+	for i := range rows {
+		out[rows[i].UserID] = &rows[i]
+	}
+	return out, nil
 }
 
 // UpdateMember updates whitelisted fields of a member row.
