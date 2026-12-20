@@ -108,6 +108,9 @@ RateLimit:
   RefreshIP:
     Limit: 30 # [dev 占位，E3 实测回填]
     Window: 1m
+  APIAnon:
+    Limit: 30 # 匿名/未认证请求按 IP 独立限额（审查 GWHTTP-004；dev 占位，E3 实测回填）
+    Window: 1m
   APIUser:
     Limit: 120 # M2 放开压测 145 msg/s@8 并发；保留 120/min 防滥发护栏，E3 复测
     Window: 1m
@@ -130,6 +133,12 @@ File:
   VideoMaxSize: 524288000 # 500MiB：视频
   ChunkSize: 65536
   UploadTimeout: 10m
+  # 下载代理策略（审查 GWHTTP-002）：独立超时、重定向上限与目标主机白名单（与 OSS Endpoint 主机一致）
+  DownloadTimeout: 30s
+  DownloadMaxRedirects: 3
+  DownloadAllowedHosts:
+    - 127.0.0.1
+    - localhost
 
 Voice:
   MaxDuration: 60 # 秒 [需实测回填]

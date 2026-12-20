@@ -32,6 +32,7 @@ type Conn struct {
 	ws        *websocket.Conn
 	hub       *Hub
 	send      chan outMsg
+	refresh   chan struct{}
 	closed    chan struct{}
 	closeOnce sync.Once
 }
@@ -114,6 +115,24 @@ func (c *Conn) writePump() {
 			if !c.trySend(ping) {
 				return
 			}
+			// TTL refresh runs on the connection's refresh worker, never in
+			// the socket write pump (GWRT-007); notifications are coalesced.
+			select {
+			case c.refresh <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+// refreshPump serializes registry TTL refresh and presence activity for one
+// connection off the write path, coalescing bursts via a 1-slot channel.
+func (c *Conn) refreshPump() {
+	for {
+		select {
+		case <-c.closed:
+			return
+		case <-c.refresh:
 			c.hub.refreshConn(c)
 		}
 	}

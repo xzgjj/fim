@@ -244,6 +244,9 @@ func (t *Translator) translateRead(ctx context.Context, ev *Envelope) ([]Action,
 	if err != nil {
 		return nil, err
 	}
+	if len(recipients) == 0 {
+		return nil, errors.New("push: conv.read resolved no recipients")
+	}
 	frame := mustFrame(wsproto.CmdMsgRead, map[string]any{
 		"conversationId": p.ConversationID, "userId": p.UserID, "readSeq": p.ReadSeq,
 	})
@@ -276,6 +279,9 @@ func (t *Translator) translatePin(ev *Envelope) ([]Action, error) {
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return nil, err
 	}
+	if p.ConversationID <= 0 || p.UserID <= 0 {
+		return nil, errors.New("push: conv.pin missing conversationId or userId")
+	}
 	frame := mustFrame(wsproto.CmdConvUpdate, map[string]any{
 		"conversation": map[string]any{"id": p.ConversationID, "pinned": p.Pinned, "pinnedAt": p.PinnedAt},
 	})
@@ -286,6 +292,9 @@ func (t *Translator) translateDeleted(ev *Envelope) ([]Action, error) {
 	var p DeletedPayload
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return nil, err
+	}
+	if p.ConversationID <= 0 || p.UserID <= 0 {
+		return nil, errors.New("push: conv.deleted missing conversationId or userId")
 	}
 	frame := mustFrame(wsproto.CmdConvUpdate, map[string]any{
 		"conversation": map[string]any{"id": p.ConversationID, "status": 1},

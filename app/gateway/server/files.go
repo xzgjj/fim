@@ -9,6 +9,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -204,12 +205,61 @@ func (a *App) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// validateDownloadURL restricts proxied downloads to http(s) URLs whose host
+// is explicitly allowlisted (defaults to loopback when unset), preventing
+// SSRF via a poisoned object URL.
+func (a *App) validateDownloadURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return fmt.Errorf("download url rejected: invalid scheme or host")
+	}
+	allowed := a.cfg.File.DownloadAllowedHosts
+	if len(allowed) == 0 {
+		allowed = []string{"127.0.0.1", "localhost", "::1"}
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, entry := range allowed {
+		entry = strings.ToLower(strings.TrimSpace(entry))
+		if entry == "" {
+			continue
+		}
+		// Entry may be an exact host:port or a bare hostname.
+		if entry == strings.ToLower(u.Host) || strings.Trim(entry, "[]") == host {
+			return nil
+		}
+	}
+	return fmt.Errorf("download url host %q not allowlisted", host)
+}
+
+func (a *App) downloadClient() *http.Client {
+	timeout := a.cfg.File.DownloadTimeout
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	maxRedirects := a.cfg.File.DownloadMaxRedirects
+	if maxRedirects <= 0 {
+		maxRedirects = 3
+	}
+	return &http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > maxRedirects {
+				return fmt.Errorf("too many redirects (%d)", len(via))
+			}
+			return a.validateDownloadURL(req.URL.String())
+		},
+	}
+}
+
 func (a *App) streamDownload(w http.ResponseWriter, r *http.Request, id int64, meta *filepb.GetFileResp) error {
+	if err := a.validateDownloadURL(meta.URL); err != nil {
+		return err
+	}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, meta.URL, nil)
 	if err != nil {
 		return fmt.Errorf("build upstream request: %w", err)
 	}
-	upstream, err := http.DefaultClient.Do(req)
+	upstream, err := a.downloadClient().Do(req)
 	if err != nil {
 		return fmt.Errorf("fetch upstream object: %w", err)
 	}

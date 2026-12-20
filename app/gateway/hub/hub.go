@@ -116,6 +116,9 @@ func validateConfig(cfg config.WSConfig) error {
 	if cfg.ConnTTL <= cfg.HeartbeatInterval {
 		problems = append(problems, "connTTL must exceed heartbeatInterval")
 	}
+	if cfg.PongTimeout <= cfg.HeartbeatInterval {
+		problems = append(problems, "pongTimeout must exceed heartbeatInterval")
+	}
 	if cfg.SendBufferSize <= 0 || cfg.MaxFrameBytes <= 0 || cfg.MaxConnsPerUser <= 0 {
 		problems = append(problems, "ws buffer/frame/conn limits must be positive")
 	}
@@ -212,7 +215,8 @@ func parseTicketValue(val string) (uid int64, did string, sid int64, ok bool) {
 func (h *Hub) newConn(uid int64, did string, sid int64, ws *websocket.Conn) *Conn {
 	return &Conn{
 		id: fmt.Sprintf("%s-%d", h.cfg.InstanceID, h.seq.Add(1)), userID: uid, deviceID: did, sessionID: sid,
-		ws: ws, hub: h, send: make(chan outMsg, h.cfg.SendBufferSize), closed: make(chan struct{}),
+		ws: ws, hub: h, send: make(chan outMsg, h.cfg.SendBufferSize), refresh: make(chan struct{}, 1),
+		closed: make(chan struct{}),
 	}
 }
 
@@ -244,13 +248,14 @@ func (h *Hub) registerAndStart(c *Conn) bool {
 		h.writeAndClose(c.ws, errno.New(errno.RateLimited, "连接数超限"))
 		return false
 	}
-	h.wg.Add(3)
+	h.wg.Add(4)
 	h.connMu.Unlock()
 	if old != nil {
 		old.close()
 	}
 	h.registerConn(c)
 	go h.runPump(c, "write", c.writePump)
+	go h.runPump(c, "refresh", c.refreshPump)
 	go h.runPump(c, "session", c.sessionCheckLoop)
 	go func() {
 		defer h.wg.Done()
@@ -298,7 +303,7 @@ func (h *Hub) refreshConn(c *Conn) {
 		h.logger.Debug("ws conn registry refresh failed", slog.Any("error", err))
 	}
 	if h.onActivity != nil {
-		go safe.Call(h.logger, "presence onActivity", func() { h.onActivity(c.userID) })
+		safe.Call(h.logger, "presence onActivity", func() { h.onActivity(c.userID) })
 	}
 }
 

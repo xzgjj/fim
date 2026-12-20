@@ -214,6 +214,7 @@ func TestConsumerLoopValidationAndRunFailurePaths(t *testing.T) {
 		func() push.ConsumerOptions { o := base; o.Broker = nil; return o }(),
 		func() push.ConsumerOptions { o := base; o.Router = nil; return o }(),
 		func() push.ConsumerOptions { o := base; o.Translator = nil; return o }(),
+		func() push.ConsumerOptions { o := base; o.Producer = nil; return o }(),
 		func() push.ConsumerOptions { o := base; o.Retry = -1; return o }(),
 		func() push.ConsumerOptions { o := base; o.Timeout = 0; return o }(),
 		func() push.ConsumerOptions { o := base; o.DedupTTL = 0; return o }(),
@@ -227,16 +228,7 @@ func TestConsumerLoopValidationAndRunFailurePaths(t *testing.T) {
 	loop, err := push.NewConsumerLoop(base)
 	mustNoErr(t, err, "new loop defaults")
 
-	// DLQ producer missing -> Handle error.
-	noProd := base
-	noProd.Producer = nil
-	noProd.Retry = 0
-	loopNoProd, err := push.NewConsumerLoop(noProd)
-	mustNoErr(t, err, "new loop no producer")
-	badMsg := push.Message{Topic: push.TopicMessage, Key: "x", Value: []byte(`{`)}
-	if err := loopNoProd.Handle(context.Background(), badMsg); err == nil {
-		t.Fatal("missing DLQ producer should fail")
-	}
+	// DLQ producer is mandatory (GWRT-011): NewConsumerLoop rejects nil Producer.
 
 	// Redis claim error inside attempt.
 	mr := miniredis.RunT(t)

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	convpb "fim/app/conversation/rpc/pb"
 	"fim/pkg/errno"
@@ -77,6 +78,9 @@ func (a *App) wsMsgSend(ctx context.Context, userID int64, deviceID string, f *w
 	if !decodeData(f, &req) {
 		return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InvalidParam, "请求数据无效"))}
 	}
+	if msg := validateWSSend(&req); msg != "" {
+		return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InvalidParam, msg))}
+	}
 	if a.conv == nil {
 		return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InternalError, "会话服务未接入"))}
 	}
@@ -100,7 +104,7 @@ func (a *App) wsMsgSend(ctx context.Context, userID int64, deviceID string, f *w
 
 func (a *App) wsMsgRecall(ctx context.Context, userID int64, f *wsproto.Frame) [][]byte {
 	var req wsRecallReq
-	if !decodeData(f, &req) {
+	if !decodeData(f, &req) || req.MessageID <= 0 {
 		return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InvalidParam, "请求数据无效"))}
 	}
 	if a.conv == nil {
@@ -119,7 +123,7 @@ func (a *App) wsMsgRecall(ctx context.Context, userID int64, f *wsproto.Frame) [
 
 func (a *App) wsMsgEdit(ctx context.Context, userID int64, f *wsproto.Frame) [][]byte {
 	var req wsEditReq
-	if !decodeData(f, &req) {
+	if !decodeData(f, &req) || req.MessageID <= 0 || len(req.Content) == 0 {
 		return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InvalidParam, "请求数据无效"))}
 	}
 	if a.conv == nil {
@@ -140,7 +144,7 @@ func (a *App) wsMsgEdit(ctx context.Context, userID int64, f *wsproto.Frame) [][
 
 func (a *App) wsMsgRead(ctx context.Context, userID int64, f *wsproto.Frame) [][]byte {
 	var req wsReadReq
-	if !decodeData(f, &req) {
+	if !decodeData(f, &req) || req.ConversationID <= 0 || req.ReadSeq < 0 {
 		return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InvalidParam, "请求数据无效"))}
 	}
 	if a.conv == nil {
@@ -160,7 +164,7 @@ func (a *App) wsMsgRead(ctx context.Context, userID int64, f *wsproto.Frame) [][
 
 func (a *App) wsMsgSync(ctx context.Context, userID int64, f *wsproto.Frame) [][]byte {
 	var req wsSyncReq
-	if !decodeData(f, &req) {
+	if !decodeData(f, &req) || req.ConversationID <= 0 || req.AfterSeq < 0 || req.Limit <= 0 || req.Limit > wsSyncMaxLimit {
 		return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InvalidParam, "请求数据无效"))}
 	}
 	if a.conv == nil {
@@ -174,17 +178,45 @@ func (a *App) wsMsgSync(ctx context.Context, userID int64, f *wsproto.Frame) [][
 		return [][]byte{wsErrFrame(f.ReqID, err)}
 	}
 	var frames [][]byte
+	totalBytes := 0
 	for _, result := range resp.Results {
 		for i := range result.Messages {
-			frames = append(frames, encodeWS(wsproto.CmdMsgPush, f.ReqID, map[string]any{"message": result.Messages[i]}))
+			if len(frames) >= wsSyncMaxFrames {
+				return frames
+			}
+			raw := encodeWS(wsproto.CmdMsgPush, f.ReqID, map[string]any{"message": result.Messages[i]})
+			if totalBytes+len(raw) > wsSyncMaxBytes {
+				return frames
+			}
+			totalBytes += len(raw)
+			frames = append(frames, raw)
 		}
 	}
 	return frames
 }
 
+const (
+	wsSyncMaxLimit  = 200
+	wsSyncMaxFrames = 500
+	wsSyncMaxBytes  = 2 << 20
+)
+
+// validateWSSend checks the business fields required by msg.send before they
+// reach the conversation RPC (GWRT-004).
+func validateWSSend(req *wsSendReq) string {
+	if req.ConversationID <= 0 || req.MsgType <= 0 || req.ReplyToID < 0 {
+		return "会话或消息类型无效"
+	}
+	id := strings.TrimSpace(req.ClientMsgID)
+	if id == "" || len(id) > 64 {
+		return "clientMsgId 无效"
+	}
+	return ""
+}
+
 func (a *App) wsConvPin(ctx context.Context, userID int64, f *wsproto.Frame) [][]byte {
 	var req wsPinReq
-	if !decodeData(f, &req) {
+	if !decodeData(f, &req) || req.ConversationID <= 0 {
 		return [][]byte{wsErrFrame(f.ReqID, errno.New(errno.InvalidParam, "请求数据无效"))}
 	}
 	if a.conv == nil {

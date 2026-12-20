@@ -3,16 +3,19 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/logx"
-	"github.com/zeromicro/go-zero/core/proc"
-	"github.com/zeromicro/go-zero/core/service"
-	"github.com/zeromicro/go-zero/rest"
 	"google.golang.org/grpc"
 
 	authclient "fim/app/auth/rpc/client"
@@ -63,30 +66,38 @@ func main() {
 	}
 	defer cleanup()
 
-	goZeroConf := rest.RestConf{
-		ServiceConf: service.ServiceConf{
-			Name: cfg.Name,
-			Log:  logx.LogConf{Mode: "console", Level: "error"},
-		},
-		Host:    cfg.Host,
-		Port:    cfg.Port,
-		Timeout: cfg.Timeout,
-		Middlewares: rest.MiddlewaresConf{
-			Trace: false, Log: false, Prometheus: false, MaxConns: false,
-			Breaker: false, Shedding: false, Timeout: false, Recover: false,
-			Metrics: false, MaxBytes: false, Gunzip: false,
-		},
+	// 标准库 http.Server 直接承载统一路由，使 http.read_timeout /
+	// write_timeout / idle_timeout 真正落到连接生命周期（审查 GWHTTP-001）。
+	httpSrv := &http.Server{
+		Addr:              net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
+		Handler:           app.Handler(),
+		ReadTimeout:       cfg.HTTP.ReadTimeout,
+		ReadHeaderTimeout: cfg.HTTP.ReadTimeout,
+		WriteTimeout:      cfg.HTTP.WriteTimeout,
+		IdleTimeout:       cfg.HTTP.IdleTimeout,
 	}
-	httpSrv := rest.MustNewServer(goZeroConf)
-	defer httpSrv.Stop()
-	httpSrv.AddRoutes(app.GoZeroRoutes())
-	proc.AddWrapUpListener(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*cfg.WS.ShutdownGrace)
-		defer cancel()
-		wsHub.Shutdown(ctx)
-	})
-	logger.Info("gateway listening", slog.String("addr", cfg.Host), slog.Int("port", cfg.Port))
-	httpSrv.Start()
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("gateway listening", slog.String("addr", cfg.Host), slog.Int("port", cfg.Port))
+		errCh <- httpSrv.ListenAndServe()
+	}()
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("gateway server failed", slog.Any("error", err))
+			cleanup()
+			_ = logCloser.Close()
+			os.Exit(1)
+		}
+		return
+	case <-sigCtx.Done():
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*cfg.WS.ShutdownGrace)
+	defer cancel()
+	wsHub.Shutdown(shutdownCtx)
+	_ = httpSrv.Shutdown(shutdownCtx)
 }
 
 type friendAdapter struct{ users *userclient.Client }

@@ -34,10 +34,9 @@ type Presence struct {
 	opts     PresenceOptions
 	mu       sync.Mutex
 	flushMu  sync.Mutex
-	timers   map[int64]*time.Timer
-	cached   map[int64]bool
-	cachedAt map[int64]time.Time
-	stopped  bool
+	timers map[int64]*time.Timer
+	cached map[int64]presenceCacheEntry
+	stopped bool
 }
 
 // NewPresence validates options and builds the manager.
@@ -60,7 +59,7 @@ func NewPresence(opts PresenceOptions) (*Presence, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Presence{opts: opts, timers: map[int64]*time.Timer{}, cached: map[int64]bool{}, cachedAt: map[int64]time.Time{}}, nil
+	return &Presence{opts: opts, timers: map[int64]*time.Timer{}, cached: map[int64]presenceCacheEntry{}}, nil
 }
 
 // OnOpen refreshes the presence TTL and schedules an online check.
@@ -114,7 +113,10 @@ func (p *Presence) flush(userID int64) {
 	}
 	online := len(conns) > 0
 	p.mu.Lock()
-	prev := p.cached[userID] // missing entry defaults to offline
+	prev := false // missing entry defaults to offline
+	if entry, ok := p.cached[userID]; ok {
+		prev = entry.online
+	}
 	p.mu.Unlock()
 	if prev == online {
 		return
@@ -130,21 +132,40 @@ func (p *Presence) flush(userID int64) {
 
 const maxPresenceCache = 4096
 
-// storeCachedLocked records the last published state and bounds cache growth
-// by evicting entries older than the presence TTL when the cap is reached
-// (review P2-20).
+type presenceCacheEntry struct {
+	online bool
+	at     time.Time
+}
+
+// storeCachedLocked records the last published state and enforces a hard cap:
+// when the cache is full, expired entries are purged first and if it is still
+// full the oldest entry (by cachedAt) is evicted. This fixes GWRT-002 where
+// 4096 fresh entries let the cache grow past the cap.
 func (p *Presence) storeCachedLocked(userID int64, online bool) {
 	now := p.opts.Now()
-	if len(p.cached) >= maxPresenceCache {
-		for id, at := range p.cachedAt {
-			if now.Sub(at) > p.opts.TTL {
+	if _, exists := p.bufferedEntry(userID); !exists && len(p.cached) >= maxPresenceCache {
+		var oldestID int64
+		var oldestAt time.Time
+		first := true
+		for id, entry := range p.cached {
+			if now.Sub(entry.at) > p.opts.TTL {
 				delete(p.cached, id)
-				delete(p.cachedAt, id)
+				continue
+			}
+			if first || entry.at.Before(oldestAt) {
+				oldestID, oldestAt, first = id, entry.at, false
 			}
 		}
+		if len(p.cached) >= maxPresenceCache && !first {
+			delete(p.cached, oldestID)
+		}
 	}
-	p.cached[userID] = online
-	p.cachedAt[userID] = now
+	p.cached[userID] = presenceCacheEntry{online: online, at: now}
+}
+
+func (p *Presence) bufferedEntry(userID int64) (presenceCacheEntry, bool) {
+	e, ok := p.cached[userID]
+	return e, ok
 }
 
 func (p *Presence) publish(ctx context.Context, userID int64, online bool, conns []redisx.DeviceConn) error {

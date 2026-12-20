@@ -40,6 +40,11 @@ func NewConsumerLoop(opts ConsumerOptions) (*ConsumerLoop, error) {
 	if opts.Broker == nil || opts.Router == nil || opts.Translator == nil {
 		return nil, errors.New("push consumer: broker, router and translator are required")
 	}
+	// A missing DLQ producer turns poison messages into an endless
+	// fail → DLQ-fail → retry loop that blocks the partition (GWRT-011).
+	if opts.Producer == nil {
+		return nil, errors.New("push consumer: producer for DLQ is required")
+	}
 	if opts.Retry < 0 || opts.Timeout <= 0 || opts.DedupTTL <= 0 {
 		return nil, errors.New("push consumer: retry/timeout/dedupTTL invalid")
 	}
