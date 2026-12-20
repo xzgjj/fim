@@ -117,6 +117,46 @@ const (
 	maxUserConns      = 256
 )
 
+// ListUserConns resolves a user's live device connections via the per-user
+// device index (SMEMBERS + pipelined HGETALL), O(d) Redis work instead of a
+// keyspace SCAN. Expired hashes removed from the set lazily are skipped. When
+// the index is empty (legacy data or a partial write), it falls back to the
+// bounded ScanUserConns so existing deployments keep working.
+func ListUserConns(ctx context.Context, rdb redis.Cmdable, userID int64, scanCount int64) ([]DeviceConn, error) {
+	ids, err := rdb.SMembers(ctx, ConnIndexKey(userID)).Result()
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return ScanUserConns(ctx, rdb, userID, scanCount)
+	}
+	if len(ids) > maxUserConns {
+		ids = ids[:maxUserConns]
+	}
+	pipe := rdb.Pipeline()
+	cmds := make([]*redis.MapStringStringCmd, len(ids))
+	for i, id := range ids {
+		cmds[i] = pipe.HGetAll(ctx, ConnKey(userID, id))
+	}
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return nil, err
+	}
+	out := make([]DeviceConn, 0, len(ids))
+	for i, id := range ids {
+		rec, ok, perr := parseConnMap(cmds[i].Val())
+		if perr != nil || !ok {
+			continue
+		}
+		rec.DeviceID = id
+		out = append(out, rec)
+	}
+	if len(out) == 0 {
+		// All indexed hashes expired without cleanup; fall back once.
+		return ScanUserConns(ctx, rdb, userID, scanCount)
+	}
+	return out, nil
+}
+
 // ScanUserConns returns all registered connections of a user using bounded
 // SCAN COUNT batches and pipelined reads.
 func ScanUserConns(ctx context.Context, rdb redis.Cmdable, userID int64, scanCount int64) ([]DeviceConn, error) {

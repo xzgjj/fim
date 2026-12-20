@@ -30,6 +30,12 @@ func ConnKey(userID int64, deviceID string) string {
 	return prefixConn + strconv.FormatInt(userID, 10) + ":" + deviceID
 }
 
+// ConnIndexKey is the per-user set of device ids with a registered connection.
+// It lets fan-out resolve a user's devices in O(d) instead of a keyspace SCAN.
+func ConnIndexKey(userID int64) string {
+	return "im:connidx:" + strconv.FormatInt(userID, 10)
+}
+
 // RateLimitKey returns the Redis key of a rate-limit counter.
 func RateLimitKey(scope, subject string) string {
 	return prefixRateLimit + scope + ":" + subject
@@ -87,6 +93,10 @@ func UpsertConn(ctx context.Context, rdb redis.Cmdable, userID int64, deviceID s
 		"connectedAt": rec.ConnectedAt.UnixMilli(),
 	})
 	pipe.PExpire(ctx, key, ttl)
+	// The device index is best-effort metadata for O(d) resolution; the
+	// connection hash TTL remains the source of truth.
+	pipe.SAdd(ctx, ConnIndexKey(userID), deviceID)
+	pipe.PExpire(ctx, ConnIndexKey(userID), ttl)
 	_, err := pipe.Exec(ctx)
 	return err
 }
@@ -99,7 +109,9 @@ func RefreshConnTTL(ctx context.Context, rdb redis.Cmdable, userID int64, device
 var removeConnScript = redis.NewScript(`
 if redis.call("HGET", KEYS[1], "gatewayId") == ARGV[1]
    and redis.call("HGET", KEYS[1], "connId") == ARGV[2] then
-  return redis.call("DEL", KEYS[1])
+  redis.call("DEL", KEYS[1])
+  redis.call("SREM", KEYS[2], ARGV[3])
+  return 1
 end
 return 0
 `)
@@ -107,7 +119,7 @@ return 0
 // RemoveConnIfMatch deletes the registration only when it still belongs to the
 // given gateway/connection, so a stale disconnect never removes a reconnected one.
 func RemoveConnIfMatch(ctx context.Context, rdb redis.Cmdable, userID int64, deviceID, gatewayID, connID string) (bool, error) {
-	deleted, err := removeConnScript.Run(ctx, rdb, []string{ConnKey(userID, deviceID)}, gatewayID, connID).Int()
+	deleted, err := removeConnScript.Run(ctx, rdb, []string{ConnKey(userID, deviceID), ConnIndexKey(userID)}, gatewayID, connID, deviceID).Int()
 	if err != nil {
 		return false, err
 	}

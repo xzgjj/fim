@@ -1,9 +1,11 @@
 package push
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"log/slog"
 	"strconv"
 	"sync"
@@ -30,13 +32,28 @@ type PresenceOptions struct {
 
 // Presence tracks online/offline transitions with a debounce window and
 // publishes im.event.presence events via the producer.
+const presenceShards = 32
+
 type Presence struct {
 	opts    PresenceOptions
 	mu      sync.Mutex
-	flushMu sync.Mutex
+	shards  [presenceShards]sync.Mutex
 	timers  map[int64]*time.Timer
-	cached  map[int64]presenceCacheEntry
+	cached  map[int64]*list.Element
+	lru     *list.List
 	stopped bool
+}
+
+type presenceCacheEntry struct {
+	userID int64
+	online bool
+	at     time.Time
+}
+
+func presenceShard(userID int64) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strconv.FormatInt(userID, 10)))
+	return int(h.Sum32()) % presenceShards
 }
 
 // NewPresence validates options and builds the manager.
@@ -59,7 +76,7 @@ func NewPresence(opts PresenceOptions) (*Presence, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Presence{opts: opts, timers: map[int64]*time.Timer{}, cached: map[int64]presenceCacheEntry{}}, nil
+	return &Presence{opts: opts, timers: map[int64]*time.Timer{}, cached: map[int64]*list.Element{}, lru: list.New()}, nil
 }
 
 // OnOpen refreshes the presence TTL and schedules an online check.
@@ -95,8 +112,11 @@ func (p *Presence) schedule(userID int64) {
 }
 
 func (p *Presence) flush(userID int64) {
-	p.flushMu.Lock()
-	defer p.flushMu.Unlock()
+	// Only the user's shard is held across Redis/publish I/O so unrelated users
+	// never serialize behind one global lock.
+	shard := &p.shards[presenceShard(userID)]
+	shard.Lock()
+	defer shard.Unlock()
 	p.mu.Lock()
 	if p.stopped {
 		p.mu.Unlock()
@@ -106,16 +126,16 @@ func (p *Presence) flush(userID int64) {
 	p.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), p.opts.Timeout)
 	defer cancel()
-	conns, err := redisx.ScanUserConns(ctx, p.opts.Redis, userID, p.opts.ScanCount)
+	conns, err := redisx.ListUserConns(ctx, p.opts.Redis, userID, p.opts.ScanCount)
 	if err != nil {
 		p.opts.Logger.Warn("presence scan failed", slog.Int64("userId", userID), slog.Any("error", err))
 		return
 	}
 	online := len(conns) > 0
 	p.mu.Lock()
-	prev := false // missing entry defaults to offline
-	if entry, ok := p.cached[userID]; ok {
-		prev = entry.online
+	prev := false
+	if el, ok := p.cached[userID]; ok {
+		prev = el.Value.(presenceCacheEntry).online
 	}
 	p.mu.Unlock()
 	if prev == online {
@@ -132,42 +152,29 @@ func (p *Presence) flush(userID int64) {
 
 const maxPresenceCache = 4096
 
-type presenceCacheEntry struct {
-	online bool
-	at     time.Time
-}
-
-// storeCachedLocked records the last published state and enforces a hard cap:
-// when the cache is full, expired entries are purged first and if it is still
-// full the oldest entry (by cachedAt) is evicted. This fixes GWRT-002 where
-// 4096 fresh entries let the cache grow past the cap.
+// storeCachedLocked records the last published state in an LRU list with a
+// hard cap of maxPresenceCache entries (newest at front, evicting the tail).
 func (p *Presence) storeCachedLocked(userID int64, online bool) {
 	now := p.opts.Now()
-	if _, exists := p.bufferedEntry(userID); !exists && len(p.cached) >= maxPresenceCache {
-		var oldestID int64
-		var oldestAt time.Time
-		first := true
-		for id, entry := range p.cached {
-			if now.Sub(entry.at) > p.opts.TTL {
-				delete(p.cached, id)
-				continue
-			}
-			if first || entry.at.Before(oldestAt) {
-				oldestID, oldestAt, first = id, entry.at, false
-			}
-		}
-		if len(p.cached) >= maxPresenceCache && !first {
-			delete(p.cached, oldestID)
-		}
+	if el, ok := p.cached[userID]; ok {
+		entry := el.Value.(presenceCacheEntry)
+		entry.online, entry.at = online, now
+		el.Value = entry
+		p.lru.MoveToFront(el)
+		return
 	}
-	p.cached[userID] = presenceCacheEntry{online: online, at: now}
+	for p.lru.Len() >= maxPresenceCache {
+		back := p.lru.Back()
+		if back == nil {
+			break
+		}
+		entry := back.Value.(presenceCacheEntry)
+		delete(p.cached, entry.userID)
+		p.lru.Remove(back)
+	}
+	el := p.lru.PushFront(presenceCacheEntry{userID: userID, online: online, at: now})
+	p.cached[userID] = el
 }
-
-func (p *Presence) bufferedEntry(userID int64) (presenceCacheEntry, bool) {
-	e, ok := p.cached[userID]
-	return e, ok
-}
-
 func (p *Presence) publish(ctx context.Context, userID int64, online bool, conns []redisx.DeviceConn) error {
 	eventType := "presence.offline"
 	if online {
@@ -204,8 +211,12 @@ func (p *Presence) Stop() {
 	}
 	p.timers = map[int64]*time.Timer{}
 	p.mu.Unlock()
-	p.flushMu.Lock()
-	p.flushMu.Unlock() //nolint:staticcheck // synchronization barrier waits for any in-flight flush
+	// Barrier: each shard lock waits for an in-flight flush on that shard;
+	// new flushes observe stopped and return immediately.
+	for i := range p.shards {
+		p.shards[i].Lock()
+		p.shards[i].Unlock()
+	}
 }
 
 // PresenceState is the REST presence projection.
@@ -226,7 +237,7 @@ func (p *Presence) Query(ctx context.Context, targetID int64) (PresenceState, er
 	if !ok {
 		return PresenceState{UserID: targetID}, nil
 	}
-	conns, err := redisx.ScanUserConns(ctx, p.opts.Redis, targetID, p.opts.ScanCount)
+	conns, err := redisx.ListUserConns(ctx, p.opts.Redis, targetID, p.opts.ScanCount)
 	if err != nil {
 		return PresenceState{}, err
 	}
