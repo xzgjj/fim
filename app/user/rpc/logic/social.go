@@ -438,6 +438,23 @@ func (s *Service) UnblockUser(ctx context.Context, req *userpb.UnblockUserReq) (
 	return &userpb.UnblockUserResp{}, nil
 }
 
+// IsFriend is a point lookup of the accepted friend relation (used by the
+// gateway call policy instead of loading the whole friend list).
+func (s *Service) IsFriend(ctx context.Context, req *userpb.IsFriendReq) (*userpb.IsFriendResp, error) {
+	if req == nil || !validID(req.UserID) || !validID(req.FriendID) {
+		return nil, errno.New(errno.InvalidParam, "")
+	}
+	social, err := s.socialStore()
+	if err != nil {
+		return nil, err
+	}
+	ok, err := social.IsFriend(ctx, uint64(req.UserID), uint64(req.FriendID))
+	if err != nil {
+		return nil, s.logMap("IsFriend", err)
+	}
+	return &userpb.IsFriendResp{IsFriend: ok}, nil
+}
+
 // IsBlocked reports whether either direction has a block relation.
 func (s *Service) IsBlocked(ctx context.Context, req *userpb.IsBlockedReq) (*userpb.IsBlockedResp, error) {
 	if req == nil || !validID(req.UserID) || !validID(req.OtherID) {

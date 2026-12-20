@@ -172,6 +172,15 @@ func (c *Client) IsBlocked(ctx context.Context, req *pb.IsBlockedReq) (*pb.IsBlo
 	return resp, nil
 }
 
+// IsFriend checks the accepted friend relation in O(1) (single indexed query).
+func (c *Client) IsFriend(ctx context.Context, req *pb.IsFriendReq) (*pb.IsFriendResp, error) {
+	resp := &pb.IsFriendResp{}
+	if err := rpcx.Call(ctx, c.conn, pb.MethodIsFriend, req, resp); err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
 // AdminSetUserStatus sets the ban status of a profile.
 func (c *Client) AdminSetUserStatus(ctx context.Context, req *pb.AdminSetUserStatusReq) (*pb.AdminSetUserStatusResp, error) {
 	resp := &pb.AdminSetUserStatusResp{}

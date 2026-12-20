@@ -509,6 +509,20 @@ func TestListFriendsRequestsAndMasking(t *testing.T) {
 	uWantCode(t, err, errno.UserNotFound, "missing user friend ids")
 	_, err = h.svc.ListFriends(t.Context(), &userpb.ListFriendsReq{})
 	uWantCode(t, err, errno.InvalidParam, "invalid friends list")
+	fr, err := h.svc.IsFriend(t.Context(), &userpb.IsFriendReq{UserID: 1, FriendID: 2})
+	uFine(t, err, "is friend")
+	uAssert(t, fr.IsFriend, "expected friend 1->2")
+	nf, err := h.svc.IsFriend(t.Context(), &userpb.IsFriendReq{UserID: 1, FriendID: 99})
+	uFine(t, err, "is friend false")
+	uAssert(t, !nf.IsFriend, "unexpected friend 1->99")
+	for _, bad := range []*userpb.IsFriendReq{nil, {UserID: 0, FriendID: 2}, {UserID: 1, FriendID: 0}} {
+		_, err = h.svc.IsFriend(t.Context(), bad)
+		uWantCode(t, err, errno.InvalidParam, "invalid is friend")
+	}
+	h.social.failOp, h.social.failErr = "IsFriend", errors.New("boom")
+	_, err = h.svc.IsFriend(t.Context(), &userpb.IsFriendReq{UserID: 1, FriendID: 2})
+	uWantCode(t, err, errno.InternalError, "is friend error")
+	h.social.failOp = ""
 	_, err = h.svc.ApplyFriend(t.Context(), &userpb.ApplyFriendReq{FromUserID: 2, ToUserID: 3})
 	uFine(t, err, "apply 2->3")
 	reqs, err := h.svc.ListFriendRequests(t.Context(), &userpb.ListFriendRequestsReq{UserID: 3, Type: "received"})

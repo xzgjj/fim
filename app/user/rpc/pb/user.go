@@ -19,6 +19,7 @@ const (
 	MethodBlockUser           = "/fim.user.User/BlockUser"
 	MethodUnblockUser         = "/fim.user.User/UnblockUser"
 	MethodIsBlocked           = "/fim.user.User/IsBlocked"
+	MethodIsFriend            = "/fim.user.User/IsFriend"
 	MethodAdminSetUserStatus  = "/fim.user.User/AdminSetUserStatus"
 	MethodAdminListUsers      = "/fim.user.User/AdminListUsers"
 )
@@ -285,6 +286,21 @@ type UnblockUserResp struct {
 
 // RespBase implements rpcx.Envelope.
 func (r *UnblockUserResp) RespBase() *rpcx.Base { return &r.Base }
+
+// IsFriendReq checks whether one user is an accepted friend of another.
+type IsFriendReq struct {
+	UserID   int64 `json:"userId"`
+	FriendID int64 `json:"friendId"`
+}
+
+// IsFriendResp reports the friend relation.
+type IsFriendResp struct {
+	rpcx.Base
+	IsFriend bool `json:"isFriend"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *IsFriendResp) RespBase() *rpcx.Base { return &r.Base }
 
 // IsBlockedReq checks whether a block exists in either direction.
 type IsBlockedReq struct {

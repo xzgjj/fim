@@ -169,7 +169,7 @@ go build -o bin\fim.exe .\cmd\fim
 | gateway RPC | `127.0.0.1:9094` | 跨节点推送（PushRPC） |
 | auth | `127.0.0.1:9090` | zRPC |
 | user | `127.0.0.1:9091` | zRPC |
-| group | `127.0.0.1:9094` | zRPC |
+| group | `127.0.0.1:9097` | zRPC |
 | conversation | `127.0.0.1:9095` | zRPC |
 | MySQL / Redis / etcd / Kafka | `3306` / `6379` / `2379` / `9092` | WSL2 内运行 |
 

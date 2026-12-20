@@ -111,18 +111,11 @@ type friendAdapter struct{ users *userclient.Client }
 type friendCheckerAdapter struct{ users *userclient.Client }
 
 func (a friendCheckerAdapter) CanCall(ctx context.Context, callerID, calleeID int64) (bool, error) {
-	resp, err := a.users.ListFriendIDs(ctx, &userpb.ListFriendIDsReq{UserID: callerID})
+	friend, err := a.users.IsFriend(ctx, &userpb.IsFriendReq{UserID: callerID, FriendID: calleeID})
 	if err != nil {
 		return false, err
 	}
-	found := false
-	for _, id := range resp.UserIDs {
-		if id == calleeID {
-			found = true
-			break
-		}
-	}
-	if !found {
+	if !friend.IsFriend {
 		return false, nil
 	}
 	blocked, err := a.users.IsBlocked(ctx, &userpb.IsBlockedReq{UserID: callerID, OtherID: calleeID})
