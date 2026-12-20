@@ -51,6 +51,7 @@ func (s *Service) MarkRead(ctx context.Context, req *pb.MarkReadReq) (*pb.MarkRe
 		s.o.Logger.Error("mark read failed", slog.Int64("conversationId", req.ConversationID), slog.Any("error", err))
 		return nil, mapSendErr(err)
 	}
+	s.notifyOutbox()
 	return resp, nil
 }
 
@@ -115,6 +116,7 @@ func (s *Service) PinConversation(ctx context.Context, req *pb.PinConversationRe
 		s.o.Logger.Error("pin failed", slog.Int64("conversationId", req.ConversationID), slog.Any("error", err))
 		return nil, mapSendErr(err)
 	}
+	s.notifyOutbox()
 	return resp, nil
 }
 
@@ -182,6 +184,7 @@ func (s *Service) DeleteConversation(ctx context.Context, req *pb.DeleteConversa
 			return nil, mapSendErr(err)
 		}
 	}
+	s.notifyOutbox()
 	return &pb.DeleteConversationResp{}, nil
 }
 

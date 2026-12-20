@@ -53,6 +53,7 @@ func (s *Service) EditMessage(ctx context.Context, req *pb.EditMessageReq) (*pb.
 		s.o.Logger.Error("edit failed", slog.Int64("messageId", req.MessageID), slog.Any("error", err))
 		return nil, mapSendErr(err)
 	}
+	s.notifyOutbox()
 	return resp, nil
 }
 

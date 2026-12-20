@@ -22,6 +22,7 @@ import (
 // and restores it when fn fails.
 type memStore struct {
 	mu      sync.Mutex
+	txCount atomic.Int32
 	inTx    atomic.Bool
 	convs   map[uint64]*model.Conversation
 	members map[string]*model.ConversationMember
@@ -71,6 +72,7 @@ func (s *memStore) clone() *memStore {
 }
 
 func (s *memStore) Transaction(ctx context.Context, fn func(tx model.Store) error) error {
+	s.txCount.Add(1)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.inTx.Store(true)
@@ -298,6 +300,8 @@ func (s *memStore) LockMessage(ctx context.Context, id uint64) (*model.Message, 
 }
 
 func (s *memStore) FindByClientMsgID(_ context.Context, conversationID, senderID uint64, clientMsgID string) (*model.Message, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, m := range s.msgs {
 		if m.ConversationID == conversationID && m.SenderID == senderID && m.ClientMsgID == clientMsgID {
 			cp := *m

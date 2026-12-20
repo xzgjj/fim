@@ -110,6 +110,10 @@ type Options struct {
 	Limits   Limits
 	Producer string
 	Logger   *slog.Logger
+	// NotifyOutbox wakes the local outbox relay after a transaction commits a
+	// new outbox row. It is optional (nil keeps pure interval polling) and must
+	// be non-blocking; Relayer.Notify satisfies it.
+	NotifyOutbox func()
 }
 
 // Service implements pb.ConversationServer.
@@ -219,6 +223,15 @@ func (s *Service) invalidate(ctx context.Context, convID uint64) {
 	if err := s.o.Cache.DelLastSeq(ctx, convID); err != nil {
 		s.o.Logger.Warn("conversation cache invalidate failed",
 			slog.Int64("conversationId", int64(convID)), slog.Any("error", err))
+	}
+}
+
+// notifyOutbox wakes the outbox relay after a committed transaction enqueued a
+// row. Missing notifier (unit tests, standalone deployments) is a no-op and the
+// interval ticker remains the fallback.
+func (s *Service) notifyOutbox() {
+	if s.o.NotifyOutbox != nil {
+		s.o.NotifyOutbox()
 	}
 }
 

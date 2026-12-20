@@ -177,6 +177,7 @@ func (s *Service) applyGroupEvent(ctx context.Context, env groupEventEnvelope) e
 		return s.storeErr("consume group event", err, 0)
 	}
 	s.invalidate(ctx, convID)
+	s.notifyOutbox()
 	return nil
 }
 
