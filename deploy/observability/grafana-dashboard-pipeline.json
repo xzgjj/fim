@@ -1,0 +1,16 @@
+{
+  "title": "FIM 消息管道（审查2 初始看板）",
+  "uid": "fim-pipeline",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["fim", "pipeline"],
+  "templating": {"list": [{"name": "datasource", "type": "datasource", "query": "prometheus", "label": "Prometheus"}]},
+  "panels": [
+    {"id": 1, "title": "Outbox 待投递数", "type": "timeseries", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}, "targets": [{"refId": "A", "expr": "max(fim_outbox_pending)"}]},
+    {"id": 2, "title": "Outbox 最老事件年龄（秒）", "type": "timeseries", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}, "targets": [{"refId": "A", "expr": "max(fim_outbox_oldest_age_seconds)"}]},
+    {"id": 3, "title": "Outbox 失败 / DLQ", "type": "timeseries", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8}, "targets": [{"refId": "A", "expr": "max(fim_outbox_failed)"}, {"refId": "B", "expr": "max(fim_outbox_dlq)"}]},
+    {"id": 4, "title": "Kafka 消费失败与 DLQ 速率", "type": "timeseries", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8}, "targets": [{"refId": "A", "expr": "sum(rate(fim_kafka_consume_failures_total[5m])) by (topic)"}, {"refId": "B", "expr": "sum(rate(fim_dlq_events_total[5m])) by (topic)"}]},
+    {"id": 5, "title": "RPC 调用延迟 P99", "type": "timeseries", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "gridPos": {"h": 8, "w": 24, "x": 0, "y": 16}, "targets": [{"refId": "A", "expr": "histogram_quantile(0.99, sum(rate(fim_rpc_client_call_duration_seconds_bucket[5m])) by (le))"}]}
+  ]
+}

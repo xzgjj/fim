@@ -30,6 +30,22 @@ groups:
           severity: critical
         annotations:
           summary: "gateway /metrics 不可抓取"
+      - alert: FimGatewayRateLimited
+        expr: sum(rate(fim_ratelimit_triggered_total[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "gateway 限流触发速率超过 1/s（scope={{ $labels.scope }}）"
+      - alert: FimWSHandshakeFailures
+        expr: |
+          sum(rate(fim_ws_handshake_total{result!="ok"}[5m]))
+          / clamp_min(sum(rate(fim_ws_handshake_total[5m])), 1) > 0.05
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "WS 握手失败比例超过 5%"
   - name: fim-rpc
     rules:
       - alert: FimRPCErrorRate
@@ -58,3 +74,54 @@ groups:
           severity: critical
         annotations:
           summary: "RPC 服务 {{ $labels.job }} /metrics 不可抓取"
+  - name: fim-reliability
+    rules:
+      - alert: FimOutboxPendingHigh
+        expr: max(fim_outbox_pending) > 1000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Outbox 待投递事件数超过 1000"
+      - alert: FimOutboxOldestAge
+        expr: max(fim_outbox_oldest_age_seconds) > 30
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Outbox 最老待投递事件超过 30s"
+      - alert: FimOutboxDLQ
+        expr: max(fim_outbox_dlq) > 0 or max(fim_outbox_failed) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Outbox 存在永久失败/DLQ 事件"
+      - alert: FimDLQEvents
+        expr: sum(increase(fim_dlq_events_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "推送/消费链路向 DLQ 转发了消息（topic={{ $labels.topic }}）"
+      - alert: FimKafkaConsumeFailures
+        expr: sum(rate(fim_kafka_consume_failures_total[5m])) by (topic) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kafka 消费失败速率超过 1/s（topic={{ $labels.topic }}）"
+      - alert: FimRedisUnavailable
+        expr: up{job=~".*redis.*"} == 0 or increase(fim_kafka_consume_failures_total[5m]) > 0 and absent(up{job="fim-gateway-metrics"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Redis 抓取目标不可用（需在 Prometheus 配置 redis_exporter job）"
+      - alert: FimMySQLUnavailable
+        expr: up{job=~".*mysql.*"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "MySQL 抓取目标不可用（需在 Prometheus 配置 mysqld_exporter job）"

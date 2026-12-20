@@ -264,7 +264,7 @@ func ExtractIncoming(ctx context.Context) context.Context {
 		if !middleware.IsTraceID(traceID) {
 			traceID = middleware.NewTraceContext().TraceID
 		}
-		tc = middleware.TraceContext{TraceID: traceID, SpanID: middleware.NewSpanID(), Flags: "01"}
+		tc = middleware.TraceContext{TraceID: traceID, SpanID: middleware.NewSpanID(), Flags: middleware.SampleFlags(traceID)}
 	}
 	if requestID == "" {
 		requestID = tc.TraceID

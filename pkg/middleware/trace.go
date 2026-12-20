@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"hash/fnv"
+	"os"
+	"strconv"
 	"strings"
 )
 
@@ -56,9 +59,56 @@ func FormatTraceparent(tc TraceContext) string {
 	return version + "-" + tc.TraceID + "-" + tc.SpanID + "-" + flags
 }
 
-// NewTraceContext creates a fresh sampled trace context.
+// NewTraceContext creates a fresh trace context whose sampled flag follows
+// FIM_TRACE_SAMPLE_RATIO (default 0.01, i.e. 1% head-based sampling). The
+// decision is deterministic for a trace id so every hop agrees on it.
 func NewTraceContext() TraceContext {
-	return TraceContext{TraceID: randomHex(16), SpanID: randomHex(8), Flags: "01"}
+	tc := TraceContext{TraceID: randomHex(16), SpanID: randomHex(8)}
+	tc.Flags = sampleFlags(tc.TraceID)
+	return tc
+}
+
+// Sampled reports whether the trace's sampled bit is set.
+func Sampled(tc TraceContext) bool {
+	return len(tc.Flags) == 2 && strings.HasSuffix(strings.ToLower(tc.Flags), "1")
+}
+
+// TraceSampleRatio returns the configured head sampling ratio, clamped to [0,1].
+func TraceSampleRatio() float64 {
+	raw := strings.TrimSpace(os.Getenv("FIM_TRACE_SAMPLE_RATIO"))
+	if raw == "" {
+		return 0.01
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v < 0 {
+		return 0.01
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
+// SampleFlags returns the sampled flag ("01"/"00") for a trace id using
+// the configured head sampling ratio.
+func SampleFlags(traceID string) string { return sampleFlags(traceID) }
+
+func sampleFlags(traceID string) string {
+	ratio := TraceSampleRatio()
+	if ratio <= 0 {
+		return "00"
+	}
+	if ratio >= 1 {
+		return "01"
+	}
+	// Derive a stable [0,1) bucket from the trace id bytes.
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(traceID))
+	bucket := float64(h.Sum64()>>11) / float64(uint64(1)<<53)
+	if bucket < ratio {
+		return "01"
+	}
+	return "00"
 }
 
 // NewSpanID returns a fresh 16-hex-character span id.

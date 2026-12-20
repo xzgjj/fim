@@ -20,6 +20,7 @@ import (
 	"fim/app/gateway/config"
 	"fim/app/gateway/response"
 	"fim/pkg/errno"
+	"fim/pkg/observability"
 	"fim/pkg/ratelimit"
 	"fim/pkg/redisx"
 	"fim/pkg/safe"
@@ -149,42 +150,51 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.ServeWS(w, r
 // ServeWS handles GET /ws?ticket=<ticket> (handshake + upgrade).
 func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	if h.draining.Load() {
+		observability.Default().Inc("fim_ws_handshake_total", map[string]string{"result": "draining"})
 		response.Write(w, r, nil, errno.New(errno.RateLimited, "服务正在下线"))
 		return
 	}
 	if !h.limiter.Allow(r.Context(), "ws-handshake", clientIP(r)) {
+		observability.Default().Inc("fim_ws_handshake_total", map[string]string{"result": "rate_limited"})
 		response.Write(w, r, nil, errno.New(errno.RateLimited, ""))
 		return
 	}
 	ticket := r.URL.Query().Get("ticket")
 	if ticket == "" {
+		observability.Default().Inc("fim_ws_handshake_total", map[string]string{"result": "invalid"})
 		response.Write(w, r, nil, errno.New(errno.InvalidParam, "缺少 ticket"))
 		return
 	}
 	val, err := redisx.TakeOnce(r.Context(), h.rdb, redisx.WSTicketKey(ticket))
 	if err != nil {
+		observability.Default().Inc("fim_ws_handshake_total", map[string]string{"result": "ticket_error"})
 		h.handleTakeError(w, r, err)
 		return
 	}
 	uid, did, sid, ok := parseTicketValue(val)
 	if !ok {
+		observability.Default().Inc("fim_ws_handshake_total", map[string]string{"result": "invalid"})
 		response.Write(w, r, nil, errno.New(errno.WsTicketInvalid, ""))
 		return
 	}
 	if h.reg.full(uid, did, h.cfg.MaxConnsPerUser) {
+		observability.Default().Inc("fim_ws_handshake_total", map[string]string{"result": "rate_limited"})
 		h.rejectAfterUpgrade(w, r, errno.New(errno.RateLimited, "连接数超限"))
 		return
 	}
 	ws, err := h.upgrader.Upgrade(w, r, nil)
 	if err != nil {
+		observability.Default().Inc("fim_ws_handshake_total", map[string]string{"result": "upgrade_failed"})
 		h.logger.Warn("ws upgrade failed", slog.Any("error", err))
 		return
 	}
 	c := h.newConn(uid, did, sid, ws)
 	if !h.registerAndStart(c) {
+		observability.Default().Inc("fim_ws_handshake_total", map[string]string{"result": "rejected"})
 		h.writeAndClose(ws, errno.New(errno.RateLimited, "服务正在下线"))
 		return
 	}
+	observability.Default().Inc("fim_ws_handshake_total", map[string]string{"result": "ok"})
 	if h.onOpen != nil {
 		go safe.Call(h.logger, "presence onOpen", func() { h.onOpen(uid, did) })
 	}
@@ -253,6 +263,7 @@ func (h *Hub) registerAndStart(c *Conn) bool {
 	if old != nil {
 		old.close()
 	}
+	observability.Default().Set("fim_ws_connections", nil, float64(h.ConnCount()))
 	h.registerConn(c)
 	go h.runPump(c, "write", c.writePump)
 	go h.runPump(c, "refresh", c.refreshPump)
@@ -309,6 +320,7 @@ func (h *Hub) refreshConn(c *Conn) {
 
 func (h *Hub) cleanupConn(c *Conn) {
 	h.reg.remove(c)
+	observability.Default().Set("fim_ws_connections", nil, float64(h.ConnCount()))
 	ctx, cancel := context.WithTimeout(context.Background(), h.cfg.WriteTimeout)
 	defer cancel()
 	if _, err := redisx.RemoveConnIfMatch(ctx, h.rdb, c.userID, c.deviceID, h.cfg.InstanceID, c.id); err != nil {

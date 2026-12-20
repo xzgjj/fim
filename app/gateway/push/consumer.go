@@ -12,6 +12,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"fim/pkg/backoff"
+	"fim/pkg/observability"
 	"fim/pkg/redisx"
 	"fim/pkg/safe"
 )
@@ -126,7 +127,11 @@ func (c *ConsumerLoop) Handle(ctx context.Context, msg Message) error {
 }
 
 func (c *ConsumerLoop) attempt(ctx context.Context, msg Message) error {
-	return safe.Capture(c.opts.Logger, "push consumer event", func() error { return c.attemptInner(ctx, msg) })
+	err := safe.Capture(c.opts.Logger, "push consumer event", func() error { return c.attemptInner(ctx, msg) })
+	if err != nil {
+		observability.Default().Inc("fim_kafka_consume_failures_total", map[string]string{"topic": msg.Topic})
+	}
+	return err
 }
 
 func (c *ConsumerLoop) attemptInner(ctx context.Context, msg Message) error {
@@ -314,5 +319,6 @@ func (c *ConsumerLoop) publishDLQ(ctx context.Context, msg Message) error {
 		c.opts.Logger.Error("push DLQ publish failed", slog.Any("error", err))
 		return err
 	}
+	observability.Default().Inc("fim_dlq_events_total", map[string]string{"topic": msg.Topic})
 	return nil
 }

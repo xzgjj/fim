@@ -91,7 +91,7 @@ func RequestID(next http.Handler) http.Handler {
 			if !IsTraceID(traceID) {
 				traceID = NewTraceContext().TraceID
 			}
-			tc = TraceContext{TraceID: traceID, SpanID: NewSpanID(), Flags: "01"}
+			tc = TraceContext{TraceID: traceID, SpanID: NewSpanID(), Flags: SampleFlags(traceID)}
 		}
 		w.Header().Set(RequestIDHeader, id)
 		w.Header().Set("traceparent", FormatTraceparent(tc))
