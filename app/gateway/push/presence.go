@@ -35,13 +35,14 @@ type PresenceOptions struct {
 const presenceShards = 32
 
 type Presence struct {
-	opts    PresenceOptions
-	mu      sync.Mutex
-	shards  [presenceShards]sync.Mutex
-	timers  map[int64]*time.Timer
-	cached  map[int64]*list.Element
-	lru     *list.List
-	stopped bool
+	opts     PresenceOptions
+	mu       sync.Mutex
+	shards   [presenceShards]sync.Mutex
+	inflight sync.WaitGroup
+	timers   map[int64]*time.Timer
+	cached   map[int64]*list.Element
+	lru      *list.List
+	stopped  bool
 }
 
 type presenceCacheEntry struct {
@@ -122,6 +123,8 @@ func (p *Presence) flush(userID int64) {
 		p.mu.Unlock()
 		return
 	}
+	p.inflight.Add(1)
+	defer p.inflight.Done()
 	delete(p.timers, userID)
 	p.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), p.opts.Timeout)
@@ -211,12 +214,9 @@ func (p *Presence) Stop() {
 	}
 	p.timers = map[int64]*time.Timer{}
 	p.mu.Unlock()
-	// Barrier: each shard lock waits for an in-flight flush on that shard;
-	// new flushes observe stopped and return immediately.
-	for i := range p.shards {
-		p.shards[i].Lock()
-		p.shards[i].Unlock()
-	}
+	// New flushes observe stopped under p.mu before Add, so Wait covers every
+	// flush that was admitted before the stop flag was set.
+	p.inflight.Wait()
 }
 
 // PresenceState is the REST presence projection.
