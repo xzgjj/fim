@@ -16,6 +16,7 @@ import (
 	"fim/app/gateway/response"
 	"fim/pkg/errno"
 	"fim/pkg/middleware"
+	"fim/pkg/observability"
 	"fim/pkg/ratelimit"
 )
 
@@ -177,12 +178,14 @@ func (a *App) Handler() http.Handler {
 		} else if isAdminRoute(rt) {
 			h = a.protectAdmin(h)
 		}
-		mux.HandleFunc(rt.method+" "+rt.pattern, h)
+		mux.Handle(rt.method+" "+rt.pattern, observability.HTTPHandler(rt.pattern, h))
 	}
 	return a.wrapGlobal(mux)
 }
 
-// GoZeroRoutes converts the route table into go-zero rest routes for main.
+// GoZeroRoutes converts the route table into go-zero rest routes (kept for
+// embedders and tests; main serves Routes through App.Handler with explicit
+// http.Server timeouts).
 func (a *App) GoZeroRoutes() []rest.Route {
 	entries := a.Routes()
 	out := make([]rest.Route, 0, len(entries))
@@ -214,10 +217,31 @@ func (a *App) wrapGlobal(h http.Handler) http.Handler {
 		middleware.RequestID,
 		func(next http.Handler) http.Handler { return middleware.AccessLog(a.logger, next) },
 		func(next http.Handler) http.Handler { return middleware.Recovery(a.logger, next) },
+		a.requestTimeout,
 		a.cors,
 		a.bodyLimit,
 		a.preAuthLimit,
 	)
+}
+
+// requestTimeout bounds RPC-backed requests with a context deadline while
+// leaving long-lived WebSocket and streaming upload/download routes alone
+// (they have their own lifecycle/timeouts).
+func (a *App) requestTimeout(next http.Handler) http.Handler {
+	timeout := time.Duration(a.cfg.Timeout) * time.Millisecond
+	if timeout <= 0 {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/ws" || r.URL.Path == "/api/v1/files/upload" ||
+			(r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/download")) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {

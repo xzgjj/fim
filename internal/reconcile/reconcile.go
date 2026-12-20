@@ -111,6 +111,10 @@ func (s *Service) auditConversations(ctx context.Context, fix bool, rep *Report)
 	return s.auditFileRefs(ctx, rep)
 }
 
+// fileRefBatchSize matches the files store CountStatus IN-clause batch size so
+// audit queries stay bounded regardless of message volume (AUX-007).
+const fileRefBatchSize = 500
+
 func (s *Service) auditFileRefs(ctx context.Context, rep *Report) error {
 	ids, err := s.Conversations.FileRefIDs(ctx)
 	if err != nil {
@@ -119,9 +123,18 @@ func (s *Service) auditFileRefs(ctx context.Context, rep *Report) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	existing, deleted, err := s.Files.CountStatus(ctx, ids)
-	if err != nil {
-		return fmt.Errorf("file_refs: %w", err)
+	var existing, deleted int64
+	for start := 0; start < len(ids); start += fileRefBatchSize {
+		end := start + fileRefBatchSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		ex, del, err := s.Files.CountStatus(ctx, ids[start:end])
+		if err != nil {
+			return fmt.Errorf("file_refs: %w", err)
+		}
+		existing += ex
+		deleted += del
 	}
 	if existing < 0 {
 		existing = 0

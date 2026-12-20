@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -27,6 +28,11 @@ type RemotePublisher struct {
 	ch     chan []byte
 	done   chan struct{}
 	drops  atomic.Int64
+	// mu guards the closed flag and the channel send so Enqueue can never send
+	// on a closed channel while Close drains pending records.
+	mu        sync.RWMutex
+	closed    bool
+	closeOnce sync.Once
 }
 
 // NewRemotePublisher starts a single background sender.
@@ -53,8 +59,15 @@ func (p *RemotePublisher) run() {
 	}
 }
 
-// Enqueue tries to buffer one record without blocking.
+// Enqueue tries to buffer one record without blocking. Records arriving after
+// Close are dropped and counted instead of panicking.
 func (p *RemotePublisher) Enqueue(msg []byte) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.closed {
+		p.drops.Add(1)
+		return
+	}
 	select {
 	case p.ch <- msg:
 	default:
@@ -65,10 +78,16 @@ func (p *RemotePublisher) Enqueue(msg []byte) {
 // Dropped returns the number of records dropped due to backpressure.
 func (p *RemotePublisher) Dropped() int64 { return p.drops.Load() }
 
-// Close drains queued records and stops the sender.
+// Close drains queued records and stops the sender. It is safe to call Close
+// more than once and concurrently with Enqueue.
 func (p *RemotePublisher) Close() {
-	close(p.ch)
-	<-p.done
+	p.closeOnce.Do(func() {
+		p.mu.Lock()
+		p.closed = true
+		close(p.ch)
+		p.mu.Unlock()
+		<-p.done
+	})
 }
 
 // publishingHandler mirrors each record to the remote log publisher.

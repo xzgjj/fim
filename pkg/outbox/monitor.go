@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"fim/pkg/observability"
 )
 
 // Thresholds configures outbox backlog alerts. Non-positive values disable
@@ -79,8 +81,8 @@ func QueryStats(ctx context.Context, db *gorm.DB) (Stats, error) {
 	}
 	var rows []statusAggregate
 	err := db.WithContext(ctx).Raw(
-		"SELECT status, COUNT(*) AS total, MIN(created_at) AS oldest_at " +
-			"FROM outbox_event GROUP BY status",
+		"SELECT status, COUNT(*) AS total, MIN(created_at) AS oldest_at "+
+			"FROM outbox_event WHERE status <> ? GROUP BY status", StatusPublished,
 	).Scan(&rows).Error
 	if err != nil {
 		return Stats{}, err
@@ -131,6 +133,14 @@ func RunMonitor(ctx context.Context, db *gorm.DB, interval time.Duration, thresh
 			}
 			return
 		}
-		LogAlerts(logger, stats.Alerts(time.Now(), thresholds))
+		m := observability.Default()
+		now := time.Now()
+		m.Set("fim_outbox_pending", nil, float64(stats.Pending))
+		m.Set("fim_outbox_failed", nil, float64(stats.Failed))
+		m.Set("fim_outbox_dlq", nil, float64(stats.DLQSent))
+		if !stats.OldestPendingAt.IsZero() {
+			m.Set("fim_outbox_oldest_age_seconds", nil, now.Sub(stats.OldestPendingAt).Seconds())
+		}
+		LogAlerts(logger, stats.Alerts(now, thresholds))
 	})
 }

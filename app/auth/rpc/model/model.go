@@ -72,6 +72,9 @@ type AuthStore interface {
 	CreateAccount(ctx context.Context, acc *Account) error
 	RemovePendingAccount(ctx context.Context, id uint64) error
 	ActivateAccount(ctx context.Context, id uint64, now time.Time) error
+	// ActivateAccountWithEvent atomically activates the account and enqueues
+	// the user.register outbox event (required production port).
+	ActivateAccountWithEvent(ctx context.Context, id uint64, now time.Time, ev outbox.Event) error
 	AccountByAccount(ctx context.Context, account string) (*Account, error)
 	AccountByUserID(ctx context.Context, userID uint64) (*Account, error)
 

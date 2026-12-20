@@ -36,8 +36,13 @@ func TestMemoryLimiterFallbackWindows(t *testing.T) {
 	if !limiter.Allow(ctx, "login:ip", "2.2.2.2") {
 		t.Fatal("other subject should be independent")
 	}
-	if !limiter.Allow(ctx, "unknown:scope", "x") {
-		t.Fatal("unknown scope should not be limited")
+	for i := 0; i < 10; i++ {
+		if !limiter.Allow(ctx, "unknown:scope", "x") {
+			t.Fatalf("unknown scope default allow #%d rejected", i)
+		}
+	}
+	if limiter.Allow(ctx, "unknown:scope", "x") {
+		t.Fatal("unknown scope should fall back to the conservative default limit")
 	}
 	now = now.Add(time.Minute)
 	if !limiter.Allow(ctx, "login:ip", "1.1.1.1") {

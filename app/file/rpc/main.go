@@ -98,8 +98,13 @@ func buildService(cfg filecfg.Config, logger *slog.Logger) (*logic.Service, *out
 	} else if !isHTTPURL(endpoint) {
 		endpoint = "http://" + endpoint
 	}
+	maxPutBytes := cfg.File.MaxSize
+	if cfg.File.VideoMaxSize > maxPutBytes {
+		maxPutBytes = cfg.File.VideoMaxSize
+	}
 	store, err := oss.NewS3(oss.S3Config{
 		Endpoint: endpoint, AccessKey: cfg.OSS.AccessKey, SecretKey: cfg.OSS.SecretKey, Region: cfg.OSS.Region,
+		MaxPutBytes: maxPutBytes,
 	})
 	if err != nil {
 		_ = convCli.Close()

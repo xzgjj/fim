@@ -54,6 +54,7 @@ type UserInfo struct {
 type UserClient interface {
 	GetUsers(ctx context.Context, ids []int64) ([]UserInfo, error)
 	IsBlocked(ctx context.Context, a, b int64) (bool, error)
+	IsBlockedBatch(ctx context.Context, a int64, others []int64) (map[int64]bool, error)
 }
 
 // ConversationClient creates and compensates group conversations.
@@ -258,6 +259,46 @@ func (s *Service) viewerDTO(ctx context.Context, st model.Store, info *model.Gro
 		}
 	}
 	return s.groupDTO(info, role, muteUntil)
+}
+
+// viewerDTOList builds list items with one batched member lookup for the
+// viewer instead of one GetMember per row; it falls back to viewerDTO only if
+// the batch query fails.
+func (s *Service) viewerDTOList(ctx context.Context, rows []model.GroupInfo, viewerID int64) []*groupb.GroupDTO {
+	items := make([]*groupb.GroupDTO, len(rows))
+	if len(rows) == 0 {
+		return items
+	}
+	if viewerID <= 0 {
+		for i := range rows {
+			items[i] = s.groupDTO(&rows[i], 0, 0)
+		}
+		return items
+	}
+	ids := make([]uint64, len(rows))
+	for i := range rows {
+		ids[i] = rows[i].ID
+	}
+	members, err := s.o.Store.MembersForViewer(ctx, uint64(viewerID), ids)
+	if err != nil {
+		for i := range rows {
+			items[i] = s.viewerDTO(ctx, s.o.Store, &rows[i], viewerID)
+		}
+		return items
+	}
+	for i := range rows {
+		m := members[rows[i].ID]
+		if m == nil {
+			items[i] = s.groupDTO(&rows[i], 0, 0)
+			continue
+		}
+		var muteUntil int64
+		if m.MuteUntil != nil {
+			muteUntil = m.MuteUntil.UnixMilli()
+		}
+		items[i] = s.groupDTO(&rows[i], m.Role, muteUntil)
+	}
+	return items
 }
 
 // broadcastMemberIDs returns all member ids only for groups within the

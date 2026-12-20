@@ -44,6 +44,9 @@ LogSvc:
   QueryMaxRangeDays: 31
   QueryMaxLimit: 100
   CleanupInterval: 1h
+  # 写库持续失败时的内存缓冲硬上限（0 表示按 10×BatchSize 与 derived 字节推导）；开发占位，需按日志体量实测回填
+  MaxBufferRows: 2000
+  MaxBufferBytes: 8388608
 
 Admin:
   Token: "fim-dev-admin-token" # dev 占位，生产通过 FIM_ADMIN_TOKEN 注入

@@ -438,20 +438,79 @@ func (s *Service) UnblockUser(ctx context.Context, req *userpb.UnblockUserReq) (
 	return &userpb.UnblockUserResp{}, nil
 }
 
-// IsBlocked reports whether either direction has a block relation.
-func (s *Service) IsBlocked(ctx context.Context, req *userpb.IsBlockedReq) (*userpb.IsBlockedResp, error) {
-	if req == nil || !validID(req.UserID) || !validID(req.OtherID) {
+// IsFriend is a point lookup of the accepted friend relation (used by the
+// gateway call policy instead of loading the whole friend list).
+func (s *Service) IsFriend(ctx context.Context, req *userpb.IsFriendReq) (*userpb.IsFriendResp, error) {
+	if req == nil {
+		return nil, errno.New(errno.InvalidParam, "")
+	}
+	return relationRPC(s, ctx, "IsFriend", req.UserID, req.FriendID,
+		model.SocialStore.IsFriend,
+		func(ok bool) *userpb.IsFriendResp { return &userpb.IsFriendResp{IsFriend: ok} })
+}
+
+// relationRPC validates ids and wraps a boolean social lookup into a typed
+// response; it is the shared error-mapping path for 0/1 relation RPCs.
+func relationRPC[Resp any](s *Service, ctx context.Context, op string, a, b int64,
+	lookup func(model.SocialStore, context.Context, uint64, uint64) (bool, error),
+	wrap func(bool) *Resp) (*Resp, error) {
+	if !validID(a) || !validID(b) {
 		return nil, errno.New(errno.InvalidParam, "")
 	}
 	social, err := s.socialStore()
 	if err != nil {
 		return nil, err
 	}
-	blocked, err := social.HasBlockEither(ctx, uint64(req.UserID), uint64(req.OtherID))
+	ok, err := lookup(social, ctx, uint64(a), uint64(b))
 	if err != nil {
-		return nil, s.logMap("IsBlocked", err)
+		return nil, s.logMap(op, err)
 	}
-	return &userpb.IsBlockedResp{Blocked: blocked}, nil
+	return wrap(ok), nil
+}
+
+// IsBlocked reports whether either direction has a block relation.
+func (s *Service) IsBlocked(ctx context.Context, req *userpb.IsBlockedReq) (*userpb.IsBlockedResp, error) {
+	if req == nil {
+		return nil, errno.New(errno.InvalidParam, "")
+	}
+	return relationRPC(s, ctx, "IsBlocked", req.UserID, req.OtherID,
+		model.SocialStore.HasBlockEither,
+		func(blocked bool) *userpb.IsBlockedResp { return &userpb.IsBlockedResp{Blocked: blocked} })
+}
+
+// IsBlockedBatch reports which other users have a block relation in either
+// direction with UserID, using one query for up to 500 targets.
+func (s *Service) IsBlockedBatch(ctx context.Context, req *userpb.IsBlockedBatchReq) (*userpb.IsBlockedBatchResp, error) {
+	if req == nil || !validID(req.UserID) || len(req.OtherIDs) > 500 {
+		return nil, errno.New(errno.InvalidParam, "")
+	}
+	seen := make(map[uint64]bool, len(req.OtherIDs))
+	targets := make([]uint64, 0, len(req.OtherIDs))
+	for _, id := range req.OtherIDs {
+		if !validID(id) {
+			return nil, errno.New(errno.InvalidParam, "")
+		}
+		if !seen[uint64(id)] {
+			seen[uint64(id)] = true
+			targets = append(targets, uint64(id))
+		}
+	}
+	if len(targets) == 0 {
+		return &userpb.IsBlockedBatchResp{}, nil
+	}
+	social, err := s.socialStore()
+	if err != nil {
+		return nil, err
+	}
+	ids, err := social.BlockedTargets(ctx, uint64(req.UserID), targets)
+	if err != nil {
+		return nil, s.logMap("IsBlockedBatch", err)
+	}
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, int64(id))
+	}
+	return &userpb.IsBlockedBatchResp{BlockedIDs: out}, nil
 }
 
 // AdminSetUserStatus bans (1) or restores (0) a profile.

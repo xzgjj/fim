@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc"
 
 	"fim/pkg/errno"
+	"fim/pkg/observability"
 	"fim/pkg/rpccodec"
 )
 
@@ -43,10 +44,16 @@ type Envelope interface {
 // Call invokes a unary RPC and maps transport failures to 80001 without
 // exposing internal details. Business codes from Base are returned as errno.Error.
 func Call(ctx context.Context, conn *grpc.ClientConn, method string, req any, resp Envelope) error {
-	if err := rpccodec.Invoke(ctx, conn, method, req, resp); err != nil {
+	ctx = observability.InjectOutgoing(ctx)
+	start := time.Now()
+	invokeErr := rpccodec.Invoke(ctx, conn, method, req, resp)
+	if invokeErr != nil {
+		observability.ObserveClientCall(method, time.Since(start), true)
 		return errno.New(errno.InternalError, "服务暂不可用")
 	}
-	return resp.RespBase().Err()
+	bizErr := resp.RespBase().Err()
+	observability.ObserveClientCall(method, time.Since(start), bizErr != nil)
+	return bizErr
 }
 
 // UnaryHandler builds a grpc.MethodDesc handler bound to a typed service method.

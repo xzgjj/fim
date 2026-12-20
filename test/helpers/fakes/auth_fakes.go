@@ -82,6 +82,21 @@ func (s *AuthStore) ActivateAccount(_ context.Context, id uint64, now time.Time)
 	return nil
 }
 
+// ActivateAccountWithEvent activates the account and records the outbox event
+// atomically under the fake store mutex.
+func (s *AuthStore) ActivateAccountWithEvent(ctx context.Context, id uint64, now time.Time, ev outbox.Event) error {
+	if err := s.fail("ActivateAccountWithEvent"); err != nil {
+		return err
+	}
+	if err := s.ActivateAccount(ctx, id, now); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.Events = append(s.Events, ev)
+	s.mu.Unlock()
+	return nil
+}
+
 // AccountByAccount finds an account by login name.
 func (s *AuthStore) AccountByAccount(_ context.Context, account string) (*model.Account, error) {
 	if err := s.fail("AccountByAccount"); err != nil {

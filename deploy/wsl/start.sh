@@ -21,6 +21,8 @@ if [[ "${GROUP}" != "core" && "${GROUP}" != "full" ]]; then
   exit 2
 fi
 
+sync_configs
+
 if [[ "${BUILD}" -eq 1 ]]; then
   build_binaries
 fi

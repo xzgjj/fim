@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
 	"fim/pkg/backoff"
+	"fim/pkg/observability"
 	"fim/pkg/redisx"
 	"fim/pkg/safe"
 )
@@ -27,7 +30,12 @@ type ConsumerOptions struct {
 	DedupTTL     time.Duration
 	DLQTopic     string
 	Logger       *slog.Logger
+	// DeliverConcurrency bounds concurrent per-user delivery within one event
+	// (default 16). Users are merged into one worker job each.
+	DeliverConcurrency int
 }
+
+const defaultDeliverConcurrency = 16
 
 // ConsumerLoop consumes events, dedups by eventId, retries, forwards poisons
 // to the DLQ and commits offsets manually.
@@ -39,6 +47,11 @@ type ConsumerLoop struct {
 func NewConsumerLoop(opts ConsumerOptions) (*ConsumerLoop, error) {
 	if opts.Broker == nil || opts.Router == nil || opts.Translator == nil {
 		return nil, errors.New("push consumer: broker, router and translator are required")
+	}
+	// A missing DLQ producer turns poison messages into an endless
+	// fail → DLQ-fail → retry loop that blocks the partition (GWRT-011).
+	if opts.Producer == nil {
+		return nil, errors.New("push consumer: producer for DLQ is required")
 	}
 	if opts.Retry < 0 || opts.Timeout <= 0 || opts.DedupTTL <= 0 {
 		return nil, errors.New("push consumer: retry/timeout/dedupTTL invalid")
@@ -114,7 +127,11 @@ func (c *ConsumerLoop) Handle(ctx context.Context, msg Message) error {
 }
 
 func (c *ConsumerLoop) attempt(ctx context.Context, msg Message) error {
-	return safe.Capture(c.opts.Logger, "push consumer event", func() error { return c.attemptInner(ctx, msg) })
+	err := safe.Capture(c.opts.Logger, "push consumer event", func() error { return c.attemptInner(ctx, msg) })
+	if err != nil {
+		observability.Default().Inc("fim_kafka_consume_failures_total", map[string]string{"topic": msg.Topic})
+	}
+	return err
 }
 
 func (c *ConsumerLoop) attemptInner(ctx context.Context, msg Message) error {
@@ -143,16 +160,9 @@ func (c *ConsumerLoop) attemptInner(ctx context.Context, msg Message) error {
 	if err != nil {
 		return err
 	}
-	for _, act := range actions {
-		if act.KickReason != "" {
-			if err := c.opts.Router.Kick(actx, act.UserID, act.DeviceID, act.KickReason); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := c.opts.Router.Deliver(actx, act.UserID, act.DeviceID, act.Frame); err != nil {
-			return err
-		}
+	err = c.deliverGrouped(actx, env.EventID, actions)
+	if err != nil {
+		return err
 	}
 	if c.opts.Redis != nil {
 		if err := redisx.MarkConsumed(actx, c.opts.Redis, env.EventID, c.opts.DedupTTL); err != nil {
@@ -160,6 +170,143 @@ func (c *ConsumerLoop) attemptInner(ctx context.Context, msg Message) error {
 		}
 	}
 	return nil
+}
+
+// GroupActionsByUser merges actions that target the same user while preserving
+// first-seen user order and per-user action order. It is the fan-out unit of
+// deliverGrouped: one worker job per recipient user.
+func GroupActionsByUser(actions []Action) ([]int64, map[int64][]Action) {
+	order := make([]int64, 0, len(actions))
+	byUser := make(map[int64][]Action, len(actions))
+	for _, act := range actions {
+		if _, ok := byUser[act.UserID]; !ok {
+			order = append(order, act.UserID)
+		}
+		byUser[act.UserID] = append(byUser[act.UserID], act)
+	}
+	return order, byUser
+}
+
+func progressKey(eventID string, uid int64) string {
+	return "im:push:progress:" + eventID + ":" + strconv.FormatInt(uid, 10)
+}
+
+// progressDone reports whether uid already completed for eventID.
+func (c *ConsumerLoop) progressDone(ctx context.Context, eventID string, uid int64) bool {
+	if c.opts.Redis == nil || eventID == "" {
+		return false
+	}
+	done, err := redisx.IsConsumed(ctx, c.opts.Redis, progressKey(eventID, uid))
+	return err == nil && done
+}
+
+// markProgress records best-effort per-user completion.
+func (c *ConsumerLoop) markProgress(ctx context.Context, eventID string, uid int64) {
+	if c.opts.Redis == nil || eventID == "" {
+		return
+	}
+	_ = redisx.MarkConsumed(ctx, c.opts.Redis, progressKey(eventID, uid), c.opts.DedupTTL)
+}
+
+// deliverUser runs one user's actions sequentially in order.
+func (c *ConsumerLoop) deliverUser(ctx context.Context, uid int64, acts []Action) error {
+	return safe.Capture(c.opts.Logger, "push deliver user", func() error {
+		for _, act := range acts {
+			if act.KickReason != "" {
+				if err := c.opts.Router.Kick(ctx, uid, act.DeviceID, act.KickReason); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := c.opts.Router.Deliver(ctx, uid, act.DeviceID, act.Frame); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (c *ConsumerLoop) deliverWorkers(runCtx context.Context, eventID string, jobs <-chan int64,
+	byUser map[int64][]Action, workers int, recordErr func(error)) {
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for uid := range jobs {
+				if runCtx.Err() != nil {
+					return
+				}
+				if c.progressDone(runCtx, eventID, uid) {
+					continue
+				}
+				if err := c.deliverUser(runCtx, uid, byUser[uid]); err != nil {
+					recordErr(err)
+					return
+				}
+				c.markProgress(runCtx, eventID, uid)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func (c *ConsumerLoop) workerCount(jobs int) int {
+	limit := c.opts.DeliverConcurrency
+	if limit <= 0 {
+		limit = defaultDeliverConcurrency
+	}
+	if limit > jobs {
+		limit = jobs
+	}
+	return limit
+}
+
+// deliverGrouped merges actions per recipient user, delivers users with
+// bounded concurrency (order within one user is preserved), and records
+// per-user progress in Redis so a retried event only redelivers users that
+// have not completed yet. Redis progress is best-effort; delivery errors are
+// authoritative and keep the event uncommitted for retry.
+func (c *ConsumerLoop) deliverGrouped(ctx context.Context, eventID string, actions []Action) error {
+	if len(actions) == 0 {
+		return nil
+	}
+	order, byUser := GroupActionsByUser(actions)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var (
+		mu       sync.Mutex
+		firstErr error
+	)
+	recordErr := func(err error) {
+		mu.Lock()
+		if firstErr == nil {
+			firstErr = err
+		}
+		mu.Unlock()
+		cancel()
+	}
+	jobs := make(chan int64)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		c.deliverWorkers(runCtx, eventID, jobs, byUser, c.workerCount(len(order)), recordErr)
+	}()
+	for _, uid := range order {
+		select {
+		case jobs <- uid:
+		case <-runCtx.Done():
+			goto drain
+		}
+	}
+drain:
+	close(jobs)
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	return ctx.Err()
 }
 
 func (c *ConsumerLoop) publishDLQ(ctx context.Context, msg Message) error {
@@ -172,5 +319,6 @@ func (c *ConsumerLoop) publishDLQ(ctx context.Context, msg Message) error {
 		c.opts.Logger.Error("push DLQ publish failed", slog.Any("error", err))
 		return err
 	}
+	observability.Default().Inc("fim_dlq_events_total", map[string]string{"topic": msg.Topic})
 	return nil
 }

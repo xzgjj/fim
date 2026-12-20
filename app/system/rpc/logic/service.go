@@ -60,6 +60,8 @@ type Options struct {
 	Now        func() time.Time
 	Logger     *slog.Logger
 	BcryptCost int
+	// MaxRangeDays bounds StatsDaily query spans (config stat.maxRangeDays).
+	MaxRangeDays int
 }
 
 // Service implements systempb.SystemServer and stat event consumption.

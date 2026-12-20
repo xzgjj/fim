@@ -19,6 +19,8 @@ const (
 	MethodBlockUser           = "/fim.user.User/BlockUser"
 	MethodUnblockUser         = "/fim.user.User/UnblockUser"
 	MethodIsBlocked           = "/fim.user.User/IsBlocked"
+	MethodIsBlockedBatch      = "/fim.user.User/IsBlockedBatch"
+	MethodIsFriend            = "/fim.user.User/IsFriend"
 	MethodAdminSetUserStatus  = "/fim.user.User/AdminSetUserStatus"
 	MethodAdminListUsers      = "/fim.user.User/AdminListUsers"
 )
@@ -286,6 +288,21 @@ type UnblockUserResp struct {
 // RespBase implements rpcx.Envelope.
 func (r *UnblockUserResp) RespBase() *rpcx.Base { return &r.Base }
 
+// IsFriendReq checks whether one user is an accepted friend of another.
+type IsFriendReq struct {
+	UserID   int64 `json:"userId"`
+	FriendID int64 `json:"friendId"`
+}
+
+// IsFriendResp reports the friend relation.
+type IsFriendResp struct {
+	rpcx.Base
+	IsFriend bool `json:"isFriend"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *IsFriendResp) RespBase() *rpcx.Base { return &r.Base }
+
 // IsBlockedReq checks whether a block exists in either direction.
 type IsBlockedReq struct {
 	UserID  int64 `json:"userId"`
@@ -300,6 +317,21 @@ type IsBlockedResp struct {
 
 // RespBase implements rpcx.Envelope.
 func (r *IsBlockedResp) RespBase() *rpcx.Base { return &r.Base }
+
+// IsBlockedBatchReq checks block relations against many targets in one call.
+type IsBlockedBatchReq struct {
+	UserID   int64   `json:"userId"`
+	OtherIDs []int64 `json:"otherIds"`
+}
+
+// IsBlockedBatchResp lists targets with a block in either direction.
+type IsBlockedBatchResp struct {
+	rpcx.Base
+	BlockedIDs []int64 `json:"blockedIds"`
+}
+
+// RespBase implements rpcx.Envelope.
+func (r *IsBlockedBatchResp) RespBase() *rpcx.Base { return &r.Base }
 
 // AdminSetUserStatusReq updates user.status (admin ban/unban).
 type AdminSetUserStatusReq struct {

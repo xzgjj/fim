@@ -104,18 +104,12 @@ type Action struct {
 	KickReason string // non-empty means send kick then close
 }
 
-// FriendResolver lists friend ids for presence fan-out / presence query.
-type FriendResolver interface {
-	ListFriendIDs(ctx context.Context, userID int64) ([]int64, error)
-}
-
 // GroupMemberLister resolves member ids of a large group when the event
 // payload omits memberIds (spec3-2 R-06).
 type GroupMemberLister func(ctx context.Context, groupID, conversationID int64) ([]int64, error)
 
 // Translator turns Kafka envelopes into delivery actions.
 type Translator struct {
-	Friends      FriendResolver
 	GroupMembers GroupMemberLister
 }
 
@@ -244,6 +238,9 @@ func (t *Translator) translateRead(ctx context.Context, ev *Envelope) ([]Action,
 	if err != nil {
 		return nil, err
 	}
+	if len(recipients) == 0 {
+		return nil, errors.New("push: conv.read resolved no recipients")
+	}
 	frame := mustFrame(wsproto.CmdMsgRead, map[string]any{
 		"conversationId": p.ConversationID, "userId": p.UserID, "readSeq": p.ReadSeq,
 	})
@@ -276,6 +273,9 @@ func (t *Translator) translatePin(ev *Envelope) ([]Action, error) {
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return nil, err
 	}
+	if p.ConversationID <= 0 || p.UserID <= 0 {
+		return nil, errors.New("push: conv.pin missing conversationId or userId")
+	}
 	frame := mustFrame(wsproto.CmdConvUpdate, map[string]any{
 		"conversation": map[string]any{"id": p.ConversationID, "pinned": p.Pinned, "pinnedAt": p.PinnedAt},
 	})
@@ -286,6 +286,9 @@ func (t *Translator) translateDeleted(ev *Envelope) ([]Action, error) {
 	var p DeletedPayload
 	if err := json.Unmarshal(ev.Payload, &p); err != nil {
 		return nil, err
+	}
+	if p.ConversationID <= 0 || p.UserID <= 0 {
+		return nil, errors.New("push: conv.deleted missing conversationId or userId")
 	}
 	frame := mustFrame(wsproto.CmdConvUpdate, map[string]any{
 		"conversation": map[string]any{"id": p.ConversationID, "status": 1},

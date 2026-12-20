@@ -1,0 +1,16 @@
+{
+  "title": "FIM 依赖与连接健康（审查2 初始看板）",
+  "uid": "fim-dependency-health",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["fim", "deps"],
+  "templating": {"list": [{"name": "datasource", "type": "datasource", "query": "prometheus", "label": "Prometheus"}]},
+  "panels": [
+    {"id": 1, "title": "WS 在线连接数", "type": "timeseries", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}, "targets": [{"refId": "A", "expr": "sum(fim_ws_connections)"}]},
+    {"id": 2, "title": "WS 握手结果速率", "type": "timeseries", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}, "targets": [{"refId": "A", "expr": "sum(rate(fim_ws_handshake_total[5m])) by (result)"}]},
+    {"id": 3, "title": "抓取目标存活", "type": "timeseries", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8}, "targets": [{"refId": "A", "expr": "up{job=~\"fim-.*-metrics\"}"}]},
+    {"id": 4, "title": "RPC 非 OK 比例", "type": "timeseries", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8}, "targets": [{"refId": "A", "expr": "sum(rate(fim_rpc_requests_total{code!=\"OK\"}[5m])) by (service, code)"}]},
+    {"id": 5, "title": "限流触发", "type": "timeseries", "datasource": {"type": "prometheus", "uid": "${datasource}"}, "gridPos": {"h": 8, "w": 24, "x": 0, "y": 16}, "targets": [{"refId": "A", "expr": "sum(rate(fim_ratelimit_triggered_total[5m])) by (scope)"}]}
+  ]
+}

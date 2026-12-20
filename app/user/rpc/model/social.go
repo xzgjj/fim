@@ -103,6 +103,7 @@ type SocialStore interface {
 	ListFriendIDs(ctx context.Context, uid uint64) ([]int64, error)
 	DeleteFriendPair(ctx context.Context, a, b uint64) error
 	HasBlockEither(ctx context.Context, a, b uint64) (bool, error)
+	BlockedTargets(ctx context.Context, a uint64, targets []uint64) ([]uint64, error)
 	CreateBlock(ctx context.Context, uid, target uint64, now time.Time) (bool, error)
 	DeleteBlock(ctx context.Context, uid, target uint64) (bool, error)
 	ListRequests(ctx context.Context, uid uint64, incoming bool, status *int8, offset, limit int) ([]RequestView, error)
@@ -270,6 +271,24 @@ func (s *GormSocialStore) HasBlockEither(ctx context.Context, a, b uint64) (bool
 		"(user_id = ? AND blocked_user_id = ?) OR (user_id = ? AND blocked_user_id = ?)", a, b, b, a,
 	).Count(&n).Error
 	return n > 0, translate(err)
+}
+
+// BlockedTargets returns the subset of targets with a block in either direction
+// against a in one query. Empty input returns nil without touching the DB.
+func (s *GormSocialStore) BlockedTargets(ctx context.Context, a uint64, targets []uint64) ([]uint64, error) {
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	var rows []uint64
+	err := s.db.WithContext(ctx).Model(&UserBlock{}).
+		Where("(user_id = ? AND blocked_user_id IN ?) OR (blocked_user_id = ? AND user_id IN ?)",
+			a, targets, a, targets).
+		Pluck("CASE WHEN user_id = ? THEN blocked_user_id ELSE user_id END", &rows).
+		Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	return rows, nil
 }
 
 // CreateBlock inserts a block row; returns true when a new row was written.

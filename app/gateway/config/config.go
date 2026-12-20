@@ -40,6 +40,9 @@ type Config struct {
 	File            FileConfig
 	Voice           VoiceConfig
 	Call            CallConfig
+	// MetricsListenOn enables the dedicated loopback Prometheus /metrics
+	// listener (empty disables it; the main public port never exposes it).
+	MetricsListenOn string `json:",optional"` //nolint:staticcheck // go-zero conf optional tag
 }
 
 // AdminConfig holds the shared internal admin token (spec5-2).
@@ -47,12 +50,15 @@ type AdminConfig struct {
 	Token string
 }
 
-// FileConfig holds gateway-side upload limits (spec4-1 1.6).
+// FileConfig holds gateway-side upload limits and download proxy policy.
 type FileConfig struct {
-	MaxSize       int64
-	VideoMaxSize  int64
-	ChunkSize     int
-	UploadTimeout time.Duration
+	MaxSize              int64
+	VideoMaxSize         int64
+	ChunkSize            int
+	UploadTimeout        time.Duration
+	DownloadTimeout      time.Duration
+	DownloadMaxRedirects int
+	DownloadAllowedHosts []string
 }
 
 // VoiceConfig holds voice message limits (spec4-2 1.3).
@@ -135,6 +141,7 @@ type RateLimitConfig struct {
 	LoginAccount ratelimit.Rule
 	RegisterIP   ratelimit.Rule
 	RefreshIP    ratelimit.Rule
+	APIAnon      ratelimit.Rule
 	APIUser      ratelimit.Rule
 	WSHandshake  ratelimit.Rule
 	UploadUser   ratelimit.Rule
@@ -193,6 +200,7 @@ func (c *Config) Rules() map[string]ratelimit.Rule {
 		"login:account": c.RateLimit.LoginAccount,
 		"register:ip":   c.RateLimit.RegisterIP,
 		"refresh:ip":    c.RateLimit.RefreshIP,
+		"api:anon":      c.RateLimit.APIAnon,
 		"api:user":      c.RateLimit.APIUser,
 		"ws-handshake":  c.RateLimit.WSHandshake,
 		"upload:user":   c.RateLimit.UploadUser,
@@ -236,6 +244,9 @@ func (c *Config) checkTransport() []string {
 	if c.HTTP.MaxBodyBytes <= 0 {
 		problems = append(problems, "http.max_body_bytes must be positive")
 	}
+	if c.HTTP.ReadTimeout <= 0 || c.HTTP.WriteTimeout <= 0 || c.HTTP.IdleTimeout <= 0 {
+		problems = append(problems, "http.read_timeout/write_timeout/idle_timeout must be positive")
+	}
 	return problems
 }
 
@@ -243,6 +254,9 @@ func (c *Config) checkWS() []string {
 	problems := make([]string, 0, 4)
 	if c.WS.HeartbeatInterval <= 0 || c.WS.PongTimeout <= 0 || c.WS.ConnTTL <= c.WS.HeartbeatInterval {
 		problems = append(problems, "ws heartbeat/pong/connTTL constraints violated (connTTL > heartbeatInterval)")
+	}
+	if c.WS.PongTimeout <= c.WS.HeartbeatInterval {
+		problems = append(problems, "ws pongTimeout must exceed heartbeatInterval")
 	}
 	if c.WS.PongTimeout > c.WS.ConnTTL {
 		problems = append(problems, "ws pongTimeout must not exceed connTTL")
@@ -314,6 +328,9 @@ func (c *Config) checkMediaCall() []string {
 	if !c.RateLimit.UploadUser.Valid() {
 		problems = append(problems, "rateLimit.uploadUser must be a valid rule")
 	}
+	if !c.RateLimit.APIAnon.Valid() {
+		problems = append(problems, "rateLimit.apiAnon must be a valid rule")
+	}
 	return problems
 }
 
@@ -321,6 +338,15 @@ func (c *Config) checkFileConfig() []string {
 	var problems []string
 	if c.File.MaxSize <= 0 || c.File.ChunkSize <= 0 || c.File.UploadTimeout <= 0 {
 		problems = append(problems, "file maxSize/chunkSize/uploadTimeout must be positive")
+	}
+	if c.File.DownloadTimeout <= 0 {
+		problems = append(problems, "file.downloadTimeout must be positive")
+	}
+	if c.File.DownloadMaxRedirects <= 0 || c.File.DownloadMaxRedirects > 10 {
+		problems = append(problems, "file.downloadMaxRedirects must be in 1..10")
+	}
+	if len(c.File.DownloadAllowedHosts) == 0 {
+		problems = append(problems, "file.downloadAllowedHosts must not be empty")
 	}
 	if int64(c.File.ChunkSize) > c.File.MaxSize {
 		problems = append(problems, "file chunkSize must not exceed maxSize")

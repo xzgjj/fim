@@ -129,6 +129,11 @@ func defaultGroupName(ownerNickname string, total int) string {
 }
 
 func (s *Service) normalizeInvitees(ids []int64, owner int64) ([]int64, error) {
+	// Reject oversized invite arrays before dedup/allocation (BIZ-015): a
+	// request can never legitimately exceed the group's member cap.
+	if len(ids) > s.CurrentMaxMember() {
+		return nil, errno.New(errno.InvalidParam, "成员列表过长")
+	}
 	seen := map[int64]bool{owner: true}
 	out := make([]int64, 0, len(ids))
 	for _, id := range ids {
@@ -194,12 +199,15 @@ func (s *Service) checkNotBlocked(ctx context.Context, operator int64, targets [
 	if s.o.Users == nil {
 		return nil
 	}
+	if len(targets) == 0 {
+		return nil
+	}
+	blocked, err := s.o.Users.IsBlockedBatch(ctx, operator, targets)
+	if err != nil {
+		return s.logErr("IsBlockedBatch", err)
+	}
 	for _, uid := range targets {
-		blocked, err := s.o.Users.IsBlocked(ctx, operator, uid)
-		if err != nil {
-			return s.logErr("IsBlocked", err)
-		}
-		if blocked {
+		if blocked[uid] {
 			return errno.New(errno.BlockedRelation, "")
 		}
 	}
@@ -286,10 +294,7 @@ func (s *Service) SearchGroups(ctx context.Context, req *groupb.SearchGroupsReq)
 	if err != nil {
 		return nil, s.logErr("SearchGroups", err)
 	}
-	items := make([]*groupb.GroupDTO, 0, len(rows))
-	for i := range rows {
-		items = append(items, s.viewerDTO(ctx, s.o.Store, &rows[i], req.ViewerID))
-	}
+	items := s.viewerDTOList(ctx, rows, req.ViewerID)
 	return &groupb.SearchGroupsResp{Items: items}, nil
 }
 
@@ -314,10 +319,7 @@ func (s *Service) ListMyGroups(ctx context.Context, req *groupb.ListMyGroupsReq)
 	if hasMore {
 		rows = rows[:size]
 	}
-	items := make([]*groupb.GroupDTO, 0, len(rows))
-	for i := range rows {
-		items = append(items, s.viewerDTO(ctx, s.o.Store, &rows[i], req.UserID))
-	}
+	items := s.viewerDTOList(ctx, rows, req.UserID)
 	return &groupb.ListMyGroupsResp{Items: items, HasMore: hasMore}, nil
 }
 

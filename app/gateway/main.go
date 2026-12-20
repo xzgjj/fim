@@ -3,16 +3,19 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/zeromicro/go-zero/core/logx"
-	"github.com/zeromicro/go-zero/core/proc"
-	"github.com/zeromicro/go-zero/core/service"
-	"github.com/zeromicro/go-zero/rest"
 	"google.golang.org/grpc"
 
 	authclient "fim/app/auth/rpc/client"
@@ -34,6 +37,7 @@ import (
 	pkgkafka "fim/pkg/kafka"
 	"fim/pkg/lifecycle"
 	"fim/pkg/logging"
+	"fim/pkg/observability"
 	"fim/pkg/ratelimit"
 	"fim/pkg/rpcboot"
 )
@@ -63,51 +67,53 @@ func main() {
 	}
 	defer cleanup()
 
-	goZeroConf := rest.RestConf{
-		ServiceConf: service.ServiceConf{
-			Name: cfg.Name,
-			Log:  logx.LogConf{Mode: "console", Level: "error"},
-		},
-		Host:    cfg.Host,
-		Port:    cfg.Port,
-		Timeout: cfg.Timeout,
-		Middlewares: rest.MiddlewaresConf{
-			Trace: false, Log: false, Prometheus: false, MaxConns: false,
-			Breaker: false, Shedding: false, Timeout: false, Recover: false,
-			Metrics: false, MaxBytes: false, Gunzip: false,
-		},
+	// 标准库 http.Server 直接承载统一路由，使 http.read_timeout /
+	// write_timeout / idle_timeout 真正落到连接生命周期（审查 GWHTTP-001）。
+	stopMetrics := observability.StartMetricsServer(context.Background(), cfg.MetricsListenOn, logger)
+	defer stopMetrics()
+	httpSrv := &http.Server{
+		Addr:              net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)),
+		Handler:           app.Handler(),
+		ReadTimeout:       cfg.HTTP.ReadTimeout,
+		ReadHeaderTimeout: cfg.HTTP.ReadTimeout,
+		WriteTimeout:      cfg.HTTP.WriteTimeout,
+		IdleTimeout:       cfg.HTTP.IdleTimeout,
 	}
-	httpSrv := rest.MustNewServer(goZeroConf)
-	defer httpSrv.Stop()
-	httpSrv.AddRoutes(app.GoZeroRoutes())
-	proc.AddWrapUpListener(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*cfg.WS.ShutdownGrace)
-		defer cancel()
-		wsHub.Shutdown(ctx)
-	})
-	logger.Info("gateway listening", slog.String("addr", cfg.Host), slog.Int("port", cfg.Port))
-	httpSrv.Start()
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("gateway listening", slog.String("addr", cfg.Host), slog.Int("port", cfg.Port))
+		errCh <- httpSrv.ListenAndServe()
+	}()
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	select {
+	case err := <-errCh:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("gateway server failed", slog.Any("error", err))
+			cleanup()
+			stopMetrics()
+			_ = logCloser.Close()
+			os.Exit(1)
+		}
+		return
+	case <-sigCtx.Done():
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*cfg.WS.ShutdownGrace)
+	defer cancel()
+	wsHub.Shutdown(shutdownCtx)
+	_ = httpSrv.Shutdown(shutdownCtx)
 }
-
-type friendAdapter struct{ users *userclient.Client }
 
 // friendCheckerAdapter implements call.FriendChecker: friends and no block in
 // either direction.
 type friendCheckerAdapter struct{ users *userclient.Client }
 
 func (a friendCheckerAdapter) CanCall(ctx context.Context, callerID, calleeID int64) (bool, error) {
-	resp, err := a.users.ListFriendIDs(ctx, &userpb.ListFriendIDsReq{UserID: callerID})
+	friend, err := a.users.IsFriend(ctx, &userpb.IsFriendReq{UserID: callerID, FriendID: calleeID})
 	if err != nil {
 		return false, err
 	}
-	found := false
-	for _, id := range resp.UserIDs {
-		if id == calleeID {
-			found = true
-			break
-		}
-	}
-	if !found {
+	if !friend.IsFriend {
 		return false, nil
 	}
 	blocked, err := a.users.IsBlocked(ctx, &userpb.IsBlockedReq{UserID: callerID, OtherID: calleeID})
@@ -115,14 +121,6 @@ func (a friendCheckerAdapter) CanCall(ctx context.Context, callerID, calleeID in
 		return false, err
 	}
 	return !blocked.Blocked, nil
-}
-
-func (a friendAdapter) ListFriendIDs(ctx context.Context, userID int64) ([]int64, error) {
-	resp, err := a.users.ListFriendIDs(ctx, &userpb.ListFriendIDsReq{UserID: userID})
-	if err != nil {
-		return nil, err
-	}
-	return resp.UserIDs, nil
 }
 
 // groupMembersAdapter pages conversation member ids for large-group events.
@@ -149,11 +147,13 @@ func (a groupMembersAdapter) list(ctx context.Context, _, conversationID int64) 
 
 type presenceAdapter struct {
 	presence *push.Presence
-	friends  push.FriendResolver
 }
 
 func (a presenceAdapter) QueryPresence(ctx context.Context, callerID, targetID int64) (server.PresenceState, error) {
-	st, err := a.presence.Query(ctx, callerID, targetID, a.friends)
+	if callerID != targetID {
+		return server.PresenceState{UserID: targetID, Hidden: true}, nil
+	}
+	st, err := a.presence.Query(ctx, targetID)
 	if err != nil {
 		return server.PresenceState{}, err
 	}
@@ -268,7 +268,6 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	kProducer := clients.producer
 
 	producer := pushProducerAdapter{p: kProducer}
-	friends := friendAdapter{users: userCli}
 	presence, err := push.NewPresence(push.PresenceOptions{
 		Redis: rdb, Producer: producer, SelfID: cfg.WS.InstanceID,
 		Debounce: cfg.Presence.Debounce, TTL: cfg.Presence.TTL,
@@ -309,7 +308,6 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	loop, err := push.NewConsumerLoop(push.ConsumerOptions{
 		Broker: pushConsumerAdapter{c: kConsumer}, Producer: producer,
 		Translator: &push.Translator{
-			Friends:      friends,
 			GroupMembers: groupMembersAdapter{conv: convCli}.list,
 		},
 		Router: router,
@@ -323,7 +321,7 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	opts := server.Options{
 		Config: cfg, Redis: rdb, Auth: authCli, Users: userCli,
 		Conv: convCli, Group: groupCli, File: fileCli, Call: callSvc,
-		Presence:  presenceAdapter{presence: presence, friends: friends},
+		Presence:  presenceAdapter{presence: presence},
 		PublicKey: pub, Logger: logger, Limiter: limiter, WSHandler: wsHub,
 		LogPub: pushProducerAdapter{p: kProducer},
 		Online: func(ctx context.Context) int64 { return int64(wsHub.ConnCount()) + peers.OnlineCount(ctx) },

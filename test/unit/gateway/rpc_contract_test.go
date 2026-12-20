@@ -58,6 +58,10 @@ func (s *contractAuthServer) BanAccount(context.Context, *authpb.BanAccountReq) 
 
 type contractUserServer struct{ err error }
 
+func (s *contractUserServer) IsBlockedBatch(context.Context, *userpb.IsBlockedBatchReq) (*userpb.IsBlockedBatchResp, error) {
+	return &userpb.IsBlockedBatchResp{}, s.err
+}
+
 func (s *contractUserServer) CreateUser(context.Context, *userpb.CreateUserReq) (*userpb.CreateUserResp, error) {
 	return &userpb.CreateUserResp{}, s.err
 }
@@ -103,6 +107,9 @@ func (s *contractUserServer) UnblockUser(context.Context, *userpb.UnblockUserReq
 func (s *contractUserServer) IsBlocked(context.Context, *userpb.IsBlockedReq) (*userpb.IsBlockedResp, error) {
 	return &userpb.IsBlockedResp{}, s.err
 }
+func (s *contractUserServer) IsFriend(context.Context, *userpb.IsFriendReq) (*userpb.IsFriendResp, error) {
+	return &userpb.IsFriendResp{IsFriend: true}, s.err
+}
 func (s *contractUserServer) AdminSetUserStatus(context.Context, *userpb.AdminSetUserStatusReq) (*userpb.AdminSetUserStatusResp, error) {
 	return &userpb.AdminSetUserStatusResp{}, s.err
 }
@@ -121,14 +128,14 @@ func TestRPCDescriptorRegistrationAndEnvelopes(t *testing.T) {
 	}
 	ureg := &contractRegistrar{}
 	userpb.RegisterUserServer(ureg, &contractUserServer{})
-	if ureg.desc == nil || ureg.desc.ServiceName != "fim.user.User" || len(ureg.desc.Methods) != 18 {
+	if ureg.desc == nil || ureg.desc.ServiceName != "fim.user.User" || len(ureg.desc.Methods) != 20 {
 		t.Fatalf("unexpected user desc: %+v", ureg.desc)
 	}
 	envs := []rpcx.Envelope{
 		&authpb.RegisterResp{}, &authpb.LoginResp{}, &authpb.RefreshResp{}, &authpb.LogoutResp{},
 		&authpb.ListSessionsResp{}, &authpb.KickSessionResp{}, &authpb.CreateWsTicketResp{},
 		&authpb.CheckTokenResp{}, &authpb.BanAccountResp{},
-		&userpb.CreateUserResp{}, &userpb.GetUserResp{}, &userpb.UpdateUserResp{},
+		&userpb.CreateUserResp{}, &userpb.GetUserResp{}, &userpb.UpdateUserResp{}, &userpb.IsFriendResp{},
 	}
 	for _, env := range envs {
 		if env.RespBase() == nil {

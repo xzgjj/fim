@@ -244,6 +244,19 @@ func (m *memSocial) HasBlockEither(_ context.Context, a, b uint64) (bool, error)
 	return m.blocks[[2]uint64{a, b}] || m.blocks[[2]uint64{b, a}], nil
 }
 
+func (m *memSocial) BlockedTargets(_ context.Context, a uint64, targets []uint64) ([]uint64, error) {
+	if m.failOp == "BlockedTargets" {
+		return nil, m.failErr
+	}
+	out := make([]uint64, 0, len(targets))
+	for _, t := range targets {
+		if m.blocks[[2]uint64{a, t}] || m.blocks[[2]uint64{t, a}] {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
 func (m *memSocial) CreateBlock(_ context.Context, uid, target uint64, _ time.Time) (bool, error) {
 	if m.failOp == "CreateBlock" {
 		return false, m.failErr
@@ -509,6 +522,20 @@ func TestListFriendsRequestsAndMasking(t *testing.T) {
 	uWantCode(t, err, errno.UserNotFound, "missing user friend ids")
 	_, err = h.svc.ListFriends(t.Context(), &userpb.ListFriendsReq{})
 	uWantCode(t, err, errno.InvalidParam, "invalid friends list")
+	fr, err := h.svc.IsFriend(t.Context(), &userpb.IsFriendReq{UserID: 1, FriendID: 2})
+	uFine(t, err, "is friend")
+	uAssert(t, fr.IsFriend, "expected friend 1->2")
+	nf, err := h.svc.IsFriend(t.Context(), &userpb.IsFriendReq{UserID: 1, FriendID: 99})
+	uFine(t, err, "is friend false")
+	uAssert(t, !nf.IsFriend, "unexpected friend 1->99")
+	for _, bad := range []*userpb.IsFriendReq{nil, {UserID: 0, FriendID: 2}, {UserID: 1, FriendID: 0}} {
+		_, err = h.svc.IsFriend(t.Context(), bad)
+		uWantCode(t, err, errno.InvalidParam, "invalid is friend")
+	}
+	h.social.failOp, h.social.failErr = "IsFriend", errors.New("boom")
+	_, err = h.svc.IsFriend(t.Context(), &userpb.IsFriendReq{UserID: 1, FriendID: 2})
+	uWantCode(t, err, errno.InternalError, "is friend error")
+	h.social.failOp = ""
 	_, err = h.svc.ApplyFriend(t.Context(), &userpb.ApplyFriendReq{FromUserID: 2, ToUserID: 3})
 	uFine(t, err, "apply 2->3")
 	reqs, err := h.svc.ListFriendRequests(t.Context(), &userpb.ListFriendRequestsReq{UserID: 3, Type: "received"})
@@ -551,6 +578,14 @@ func TestDeleteBlockSearchAndAdmin(t *testing.T) {
 	uAssert(t, blocked.Blocked, "reverse IsBlocked=%+v", blocked)
 	_, err = h.svc.IsBlocked(t.Context(), &userpb.IsBlockedReq{UserID: 2})
 	uWantCode(t, err, errno.InvalidParam, "invalid IsBlocked")
+	bb, err := h.svc.IsBlockedBatch(t.Context(), &userpb.IsBlockedBatchReq{UserID: 2, OtherIDs: []int64{1, 99, 1}})
+	uFine(t, err, "IsBlockedBatch")
+	uAssert(t, len(bb.BlockedIDs) == 1 && bb.BlockedIDs[0] == 1, "batch blocked=%v", bb.BlockedIDs)
+	bbEmpty, err := h.svc.IsBlockedBatch(t.Context(), &userpb.IsBlockedBatchReq{UserID: 2})
+	uFine(t, err, "empty IsBlockedBatch")
+	uAssert(t, len(bbEmpty.BlockedIDs) == 0, "empty batch=%v", bbEmpty.BlockedIDs)
+	_, err = h.svc.IsBlockedBatch(t.Context(), &userpb.IsBlockedBatchReq{UserID: 2, OtherIDs: []int64{0}})
+	uWantCode(t, err, errno.InvalidParam, "invalid batch target")
 	_, err = h.svc.UnblockUser(t.Context(), &userpb.UnblockUserReq{UserID: 1, TargetID: 2})
 	uFine(t, err, "unblock")
 	_, err = h.svc.UnblockUser(t.Context(), &userpb.UnblockUserReq{UserID: 1, TargetID: 2})

@@ -8,6 +8,18 @@ FULL_EXTRA_UNITS=(fim-kafka fim-minio fim-coturn)
 
 log() { printf '[fim] %s\n' "$*"; }
 
+# sync_configs copies the tracked service configs into /etc/fim so start.sh
+# never boots stale deployed configs after a repo config change (e.g. a new
+# required section such as SystemRPC).
+sync_configs() {
+  local etc_dir="${FIM_ETC_DIR:-/etc/fim}"
+  mkdir -p "${etc_dir}"
+  local name
+  for name in gateway auth user conversation group file log system; do
+    install -m 0644 "${REPO_ROOT}/configs/${name}.yaml" "${etc_dir}/${name}.yaml"
+  done
+}
+
 # start_order outputs units in dependency order (middleware first).
 start_order() {
   local group="$1"

@@ -42,6 +42,8 @@ type LogOptions struct {
 	QueryMaxRangeDays int
 	QueryMaxLimit     int
 	CleanupInterval   time.Duration
+	MaxBufferRows     int
+	MaxBufferBytes    int
 }
 
 // Load reads the YAML config from path.
@@ -73,6 +75,8 @@ func (c *Config) Check() error {
 		{c.LogSvc.FlushInterval <= 0 || c.LogSvc.CleanupInterval <= 0, "log.flushInterval and cleanupInterval must be positive"},
 		{c.LogSvc.RetentionDays <= 0 || c.LogSvc.DetailMaxBytes <= 0, "log.retentionDays and detailMaxBytes must be positive"},
 		{c.LogSvc.QueryMaxRangeDays <= 0 || c.LogSvc.QueryMaxLimit <= 0, "log.queryMaxRangeDays and queryMaxLimit must be positive"},
+		{c.LogSvc.MaxBufferRows < 0 || c.LogSvc.MaxBufferRows > 100000, "log.maxBufferRows must be in 0..100000 (0 uses 10*batchSize)"},
+		{c.LogSvc.MaxBufferBytes < 0, "log.maxBufferBytes must not be negative (0 uses derived bound)"},
 		{strings.TrimSpace(c.Admin.Token) == "", "admin token is required (FIM_ADMIN_TOKEN)"},
 	}
 	var problems []string

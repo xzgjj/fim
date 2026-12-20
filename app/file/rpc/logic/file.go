@@ -94,9 +94,12 @@ func (s *Service) GetFileMeta(ctx context.Context, req *pb.GetFileMetaReq) (*pb.
 	return &pb.GetFileMetaResp{Meta: metaOf(row)}, nil
 }
 
+// maxGetFilesBatch bounds batch metadata queries (AUX-003).
+const maxGetFilesBatch = 100
+
 // GetFiles batch-loads metadata in request order (duplicates removed).
 func (s *Service) GetFiles(ctx context.Context, req *pb.GetFilesReq) (*pb.GetFilesResp, error) {
-	if req == nil {
+	if req == nil || len(req.FileIDs) > maxGetFilesBatch {
 		return nil, errno.New(errno.InvalidParam, "文件参数无效")
 	}
 	ids := make([]uint64, 0, len(req.FileIDs))

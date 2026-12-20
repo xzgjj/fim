@@ -59,7 +59,7 @@ func TestPresenceValidationStopAndErrorPaths(t *testing.T) {
 	p2.OnActivity(9) // touch fails
 	p2.OnOpen(9, "d9")
 	time.Sleep(30 * time.Millisecond)
-	if _, err := p2.Query(ctx, 9, 9, nil); err == nil {
+	if _, err := p2.Query(ctx, 9); err == nil {
 		t.Fatal("query with redis down should fail")
 	}
 }
@@ -67,20 +67,15 @@ func TestPresenceValidationStopAndErrorPaths(t *testing.T) {
 func TestPresenceQueryFriendsAndOfflinePlaceholders(t *testing.T) {
 	p, _, rdb := newPresenceForTest(t, 20*time.Millisecond)
 	ctx := context.Background()
-	// Non-friend with nil resolver -> placeholder.
-	st, err := p.Query(ctx, 1, 2, nil)
-	mustNoErr(t, err, "query nil friends")
-	mustTrue(t, !st.Online && st.UserID == 2, "nil friend query=%+v", st)
-	// Friend resolver error propagates.
-	if _, err := p.Query(ctx, 1, 2, fakeFriendResolver{err: errors.New("friend rpc down")}); err == nil {
-		t.Fatal("friend resolver error should propagate")
-	}
-	// Friend but presence missing -> offline placeholder.
-	st, err = p.Query(ctx, 3, 2, fakeFriendResolver{ids: map[int64][]int64{3: {2}}})
+	// Presence missing -> offline placeholder (no friend resolver involved).
+	st, err := p.Query(ctx, 2)
 	mustNoErr(t, err, "query missing presence")
 	mustTrue(t, !st.Online && st.UserID == 2, "missing presence=%+v", st)
-	// Presence timestamp exists, but scan fails when redis breaks.
+	// Presence without connections -> offline placeholder.
 	mustNoErr(t, redisx.SetPresence(ctx, rdb, 2, time.Now(), time.Minute), "set presence")
+	st, err = p.Query(ctx, 2)
+	mustNoErr(t, err, "query presence without conn")
+	mustTrue(t, !st.Online && st.UserID == 2, "presence without conn=%+v", st)
 	mr := rdb.Options().Addr
 	_ = mr
 	// Scan error path: point client at a closed miniredis while keeping a fake
@@ -93,7 +88,7 @@ func TestPresenceQueryFriendsAndOfflinePlaceholders(t *testing.T) {
 	})
 	mustNoErr(t, err, "new presence bad redis")
 	defer pBad.Stop()
-	if _, err := pBad.Query(ctx, 2, 2, nil); err == nil {
+	if _, err := pBad.Query(ctx, 9); err == nil {
 		t.Fatal("query with unreachable redis should fail")
 	}
 }
@@ -214,6 +209,7 @@ func TestConsumerLoopValidationAndRunFailurePaths(t *testing.T) {
 		func() push.ConsumerOptions { o := base; o.Broker = nil; return o }(),
 		func() push.ConsumerOptions { o := base; o.Router = nil; return o }(),
 		func() push.ConsumerOptions { o := base; o.Translator = nil; return o }(),
+		func() push.ConsumerOptions { o := base; o.Producer = nil; return o }(),
 		func() push.ConsumerOptions { o := base; o.Retry = -1; return o }(),
 		func() push.ConsumerOptions { o := base; o.Timeout = 0; return o }(),
 		func() push.ConsumerOptions { o := base; o.DedupTTL = 0; return o }(),
@@ -227,16 +223,7 @@ func TestConsumerLoopValidationAndRunFailurePaths(t *testing.T) {
 	loop, err := push.NewConsumerLoop(base)
 	mustNoErr(t, err, "new loop defaults")
 
-	// DLQ producer missing -> Handle error.
-	noProd := base
-	noProd.Producer = nil
-	noProd.Retry = 0
-	loopNoProd, err := push.NewConsumerLoop(noProd)
-	mustNoErr(t, err, "new loop no producer")
-	badMsg := push.Message{Topic: push.TopicMessage, Key: "x", Value: []byte(`{`)}
-	if err := loopNoProd.Handle(context.Background(), badMsg); err == nil {
-		t.Fatal("missing DLQ producer should fail")
-	}
+	// DLQ producer is mandatory (GWRT-011): NewConsumerLoop rejects nil Producer.
 
 	// Redis claim error inside attempt.
 	mr := miniredis.RunT(t)

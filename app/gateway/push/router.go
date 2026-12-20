@@ -122,7 +122,7 @@ func (r *Router) resolve(ctx context.Context, userID int64, deviceID string) []r
 		}
 		return []redisx.DeviceConn{rec}
 	}
-	recs, err := redisx.ScanUserConns(ctx, r.Redis, userID, r.ScanCount)
+	recs, err := redisx.ListUserConns(ctx, r.Redis, userID, r.ScanCount)
 	if err != nil {
 		r.warn("conn scan failed", userID, slog.Any("error", err))
 		return nil

@@ -18,6 +18,9 @@ import (
 // sniffLen is the header length required by http.DetectContentType.
 const sniffLen = 512
 
+// maxFilenameRunes bounds original file names accepted from upload metadata.
+const maxFilenameRunes = 255
+
 // extMimeRules maps a lower-case extension to the sniffed/declared MIME types
 // accepted for it. Every entry must also appear in the configured whitelist.
 var extMimeRules = map[string][]string{
@@ -313,8 +316,11 @@ func ValidateUploadMeta(meta *pb.UploadMeta, cfg config.FileOptions) error {
 	if meta == nil {
 		return errno.New(errno.InvalidParam, "缺少文件元数据")
 	}
-	if strings.TrimSpace(meta.Filename) == "" {
-		return errno.New(errno.InvalidParam, "文件名不能为空")
+	if meta.UploaderID <= 0 {
+		return errno.New(errno.InvalidParam, "上传者无效")
+	}
+	if strings.TrimSpace(meta.Filename) == "" || utf8.RuneCountInString(meta.Filename) > maxFilenameRunes {
+		return errno.New(errno.InvalidParam, "文件名不合法")
 	}
 	if meta.Category < 1 || meta.Category > 5 {
 		return errno.New(errno.InvalidParam, "文件分类无效")

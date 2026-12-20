@@ -81,77 +81,65 @@ func buildService(cfg convcfg.Config, logger *slog.Logger) (*logic.Service, *out
 	if err := idgen.InitDefault(cfg.NodeID); err != nil {
 		return nil, nil, nil, err
 	}
+	closer := &rpcboot.Closer{}
+	ok := false
+	defer func() {
+		if !ok {
+			closer.Close()
+		}
+	}()
 	db, sqlDB, err := rpcboot.OpenMySQL(cfg.MySQL.DataSource)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	closer.Add(func() { _ = sqlDB.Close() })
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB})
+	closer.Add(func() { _ = rdb.Close() })
 	users, err := dialUsers(cfg)
 	if err != nil {
-		_ = rdb.Close()
-		_ = sqlDB.Close()
 		return nil, nil, nil, err
 	}
+	closer.Add(func() { closeUsers(users) })
 	producer := kafka.NewProducer(cfg.Kafka.Brokers)
+	closer.Add(func() { _ = producer.Close() })
 	var groups logic.GroupClient
 	var blocks logic.BlockChecker
 	var leaver logic.GroupLeaver
 	if len(cfg.GroupRPC.Endpoints) > 0 {
 		groupCli, gErr := groupclient.New(cfg.GroupRPC.Endpoints, cfg.GroupRPC.Timeout)
 		if gErr != nil {
-			_ = producer.Close()
-			closeUsers(users)
-			_ = rdb.Close()
-			_ = sqlDB.Close()
 			return nil, nil, nil, gErr
 		}
+		closer.Add(func() { _ = groupCli.Close() })
 		ga := groupAdapter{c: groupCli}
 		groups, leaver = ga, ga
-		_ = gErr
 	}
 	if uc, ok := users.(*userclient.Client); ok {
 		blocks = blockAdapter{c: uc}
 	}
 	svc, err := logic.New(logic.Options{
-		Store: model.NewGormStore(db),
-		Cache: &logic.RedisCache{RDB: rdb, TTL: cfg.Conv.CacheTTL},
+		Store: model.NewGormStore(db), Cache: &logic.RedisCache{RDB: rdb, TTL: cfg.Conv.CacheTTL},
 		Redis: rdb, DedupTTL: cfg.Kafka.DedupTTL,
 		Users: users, Groups: groups, Leaver: leaver, Blocks: blocks,
 		IDs: idgen.NextID, Now: time.Now,
 		Limits: logic.Limits{
-			TextMaxLen:      cfg.Conv.TextMaxLen,
-			HistoryPageSize: cfg.Conv.HistoryPageSize,
-			HistoryPageMax:  cfg.Conv.HistoryPageMax,
-			SyncMaxConvs:    cfg.Conv.SyncMaxConvs,
-			SyncMaxPerConv:  cfg.Conv.SyncMaxPerConv,
-			RecallWindow:    cfg.Conv.RecallWindow,
-			EditWindow:      cfg.Conv.EditWindow,
-			PageMaxSize:     cfg.Conv.PageMaxSize,
+			TextMaxLen: cfg.Conv.TextMaxLen, HistoryPageSize: cfg.Conv.HistoryPageSize,
+			HistoryPageMax: cfg.Conv.HistoryPageMax, SyncMaxConvs: cfg.Conv.SyncMaxConvs,
+			SyncMaxPerConv: cfg.Conv.SyncMaxPerConv, RecallWindow: cfg.Conv.RecallWindow,
+			EditWindow: cfg.Conv.EditWindow, PageMaxSize: cfg.Conv.PageMaxSize,
 		},
-		Producer: cfg.Conv.Producer,
-		Logger:   logger,
+		Producer: cfg.Conv.Producer, Logger: logger,
 	})
 	if err != nil {
-		_ = producer.Close()
-		closeUsers(users)
-		_ = rdb.Close()
-		_ = sqlDB.Close()
 		return nil, nil, nil, err
 	}
 	relayer := &outbox.Relayer{
 		DB: db, Sender: producer, BatchSize: cfg.Outbox.RelayBatch,
-		MaxRetry: cfg.Outbox.MaxRetry, DLQTopic: cfg.Kafka.DLQTopic,
-		Logger: logger, Now: time.Now,
+		MaxRetry: cfg.Outbox.MaxRetry, DLQTopic: cfg.Kafka.DLQTopic, Logger: logger, Now: time.Now,
 	}
-	cleanup := func() {
-		_ = producer.Close()
-		closeUsers(users)
-		_ = rdb.Close()
-		_ = sqlDB.Close()
-	}
-	return svc, relayer, cleanup, nil
+	ok = true
+	return svc, relayer, closer.Func(), nil
 }
-
 func runConfigRefresh(ctx context.Context, cfg convcfg.Config, svc *logic.Service, logger *slog.Logger) {
 	if len(cfg.SystemRPC.Endpoints) == 0 {
 		return

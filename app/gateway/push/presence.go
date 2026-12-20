@@ -1,9 +1,11 @@
 package push
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"log/slog"
 	"strconv"
 	"sync"
@@ -30,14 +32,29 @@ type PresenceOptions struct {
 
 // Presence tracks online/offline transitions with a debounce window and
 // publishes im.event.presence events via the producer.
+const presenceShards = 32
+
 type Presence struct {
 	opts     PresenceOptions
 	mu       sync.Mutex
-	flushMu  sync.Mutex
+	shards   [presenceShards]sync.Mutex
+	inflight sync.WaitGroup
 	timers   map[int64]*time.Timer
-	cached   map[int64]bool
-	cachedAt map[int64]time.Time
+	cached   map[int64]*list.Element
+	lru      *list.List
 	stopped  bool
+}
+
+type presenceCacheEntry struct {
+	userID int64
+	online bool
+	at     time.Time
+}
+
+func presenceShard(userID int64) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strconv.FormatInt(userID, 10)))
+	return int(h.Sum32()) % presenceShards
 }
 
 // NewPresence validates options and builds the manager.
@@ -60,7 +77,7 @@ func NewPresence(opts PresenceOptions) (*Presence, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Presence{opts: opts, timers: map[int64]*time.Timer{}, cached: map[int64]bool{}, cachedAt: map[int64]time.Time{}}, nil
+	return &Presence{opts: opts, timers: map[int64]*time.Timer{}, cached: map[int64]*list.Element{}, lru: list.New()}, nil
 }
 
 // OnOpen refreshes the presence TTL and schedules an online check.
@@ -96,25 +113,33 @@ func (p *Presence) schedule(userID int64) {
 }
 
 func (p *Presence) flush(userID int64) {
-	p.flushMu.Lock()
-	defer p.flushMu.Unlock()
+	// Only the user's shard is held across Redis/publish I/O so unrelated users
+	// never serialize behind one global lock.
+	shard := &p.shards[presenceShard(userID)]
+	shard.Lock()
+	defer shard.Unlock()
 	p.mu.Lock()
 	if p.stopped {
 		p.mu.Unlock()
 		return
 	}
+	p.inflight.Add(1)
+	defer p.inflight.Done()
 	delete(p.timers, userID)
 	p.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), p.opts.Timeout)
 	defer cancel()
-	conns, err := redisx.ScanUserConns(ctx, p.opts.Redis, userID, p.opts.ScanCount)
+	conns, err := redisx.ListUserConns(ctx, p.opts.Redis, userID, p.opts.ScanCount)
 	if err != nil {
 		p.opts.Logger.Warn("presence scan failed", slog.Int64("userId", userID), slog.Any("error", err))
 		return
 	}
 	online := len(conns) > 0
 	p.mu.Lock()
-	prev := p.cached[userID] // missing entry defaults to offline
+	prev := false
+	if el, ok := p.cached[userID]; ok {
+		prev = el.Value.(presenceCacheEntry).online
+	}
 	p.mu.Unlock()
 	if prev == online {
 		return
@@ -130,23 +155,29 @@ func (p *Presence) flush(userID int64) {
 
 const maxPresenceCache = 4096
 
-// storeCachedLocked records the last published state and bounds cache growth
-// by evicting entries older than the presence TTL when the cap is reached
-// (review P2-20).
+// storeCachedLocked records the last published state in an LRU list with a
+// hard cap of maxPresenceCache entries (newest at front, evicting the tail).
 func (p *Presence) storeCachedLocked(userID int64, online bool) {
 	now := p.opts.Now()
-	if len(p.cached) >= maxPresenceCache {
-		for id, at := range p.cachedAt {
-			if now.Sub(at) > p.opts.TTL {
-				delete(p.cached, id)
-				delete(p.cachedAt, id)
-			}
-		}
+	if el, ok := p.cached[userID]; ok {
+		entry := el.Value.(presenceCacheEntry)
+		entry.online, entry.at = online, now
+		el.Value = entry
+		p.lru.MoveToFront(el)
+		return
 	}
-	p.cached[userID] = online
-	p.cachedAt[userID] = now
+	for p.lru.Len() >= maxPresenceCache {
+		back := p.lru.Back()
+		if back == nil {
+			break
+		}
+		entry := back.Value.(presenceCacheEntry)
+		delete(p.cached, entry.userID)
+		p.lru.Remove(back)
+	}
+	el := p.lru.PushFront(presenceCacheEntry{userID: userID, online: online, at: now})
+	p.cached[userID] = el
 }
-
 func (p *Presence) publish(ctx context.Context, userID int64, online bool, conns []redisx.DeviceConn) error {
 	eventType := "presence.offline"
 	if online {
@@ -183,8 +214,9 @@ func (p *Presence) Stop() {
 	}
 	p.timers = map[int64]*time.Timer{}
 	p.mu.Unlock()
-	p.flushMu.Lock()
-	p.flushMu.Unlock() //nolint:staticcheck // synchronization barrier waits for any in-flight flush
+	// New flushes observe stopped under p.mu before Add, so Wait covers every
+	// flush that was admitted before the stop flag was set.
+	p.inflight.Wait()
 }
 
 // PresenceState is the REST presence projection.
@@ -194,18 +226,10 @@ type PresenceState struct {
 	LastActiveAt int64 `json:"lastActiveAt"`
 }
 
-// Query returns presence only when callerID and targetID are friends (or the
-// same user); non-friends always receive an offline placeholder.
-func (p *Presence) Query(ctx context.Context, callerID, targetID int64, friends FriendResolver) (PresenceState, error) {
-	if callerID != targetID {
-		allowed, err := isFriend(ctx, friends, callerID, targetID)
-		if err != nil {
-			return PresenceState{}, err
-		}
-		if !allowed {
-			return PresenceState{UserID: targetID}, nil
-		}
-	}
+// Query returns the target user's own presence (online + last active time).
+// Presence is only exposed to the user themselves; friend checks moved out
+// with the hidden-presence product policy, so no friend resolver is needed.
+func (p *Presence) Query(ctx context.Context, targetID int64) (PresenceState, error) {
 	at, ok, err := redisx.GetPresence(ctx, p.opts.Redis, targetID)
 	if err != nil {
 		return PresenceState{}, err
@@ -213,7 +237,7 @@ func (p *Presence) Query(ctx context.Context, callerID, targetID int64, friends 
 	if !ok {
 		return PresenceState{UserID: targetID}, nil
 	}
-	conns, err := redisx.ScanUserConns(ctx, p.opts.Redis, targetID, p.opts.ScanCount)
+	conns, err := redisx.ListUserConns(ctx, p.opts.Redis, targetID, p.opts.ScanCount)
 	if err != nil {
 		return PresenceState{}, err
 	}
@@ -221,22 +245,6 @@ func (p *Presence) Query(ctx context.Context, callerID, targetID int64, friends 
 		return PresenceState{UserID: targetID}, nil
 	}
 	return PresenceState{UserID: targetID, Online: true, LastActiveAt: at}, nil
-}
-
-func isFriend(ctx context.Context, friends FriendResolver, callerID, targetID int64) (bool, error) {
-	if friends == nil {
-		return false, nil
-	}
-	ids, err := friends.ListFriendIDs(ctx, callerID)
-	if err != nil {
-		return false, err
-	}
-	for _, id := range ids {
-		if id == targetID {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 func mustJSON(v any) json.RawMessage {

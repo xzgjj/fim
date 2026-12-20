@@ -15,6 +15,7 @@ import (
 
 	"fim/pkg/lifecycle"
 	"fim/pkg/logging"
+	"fim/pkg/observability"
 	"fim/pkg/rpccodec"
 )
 
@@ -60,6 +61,8 @@ func Run[T any](r Runner[T]) {
 	name, level, format := r.Describe(cfg)
 	logger, logCloser := logging.NewService(name, level, format)
 	defer func() { _ = logCloser.Close() }()
+	stopMetrics := observability.StartFromEnv(logger)
+	defer stopMetrics()
 	logx.Disable()
 
 	rt, err := r.Start(context.Background(), logger, cfg)
@@ -88,6 +91,7 @@ func Run[T any](r Runner[T]) {
 		os.Exit(1)
 	}
 	srv.AddOptions(rpccodec.ServerOptions()...)
+	srv.AddUnaryInterceptors(observability.UnaryServerInterceptor(rt.Name))
 	logger.Info("rpc listening", slog.String("service", rt.Name), slog.String("listenOn", rt.ListenOn))
 	srv.Start()
 }

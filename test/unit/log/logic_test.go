@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,17 +18,21 @@ import (
 )
 
 type fakeStore struct {
-	mu       sync.Mutex
-	rows     []model.LogEvent
-	queryErr error
-	delErr   error
-	deleted  int64
-	filters  []model.QueryFilter
+	mu        sync.Mutex
+	rows      []model.LogEvent
+	insertErr error
+	queryErr  error
+	delErr    error
+	deleted   int64
+	filters   []model.QueryFilter
 }
 
 func (f *fakeStore) InsertBatch(_ context.Context, rows []model.LogEvent) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.insertErr != nil {
+		return f.insertErr
+	}
 	f.rows = append(f.rows, rows...)
 	return nil
 }
@@ -52,6 +57,10 @@ func (f *fakeStore) DeleteBefore(_ context.Context, _ time.Time) (int64, error) 
 
 type fakeDedup struct {
 	seen map[string]bool
+}
+
+func (d *fakeDedup) Seen(_ context.Context, key string) (bool, error) {
+	return d.seen[key], nil
 }
 
 func (d *fakeDedup) Mark(_ context.Context, key string, _ time.Duration) (bool, error) {
@@ -194,6 +203,96 @@ func TestQueryLogsAndWriteBatchAuthorizationAndValidation(t *testing.T) {
 	wb, err := svc.WriteBatch(adminCtx(), &logpb.WriteBatchReq{Events: []*logpb.LogItem{{EventType: "log.info", Level: "info"}}})
 	if err != nil || wb.Written != 1 {
 		t.Fatalf("write: %v %+v", err, wb)
+	}
+}
+
+func TestWriteBatchLimit(t *testing.T) {
+	store := &fakeStore{}
+	svc := newSvc(t, store)
+	events := make([]*logpb.LogItem, 1001)
+	for i := range events {
+		events[i] = &logpb.LogItem{EventType: "log.info", Level: "info"}
+	}
+	if _, err := svc.WriteBatch(adminCtx(), &logpb.WriteBatchReq{Events: events}); errno.CodeOf(err) != errno.InvalidParam {
+		t.Fatalf("oversized WriteBatch code=%v want InvalidParam", errno.CodeOf(err))
+	}
+}
+
+// TestConsumeRawBufferBoundedUnderPersistentStoreFailure is the regression
+// test for AUX-001: with the DB failing, the buffer must stop growing at the
+// configured hard cap and count dropped events.
+func TestConsumeRawBufferBoundedUnderPersistentStoreFailure(t *testing.T) {
+	store := &fakeStore{insertErr: errors.New("db down")}
+	svc := newSvc(t, store, func(o *logic.Options) {
+		o.BatchSize = 2
+		o.MaxBufferRows = 4
+		o.Dedup = &fakeDedup{}
+	})
+	for i := 0; i < 20; i++ {
+		raw := `{"eventId":"e` + strconv.Itoa(i) + `","eventType":"log.info","detail":{"msg":"x"}}`
+		_ = svc.ConsumeRaw(context.Background(), []byte(raw))
+		if svc.BufferLen() > 4 {
+			t.Fatalf("buffer grew past cap: %d", svc.BufferLen())
+		}
+	}
+	if svc.BufferLen() != 4 {
+		t.Fatalf("buffer=%d want cap 4", svc.BufferLen())
+	}
+	if svc.Dropped() != 16 {
+		t.Fatalf("dropped=%d want 16", svc.Dropped())
+	}
+	// After recovery the buffered rows persist and dedup markers are written.
+	store.mu.Lock()
+	store.insertErr = nil
+	store.mu.Unlock()
+	for svc.BufferLen() > 0 {
+		if err := svc.Flush(context.Background()); err != nil {
+			t.Fatalf("flush after recovery: %v", err)
+		}
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if len(store.rows) != 4 {
+		t.Fatalf("persisted rows=%d want 4", len(store.rows))
+	}
+}
+
+// TestConsumeRawRedeliveryRetriesPersistAndDedupAfterSuccess guards the
+// ordering fix: an event still buffered after a failed flush is retried on
+// redelivery instead of being acknowledged, and dedup is only marked after
+// the insert succeeds.
+func TestConsumeRawRedeliveryRetriesPersistAndDedupAfterSuccess(t *testing.T) {
+	store := &fakeStore{insertErr: errors.New("db down")}
+	dedup := &fakeDedup{}
+	svc := newSvc(t, store, func(o *logic.Options) {
+		o.BatchSize = 1
+		o.Dedup = dedup
+	})
+	raw := []byte(`{"eventId":"e-retry","eventType":"log.info"}`)
+	if err := svc.ConsumeRaw(context.Background(), raw); err == nil {
+		t.Fatal("expected flush error while store down")
+	}
+	if seen, _ := dedup.Seen(context.Background(), "im:consumed:e-retry"); seen {
+		t.Fatal("dedup marked before successful insert")
+	}
+	if svc.BufferLen() != 1 {
+		t.Fatalf("buffer=%d want 1", svc.BufferLen())
+	}
+	store.mu.Lock()
+	store.insertErr = nil
+	store.mu.Unlock()
+	if err := svc.ConsumeRaw(context.Background(), raw); err != nil {
+		t.Fatalf("redelivery should persist buffered event: %v", err)
+	}
+	if svc.BufferLen() != 0 || len(store.rows) != 1 {
+		t.Fatalf("buffer=%d rows=%d want 0/1", svc.BufferLen(), len(store.rows))
+	}
+	seen, _ := dedup.Seen(context.Background(), "im:consumed:e-retry")
+	if !seen {
+		t.Fatal("dedup not marked after successful insert")
+	}
+	if err := svc.ConsumeRaw(context.Background(), raw); err != nil || len(store.rows) != 1 {
+		t.Fatalf("duplicate after success: err=%v rows=%d", err, len(store.rows))
 	}
 }
 

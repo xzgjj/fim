@@ -159,16 +159,23 @@ func (s *Service) StatsDaily(ctx context.Context, req *syspb.StatsDailyReq) (*sy
 	}
 	now := s.opts.Now()
 	from, to := s.dateString(now.AddDate(0, 0, -6)), s.dateString(now)
-	if req != nil && strings.TrimSpace(req.From) != "" && strings.TrimSpace(req.To) != "" {
+	if req != nil && (strings.TrimSpace(req.From) != "" || strings.TrimSpace(req.To) != "") {
 		from, to = strings.TrimSpace(req.From), strings.TrimSpace(req.To)
-		if _, err := time.Parse("2006-01-02", from); err != nil {
-			return nil, errno.New(errno.InvalidParam, "日期格式错误")
-		}
-		if _, err := time.Parse("2006-01-02", to); err != nil {
+		fromTime, fErr := time.Parse("2006-01-02", from)
+		toTime, tErr := time.Parse("2006-01-02", to)
+		if fErr != nil || tErr != nil {
 			return nil, errno.New(errno.InvalidParam, "日期格式错误")
 		}
 		if from > to {
 			return nil, errno.New(errno.InvalidParam, "日期范围不合法")
+		}
+		maxDays := s.opts.MaxRangeDays
+		if maxDays <= 0 {
+			maxDays = 366
+		}
+		// Inclusive day count; guards unbounded range scans (AUX-004).
+		if days := int(toTime.Sub(fromTime).Hours()/24) + 1; days > maxDays {
+			return nil, errno.New(errno.InvalidParam, "日期范围超过上限")
 		}
 	}
 	rows, err := s.opts.Store.StatRange(ctx, from, to)

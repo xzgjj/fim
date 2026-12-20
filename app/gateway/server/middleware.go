@@ -17,6 +17,7 @@ import (
 	"fim/pkg/errno"
 	"fim/pkg/jwtx"
 	"fim/pkg/middleware"
+	"fim/pkg/observability"
 	"fim/pkg/redisx"
 )
 
@@ -91,6 +92,7 @@ func (a *App) preAuthLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		scope, subject := a.preAuthScope(r)
 		if scope != "" && !a.limiter.Allow(r.Context(), scope, subject) {
+			observability.Default().Inc("fim_ratelimit_triggered_total", map[string]string{"scope": scope})
 			response.Write(w, r, nil, errno.New(errno.RateLimited, ""))
 			return
 		}

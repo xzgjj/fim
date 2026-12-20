@@ -25,15 +25,22 @@ var sensitiveKeyParts = []string{"password", "secret", "token", "private", "cred
 
 const configValueMaxBytes = 4096
 
-func validateConfig(key string, value json.RawMessage) error {
+func validateConfigKey(key string) error {
 	if !configWhitelist[key] {
 		return errno.New(errno.InvalidParam, "配置键不在白名单")
 	}
 	lower := strings.ToLower(key)
 	for _, part := range sensitiveKeyParts {
 		if strings.Contains(lower, part) {
-			return errno.New(errno.InvalidParam, "禁止写入敏感配置")
+			return errno.New(errno.InvalidParam, "禁止操作敏感配置")
 		}
+	}
+	return nil
+}
+
+func validateConfig(key string, value json.RawMessage) error {
+	if err := validateConfigKey(key); err != nil {
+		return err
 	}
 	if len(value) == 0 || len(value) > configValueMaxBytes || !json.Valid(value) || string(value) == "null" {
 		return errno.New(errno.InvalidParam, "配置值不合法")
@@ -167,6 +174,9 @@ func (s *Service) DeleteConfig(ctx context.Context, req *syspb.DeleteConfigReq) 
 		return nil, errno.New(errno.InvalidParam, "")
 	}
 	key := strings.TrimSpace(req.Key)
+	if err := validateConfigKey(key); err != nil {
+		return nil, err
+	}
 	ok, err := s.opts.Store.DeleteConfig(ctx, key)
 	if err != nil {
 		if errors.Is(err, model.ErrNotFound) {

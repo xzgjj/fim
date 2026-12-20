@@ -261,6 +261,34 @@ func (s *memStore) GetMember(_ context.Context, gid, uid uint64) (*model.GroupMe
 	return &cp, nil
 }
 
+func (s *memStore) MembersForViewer(_ context.Context, uid uint64, gids []uint64) (map[uint64]*model.GroupMember, error) {
+	out := make(map[uint64]*model.GroupMember, len(gids))
+	for _, gid := range gids {
+		m, ok := s.members[mkey(gid, uid)]
+		if !ok || m.Status != model.MemberActive {
+			continue
+		}
+		cp := *m
+		out[gid] = &cp
+	}
+	return out, nil
+}
+
+func (s *memStore) LockMembers(ctx context.Context, gid uint64, uids []uint64) (map[uint64]*model.GroupMember, error) {
+	out := map[uint64]*model.GroupMember{}
+	for _, uid := range uids {
+		m, err := s.LockMember(ctx, gid, uid)
+		if errors.Is(err, model.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out[uid] = m
+	}
+	return out, nil
+}
+
 func (s *memStore) LockMember(ctx context.Context, gid, uid uint64) (*model.GroupMember, error) {
 	key := mkey(gid, uid)
 	if s.skipLock[key] {
@@ -531,6 +559,19 @@ func (f *fakeUsers) GetUsers(_ context.Context, ids []int64) ([]logic.UserInfo, 
 	for _, id := range ids {
 		if u, ok := f.users[id]; ok {
 			out = append(out, u)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeUsers) IsBlockedBatch(_ context.Context, a int64, others []int64) (map[int64]bool, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := map[int64]bool{}
+	for _, b := range others {
+		if f.blocked[[2]int64{a, b}] || f.blocked[[2]int64{b, a}] {
+			out[b] = true
 		}
 	}
 	return out, nil

@@ -87,63 +87,49 @@ func buildService(cfg authcfg.Config, logger *slog.Logger) (*logic.Service, *out
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	closer := &rpcboot.Closer{}
+	ok := false
+	defer func() {
+		if !ok {
+			closer.Close()
+		}
+	}()
 	db, sqlDB, err := rpcboot.OpenMySQL(cfg.MySQL.DataSource)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	closer.Add(func() { _ = sqlDB.Close() })
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB})
+	closer.Add(func() { _ = rdb.Close() })
 	users, err := userclient.New(cfg.UserRPC.Endpoints, cfg.UserRPC.Timeout)
 	if err != nil {
-		_ = rdb.Close()
-		_ = sqlDB.Close()
 		return nil, nil, nil, err
 	}
+	closer.Add(func() { _ = users.Close() })
 	validator, err := validate.New(cfg.Rules())
 	if err != nil {
-		_ = users.Close()
-		_ = rdb.Close()
-		_ = sqlDB.Close()
 		return nil, nil, nil, err
 	}
 	producer := kafka.NewProducer(cfg.Kafka.Brokers)
+	closer.Add(func() { _ = producer.Close() })
 	svc, err := logic.New(logic.Options{
-		Store:           model.NewGormStore(db),
-		Cache:           &logic.RedisCache{RDB: rdb},
-		Users:           users,
-		PrivateKey:      privateKey,
-		AccessTokenTTL:  cfg.JWT.AccessTokenTTL,
-		RefreshTokenTTL: cfg.JWT.RefreshTokenTTL,
-		WSTicketTTL:     cfg.Auth.WSTicketTTL,
-		PendingTTL:      cfg.Auth.PendingTTL,
-		BcryptCost:      cfg.Auth.BcryptCost,
-		Producer:        cfg.Auth.Producer,
-		SessionCacheTTL: cfg.Auth.SessionCacheTTL,
-		Validator:       validator,
-		IDs:             idgen.NextID,
-		Now:             time.Now,
-		Logger:          logger,
+		Store: model.NewGormStore(db), Cache: &logic.RedisCache{RDB: rdb},
+		Users: users, PrivateKey: privateKey, AccessTokenTTL: cfg.JWT.AccessTokenTTL,
+		RefreshTokenTTL: cfg.JWT.RefreshTokenTTL, WSTicketTTL: cfg.Auth.WSTicketTTL,
+		PendingTTL: cfg.Auth.PendingTTL, BcryptCost: cfg.Auth.BcryptCost,
+		Producer: cfg.Auth.Producer, SessionCacheTTL: cfg.Auth.SessionCacheTTL,
+		Validator: validator, IDs: idgen.NextID, Now: time.Now, Logger: logger,
 	})
 	if err != nil {
-		_ = producer.Close()
-		_ = users.Close()
-		_ = rdb.Close()
-		_ = sqlDB.Close()
 		return nil, nil, nil, err
 	}
 	relayer := &outbox.Relayer{
 		DB: db, Sender: producer, BatchSize: cfg.Outbox.RelayBatch,
-		MaxRetry: cfg.Outbox.MaxRetry, DLQTopic: cfg.Kafka.DLQTopic,
-		Logger: logger, Now: time.Now,
+		MaxRetry: cfg.Outbox.MaxRetry, DLQTopic: cfg.Kafka.DLQTopic, Logger: logger, Now: time.Now,
 	}
-	cleanup := func() {
-		_ = producer.Close()
-		_ = users.Close()
-		_ = rdb.Close()
-		_ = sqlDB.Close()
-	}
-	return svc, relayer, cleanup, nil
+	ok = true
+	return svc, relayer, closer.Func(), nil
 }
-
 func cleanupLoop(ctx context.Context, svc *logic.Service, interval time.Duration, logger *slog.Logger) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()

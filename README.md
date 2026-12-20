@@ -169,8 +169,10 @@ go build -o bin\fim.exe .\cmd\fim
 | gateway RPC | `127.0.0.1:9094` | 跨节点推送（PushRPC） |
 | auth | `127.0.0.1:9090` | zRPC |
 | user | `127.0.0.1:9091` | zRPC |
-| group | `127.0.0.1:9094` | zRPC |
+| group | `127.0.0.1:9097` | zRPC |
 | conversation | `127.0.0.1:9095` | zRPC |
+| file / log / system | `127.0.0.1:9096` / `9098` / `9099` | zRPC |
+| metrics | `127.0.0.1:9100`（gateway）；`9101` auth / `9102` conversation / `9103` group / `9104` file / `9105` log / `9106` system / `9107` user | Prometheus `/metrics`，仅 loopback；详见 `docs/observability.md` |
 | MySQL / Redis / etcd / Kafka | `3306` / `6379` / `2379` / `9092` | WSL2 内运行 |
 
 

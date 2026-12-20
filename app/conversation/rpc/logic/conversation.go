@@ -60,14 +60,28 @@ func (s *Service) buildConversationItems(ctx context.Context, uid uint64, rows [
 	peers := make(map[int64]*imdto.UserDTO)
 	peerIDs := make([]int64, 0, len(rows))
 	peerOf := make([]int64, len(rows))
+	singleIDs := make([]uint64, 0, len(rows))
 	for i := range rows {
-		row := &rows[i]
-		items = append(items, conversationDTO(row))
-		if row.Type == model.TypeSingle {
-			if peerID, err := otherMemberID(ctx, s.o.Store, row.ID, uid); err == nil && peerID > 0 {
-				peerOf[i] = int64(peerID)
-				peerIDs = append(peerIDs, int64(peerID))
-			}
+		items = append(items, conversationDTO(&rows[i]))
+		if rows[i].Type == model.TypeSingle {
+			singleIDs = append(singleIDs, rows[i].ID)
+		}
+	}
+	batchPeers, batchErr := s.o.Store.SingleChatPeers(ctx, uid, singleIDs)
+	if batchErr != nil {
+		s.o.Logger.Warn("batch resolve single peers failed, falling back", slog.Any("error", batchErr))
+	}
+	for i := range rows {
+		if rows[i].Type != model.TypeSingle {
+			continue
+		}
+		peerID, ok := batchPeers[rows[i].ID]
+		if !ok && batchErr != nil {
+			peerID, _ = otherMemberID(ctx, s.o.Store, rows[i].ID, uid)
+		}
+		if peerID > 0 {
+			peerOf[i] = int64(peerID)
+			peerIDs = append(peerIDs, int64(peerID))
 		}
 	}
 	s.loadPeerDTOs(ctx, peerIDs, peers)
@@ -79,19 +93,11 @@ func (s *Service) buildConversationItems(ctx context.Context, uid uint64, rows [
 	return items, nil
 }
 
-type batchUserGetter interface {
-	GetUsers(ctx context.Context, req *userpb.GetUsersReq) (*userpb.GetUsersResp, error)
-}
-
-// loadPeerDTOs resolves peers with one batch RPC when the client supports it,
-// falling back to per-peer GetUser calls otherwise (review P1-5).
+// loadPeerDTOs resolves peers with one batch RPC, falling back to per-peer
+// GetUser calls only when the batch call returns an error.
 func (s *Service) batchUserDTOs(ctx context.Context, ids []int64, cache map[int64]*imdto.UserDTO) bool {
 	if s.o.Users == nil || len(ids) == 0 {
 		return true
-	}
-	batch, ok := s.o.Users.(batchUserGetter)
-	if !ok {
-		return false
 	}
 	unique := make([]int64, 0, len(ids))
 	seen := make(map[int64]bool, len(ids))
@@ -101,7 +107,7 @@ func (s *Service) batchUserDTOs(ctx context.Context, ids []int64, cache map[int6
 			unique = append(unique, id)
 		}
 	}
-	resp, err := batch.GetUsers(ctx, &userpb.GetUsersReq{UserIDs: unique})
+	resp, err := s.o.Users.GetUsers(ctx, &userpb.GetUsersReq{UserIDs: unique})
 	if err != nil || resp == nil {
 		s.o.Logger.Warn("batch resolve peers failed, falling back", slog.Any("error", err))
 		return false

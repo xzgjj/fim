@@ -68,6 +68,68 @@ func TestNicknameValidation(t *testing.T) {
 	}
 }
 
+func TestValidatorRulesValidationAndHardCaps(t *testing.T) {
+	// Inverted bounds and negative mins are rejected at construction.
+	bad := []validate.Rules{
+		{AccountMin: 5, AccountMax: 3},
+		{AccountMin: -1, AccountMax: 3},
+		{PasswordMin: 10, PasswordMax: 4},
+		{PasswordMin: -2, PasswordMax: 4},
+		{NicknameMin: 5, NicknameMax: 2},
+		{NicknameMin: -1, NicknameMax: 2},
+		{AccountMin: 80, AccountMax: 100},
+		{AccountPattern: "^" + strings.Repeat("a", validate.MaxPatternLen+1) + "$"},
+	}
+	for i, r := range bad {
+		if _, err := validate.New(r); err == nil {
+			t.Fatalf("bad rules %d accepted: %+v", i, r)
+		}
+	}
+	// Missing/zero maximums fall back to hard caps rather than disabling limits.
+	v, err := validate.New(validate.Rules{AccountMin: 1, NicknameMin: 1, PasswordMin: 1})
+	if err != nil {
+		t.Fatalf("new validator defaults: %v", err)
+	}
+	if err := v.Account(strings.Repeat("a", validate.MaxAccountLen+1)); errno.CodeOf(err) != errno.InvalidParam {
+		t.Fatalf("account hard cap not applied: %v", err)
+	}
+	if err := v.Password(strings.Repeat("a", validate.MaxPasswordLen+1)); errno.CodeOf(err) != errno.InvalidParam {
+		t.Fatalf("password hard cap not applied: %v", err)
+	}
+	if err := v.Nickname(strings.Repeat("昵", validate.MaxNicknameLen+1)); errno.CodeOf(err) != errno.InvalidParam {
+		t.Fatalf("nickname hard cap not applied: %v", err)
+	}
+	// Oversized configured max is clamped to the hard cap.
+	v, err = validate.New(validate.Rules{AccountMax: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Account(strings.Repeat("a", validate.MaxAccountLen+1)); errno.CodeOf(err) != errno.InvalidParam {
+		t.Fatalf("clamped account cap not applied: %v", err)
+	}
+	// Account and nickname are trimmed before length/count checks.
+	strict, err := validate.New(validate.Rules{AccountPattern: `^[a-z]+$`, AccountMin: 3, AccountMax: 5, NicknameMin: 1, NicknameMax: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := strict.Account("  abc  "); err != nil {
+		t.Fatalf("trimmed account rejected: %v", err)
+	}
+	if err := strict.Nickname("  枫  "); err != nil {
+		t.Fatalf("trimmed nickname rejected: %v", err)
+	}
+	if err := strict.Nickname("   "); errno.CodeOf(err) != errno.InvalidParam {
+		t.Fatalf("blank nickname accepted: %v", err)
+	}
+	// Message text falls back to a hard cap when maxLen is missing/over cap.
+	if err := validate.ValidateText("ok", 0); err != nil {
+		t.Fatalf("text with zero max rejected: %v", err)
+	}
+	if err := validate.ValidateText(strings.Repeat("x", validate.MaxTextRunes+1), validate.MaxTextRunes*10); errno.CodeOf(err) != errno.InvalidParam {
+		t.Fatalf("text hard cap not applied: %v", err)
+	}
+}
+
 func TestValidateTextAndPatternErrors(t *testing.T) {
 	if err := validate.ValidateText("你好", 2); err != nil {
 		t.Fatalf("valid text rejected: %v", err)

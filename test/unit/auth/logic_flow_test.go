@@ -47,7 +47,7 @@ func TestLoginErrorPaths(t *testing.T) {
 func TestLoginDependencyFailures(t *testing.T) {
 	h := newHarness(t)
 	h.store.SetError("AccountByAccount", fakes.ErrBoom)
-	if _, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "x", Password: "pass1234", DeviceID: "d"}); errcode(err) != 80001 {
+	if _, err := h.svc.Login(t.Context(), &authpb.LoginReq{Account: "alice_01", Password: "pass1234", DeviceID: "d"}); errcode(err) != 80001 {
 		t.Fatalf("store error code=%d", errcode(err))
 	}
 	h.store.SetError("AccountByAccount", nil)

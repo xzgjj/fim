@@ -23,6 +23,10 @@ type Rule struct {
 // Valid reports whether the rule can be enforced.
 func (r Rule) Valid() bool { return r.Limit > 0 && r.Window > 0 }
 
+// defaultUnknownRule is applied when a scope has no configured rule so an
+// unregistered scope can never become an unlimited bypass (GWHTTP-004).
+var defaultUnknownRule = Rule{Limit: 10, Window: time.Minute}
+
 // Limiter enforces configured rules per (scope, subject).
 type Limiter struct {
 	rdb    redis.Cmdable
@@ -44,11 +48,12 @@ func New(rdb redis.Cmdable, rules map[string]Rule, logger *slog.Logger, now func
 }
 
 // Allow reports whether the request identified by scope/subject is allowed.
-// Unknown scopes are allowed but logged once per call path is avoided by design.
+// Unknown or invalid scopes fall back to a conservative default rule instead
+// of being allowed without limit.
 func (l *Limiter) Allow(ctx context.Context, scope, subject string) bool {
 	rule, ok := l.rules[scope]
 	if !ok || !rule.Valid() {
-		return true
+		scope, rule = "default:unknown", defaultUnknownRule
 	}
 	if l.rdb != nil {
 		allowed, err := redisx.WindowAllow(ctx, l.rdb, redisx.RateLimitKey(scope, subject), rule.Window, rule.Limit)

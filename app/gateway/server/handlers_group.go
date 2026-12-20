@@ -25,6 +25,10 @@ type inviteMembersReq struct {
 	UserIDs []int64 `json:"userIds"`
 }
 
+// maxGroupIDs bounds member id arrays accepted by gateway group endpoints so
+// oversized JSON arrays are rejected before reaching the RPC layer (GWHTTP-005).
+const maxGroupIDs = 500
+
 type applyJoinReq struct {
 	Message string `json:"message"`
 }
@@ -96,6 +100,10 @@ func (a *App) handleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	var body createGroupReq
 	if !decodeBody(w, r, &body) {
+		return
+	}
+	if len(body.MemberIDs) > maxGroupIDs {
+		response.Write(w, r, nil, errno.New(errno.InvalidParam, "成员列表过长"))
 		return
 	}
 	resp, rpcErr := a.group.CreateGroup(r.Context(), &grouppb.CreateGroupReq{
@@ -204,6 +212,10 @@ func (a *App) handleInviteMembers(w http.ResponseWriter, r *http.Request) {
 	}
 	var body inviteMembersReq
 	if !decodeBody(w, r, &body) {
+		return
+	}
+	if len(body.UserIDs) == 0 || len(body.UserIDs) > maxGroupIDs {
+		response.Write(w, r, nil, errno.New(errno.InvalidParam, "邀请成员列表不合法"))
 		return
 	}
 	resp, rpcErr := a.group.InviteMembers(r.Context(), &grouppb.InviteMembersReq{

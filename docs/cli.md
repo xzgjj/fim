@@ -1,5 +1,5 @@
 # FIM CLI 与接口契约
-入口退出码 0/1/2=成功/失败/用法；敏感值仅用环境变量。
+退出码 0/1/2=成功/失败/用法；敏感值只用环境变量。
 
 ## 入口模式与命令列表
 | 入口 | 命令 | 用途 |
@@ -9,32 +9,38 @@
 | `ci` | `python scripts/ci.py all\|web\|quality\|tests\|budget\|docs\|sync\|sql\|governance\|memory\|precommit [--base ref]` | 统一门禁 |
 
 ## 子命令语法与参数
-- `fim version`：版本/提交/构建时间；0。
+- `fim version`：版本/提交/构建时间。
 - `fim admin hash-password`：stdin→bcrypt；空/超72字节返2。
-- `fim config check -f <yaml> --service <gateway|auth|user|conversation|file|group|log|system>`：缺省 `FIM_CONFIG`；校验；0/1/2。
-- `fim health [--url base] [--timeout 3s]`：`http://127.0.0.1:8888/healthz`；200 且 `code=0`、`status` 空/ok 返 0，否则 1。
-- `fim reconcile --conversation-dsn <dsn> [--group-dsn|--user-dsn|--file-dsn] [--fix] [--json]`：仅查指定 DSN；修孤儿成员/消息/尾时间/群人数，余只报；余>0 返 1，缺 DSN 2。
-- `fim outbox replay --dsn <dsn> [--ids a,b] [--limit 100] [--json]`：缺省 `FIM_DB_DSN`；重置失败/DLQ 未租约行（≤1000）；错 2，失败 1。
-- `ci.py sql`：校验 00~60 基线及 001~010 迁移幂等；CI 用 `FIM_SQL_MYSQL_*`，本地走 WSL。
+- `fim config check -f <yaml> --service <gateway|auth|user|conversation|file|group|log|system>`：缺省 `FIM_CONFIG`；启动共用。
+- `fim health [--url base] [--timeout 3s]`：默认 `127.0.0.1:8888/healthz`；200 且 `code=0` 返0。
+- `fim reconcile --conversation-dsn <dsn> [--group-dsn|--user-dsn|--file-dsn] [--fix] [--json]`：修孤儿成员/消息/尾时间/群人数；余>0 返1。
+- `fim outbox replay --dsn <dsn> [--ids a,b] [--limit 100] [--json]`：缺省 `FIM_DB_DSN`；重置失败/DLQ 未租约行≤1000。
+- `ci.py sql`：校验 00~60 基线与 001~010 迁移幂等。
 
 ## Profile 与配置加载
-- `-f` > `FIM_CONFIG` > 默认；敏感项走环境变量；启动与 `config check` 同校验。
-- `conversation.yaml`：`RecallWindow`/`EditWindow` 为 `24h` 正时长。
-- 前端 `runtime.ts`：默认<`VITE_*`<`config.json`<`window.__FIM_CONFIG__`；语言存 `localStorage["fim.locale.v1"]`。
+- `-f` > `FIM_CONFIG` > 默认；敏感项走环境变量；启动与 `config check` 同校验，失败拒启。
+- `gateway.yaml`：`MetricsListenOn`（默认 `127.0.0.1:9100`，loopback `/metrics`，空关闭）；HTTP 三超时>0；`WS.PongTimeout>HeartbeatInterval`；`File.DownloadAllowedHosts` 默认仅 loopback。
+- RPC 服务：`FIM_METRICS_LISTEN` 开启 loopback 指标（auth9101/conv9102/group9103/file9104/log9105/system9106/user9107），非 loopback 拒绝；指标告警见 `docs/observability.md`、`deploy/observability/`。
+- 校验硬上限：账号64/密码128/昵称128/正则256B/文本65536rune；`*Max<=0` 回退硬上限；账号昵称先 trim 计数。
+- 前端 `runtime.ts`：默认<`VITE_*`<`config.json`<`window.__FIM_CONFIG__`。
 
 ## 插件与迁移
-无 CLI 插件；systemd/Vite；`fim-reconcile.timer` 每小时对账。基线 00~60；`setup.sh`/`deploy/wsl/migrate.sh` 幂等执行 001~010（010 加改密标记；初始 `admin` 由 `FIM_ADMIN_PASSWORD` 或随机注入，强制首次改密）。
+无 CLI 插件；systemd/Vite；`fim-reconcile.timer` 每小时对账。基线 00~60，`setup.sh`/`migrate.sh` 幂等执行 001~010；初始 `admin` 由 `FIM_ADMIN_PASSWORD` 或随机注入，强制首次改密。
 
 ## 环境变量与权限
-均 `FIM_` 前缀：`DB_DSN`、`*_DB_DSN`、`ADMIN_TOKEN`、`REDIS_*`、`KAFKA_BROKERS`、`AUTH_JWT_PRIVATE_KEY`、`GATEWAY_JWT_PUBLIC_KEY`、`*_RPC_ENDPOINTS`、`OSS_*`、`CALL_TURN_SECRET`、`GATEWAY_WS_INSTANCE_ID`、`LOG_LEVEL`、`SYSTEM_JWT_PRIVATE_KEY`。令牌存 `localStorage`，禁打印；管理 RPC metadata `x-fim-admin-token`/`x-fim-actor-id`/`x-fim-actor-role=admin`，缺/错 20001，非管理员 20003。
+均 `FIM_` 前缀，需 `*_DB_DSN`、`ADMIN_TOKEN`、`REDIS_*`、`KAFKA_BROKERS`、`*_RPC_ENDPOINTS`、`OSS_*`、`*_JWT_*_KEY`、`CALL_TURN_SECRET`、`GATEWAY_WS_INSTANCE_ID`、`LOG_LEVEL`、`METRICS_LISTEN` 等；令牌存 `localStorage`，禁打印；管理 RPC metadata `x-fim-admin-token`/`x-fim-actor-id`/`x-fim-actor-role=admin`，缺/错 20001，非管理员 20003。
 
 ## 接口契约
-- 撤回：`POST /api/v1/messages/{id}/recall` 或 WS `msg.recall`；超 24h 返 `40004`，否则原展示。
-- 编辑：REST `POST /api/v1/messages/{id}/edit`（`{"content":{"text":"..."}}`，返 MessageDTO）或 WS `msg.edit`；仅本人文本、未撤回且 24h 内；超时 `40007`，其他 `40008`；不改 seq/尾消息，outbox `message.edited`，最后一条附 `conv.update`。
-- 在线状态：`GET /api/v1/users/{id}/presence` 自己返真实，他人返 `online:false,lastActiveAt:0,hidden:true`；好友 `online=false`；`presence.*` 仅通话/路由。
-- 文件：`POST /api/v1/files/upload`（multipart `category` 先于 `file`；1 图/2 文件/3 语音/4 视频/5 头像）；`GET /api/v1/files/{id}/download` 原名下载；非视频 ≤100MiB，视频 ≤500MiB。
-- 管理后台：`POST /api/v1/admin/login` 签发管理员 JWT；`/api/v1/admin/{users,groups,stats/overview,stats/daily,configs,announcements,logs,password}` 需 Bearer（operator 只读，super 可写；首次登录强制改密返新 token）；封禁踢下线并失效会话；`POST /api/v1/logs/client`；`GET /api/v1/announcements/active`。
-- 登录设备：同 UA 族/设备标签视为同设备，重登替代旧会话；`/auth/sessions` 去重，设置页最多 5 条可折叠。
+- 撤回 REST/WS：超24h `40004`。
+- 编辑 REST/WS：仅本人文本、未撤回且24h内；超时 `40007`，其他 `40008`；outbox `message.edited`。
+- 在线状态 `GET /api/v1/users/{id}/presence`：仅本人真实，他人 `hidden:true`、`online:false`；`presence.*` 仅内部跟踪。
+- 文件：上传 `category` 先于 `file`；下载原名返回；非视频≤100MiB，视频≤500MiB；下载代理限白名单+超时+重定向上限。
+- 管理 `/api/v1/admin/*` 需 Bearer（operator 只读，super 可写，首次改密）；封禁踢下线。
+- 分页 `limit` 缺省走后端默认，否则 1..200；sync `items`≤100；建群/邀请成员数组≤500。
+- 端口：gateway8888/RPC9094、auth9090、user9091、conv9095、file9096、group9097、log9098、system9099；指标9100~9107（loopback）。
+- 追踪：响应头 `X-Request-Id`+W3C `traceparent`；入站合法 traceparent 复用 trace-id；zRPC 透传。
+- 通话鉴权依次 `fim.user.User/IsFriend`（O(1) 点查）与 `IsBlocked`。
+- 登录设备：同 UA 族/标签视为同设备，重登替代旧会话；设备ID≤64字符、设备名≤128、UA≤512。
 
 ## 典型示例
 ```powershell

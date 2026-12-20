@@ -365,6 +365,23 @@ func (s *memStore) ListMessagesAfter(_ context.Context, convID uint64, afterSeq 
 	return out, nil
 }
 
+func (s *memStore) SingleChatPeers(_ context.Context, userID uint64, convIDs []uint64) (map[uint64]uint64, error) {
+	want := make(map[uint64]bool, len(convIDs))
+	for _, id := range convIDs {
+		want[id] = true
+	}
+	out := make(map[uint64]uint64, len(convIDs))
+	for _, m := range s.members {
+		if !want[m.ConversationID] || m.UserID == userID || m.Status != model.MemberActive {
+			continue
+		}
+		if _, ok := out[m.ConversationID]; !ok {
+			out[m.ConversationID] = m.UserID
+		}
+	}
+	return out, nil
+}
+
 func (s *memStore) ListConversationRows(_ context.Context, userID uint64, offset, limit int) ([]model.ConversationRow, error) {
 	var rows []model.ConversationRow
 	for _, m := range s.members {
@@ -506,6 +523,20 @@ func (u *fakeUsers) GetUser(_ context.Context, req *userpb.GetUserReq) (*userpb.
 		return &userpb.GetUserResp{}, nil
 	}
 	return &userpb.GetUserResp{User: &userpb.UserDTO{UserID: req.UserID, Account: "u" + strconv.FormatInt(req.UserID, 10), Nickname: name}}, nil
+}
+
+func (u *fakeUsers) GetUsers(ctx context.Context, req *userpb.GetUsersReq) (*userpb.GetUsersResp, error) {
+	out := &userpb.GetUsersResp{Users: make([]*userpb.UserDTO, 0, len(req.UserIDs))}
+	for _, id := range req.UserIDs {
+		resp, err := u.GetUser(ctx, &userpb.GetUserReq{UserID: id})
+		if err != nil {
+			return nil, err
+		}
+		if resp.User != nil {
+			out.Users = append(out.Users, resp.User)
+		}
+	}
+	return out, nil
 }
 
 func baseLimits() logic.Limits {

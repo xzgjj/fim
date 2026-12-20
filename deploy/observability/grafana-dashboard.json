@@ -1,0 +1,82 @@
+{
+  "title": "FIM 服务总览（审查2 初始看板）",
+  "uid": "fim-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["fim"],
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "query": "prometheus",
+        "label": "Prometheus"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "gateway 请求量（按状态码）",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "sum(rate(fim_http_requests_total[1m])) by (status)", "legendFormat": "{{status}}"}
+      ]
+    },
+    {
+      "id": 2,
+      "title": "gateway P50/P95/P99 延迟",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.50, sum(rate(fim_http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p50"},
+        {"refId": "B", "expr": "histogram_quantile(0.95, sum(rate(fim_http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p95"},
+        {"refId": "C", "expr": "histogram_quantile(0.99, sum(rate(fim_http_request_duration_seconds_bucket[5m])) by (le))", "legendFormat": "p99"}
+      ]
+    },
+    {
+      "id": 3,
+      "title": "RPC 请求量（按服务/错误码）",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
+      "targets": [
+        {"refId": "A", "expr": "sum(rate(fim_rpc_requests_total[1m])) by (service, code)", "legendFormat": "{{service}} {{code}}"}
+      ]
+    },
+    {
+      "id": 4,
+      "title": "RPC 服务端 P99 延迟",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
+      "targets": [
+        {"refId": "A", "expr": "histogram_quantile(0.99, sum(rate(fim_rpc_request_duration_seconds_bucket[5m])) by (le, service))", "legendFormat": "{{service}} p99"}
+      ]
+    },
+    {
+      "id": 5,
+      "title": "RPC 客户端调用量（按错误）",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
+      "targets": [
+        {"refId": "A", "expr": "sum(rate(fim_rpc_client_calls_total[1m])) by (method, code)", "legendFormat": "{{method}} {{code}}"}
+      ]
+    },
+    {
+      "id": 6,
+      "title": "抓取目标存活",
+      "type": "stat",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
+      "targets": [
+        {"refId": "A", "expr": "up{job=~\"fim-.*-metrics\"}", "legendFormat": "{{job}}"}
+      ]
+    }
+  ]
+}

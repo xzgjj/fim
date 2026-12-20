@@ -173,6 +173,12 @@ func (h *hookStore) ListMessagesAfter(ctx context.Context, convID uint64, afterS
 	}
 	return h.memStore.ListMessagesAfter(ctx, convID, afterSeq, limit)
 }
+func (h *hookStore) SingleChatPeers(ctx context.Context, userID uint64, convIDs []uint64) (map[uint64]uint64, error) {
+	if err := h.fail("SingleChatPeers"); err != nil {
+		return nil, err
+	}
+	return h.memStore.SingleChatPeers(ctx, userID, convIDs)
+}
 func (h *hookStore) ListConversationRows(ctx context.Context, userID uint64, offset, limit int) ([]model.ConversationRow, error) {
 	if err := h.fail("ListConversationRows"); err != nil {
 		return nil, err
@@ -512,6 +518,10 @@ func TestGroupLeaveAndListErrors(t *testing.T) {
 type errUsers struct{}
 
 func (u *errUsers) GetUser(context.Context, *userpb.GetUserReq) (*userpb.GetUserResp, error) {
+	return nil, errors.New("user rpc down")
+}
+
+func (u *errUsers) GetUsers(context.Context, *userpb.GetUsersReq) (*userpb.GetUsersResp, error) {
 	return nil, errors.New("user rpc down")
 }
 

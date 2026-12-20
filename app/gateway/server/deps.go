@@ -35,7 +35,6 @@ type AuthClient interface {
 
 // UserClient is the user RPC surface consumed by gateway handlers.
 type UserClient interface {
-	CreateUser(ctx context.Context, req *userpb.CreateUserReq) (*userpb.CreateUserResp, error)
 	GetUser(ctx context.Context, req *userpb.GetUserReq) (*userpb.GetUserResp, error)
 	UpdateUser(ctx context.Context, req *userpb.UpdateUserReq) (*userpb.UpdateUserResp, error)
 	SearchUsers(ctx context.Context, req *userpb.SearchUsersReq) (*userpb.SearchUsersResp, error)
@@ -62,7 +61,6 @@ type ConversationClient interface {
 	PinConversation(ctx context.Context, req *convpb.PinConversationReq) (*convpb.PinConversationResp, error)
 	DeleteConversation(ctx context.Context, req *convpb.DeleteConversationReq) (*convpb.DeleteConversationResp, error)
 	GetMessage(ctx context.Context, req *convpb.GetMessageReq) (*convpb.GetMessageResp, error)
-	AppendCallRecord(ctx context.Context, req *convpb.AppendCallRecordReq) (*convpb.AppendCallRecordResp, error)
 	ListChatFiles(ctx context.Context, req *convpb.ListChatFilesReq) (*convpb.ListChatFilesResp, error)
 	AddFavorite(ctx context.Context, req *convpb.AddFavoriteReq) (*convpb.AddFavoriteResp, error)
 	ListFavorites(ctx context.Context, req *convpb.ListFavoritesReq) (*convpb.ListFavoritesResp, error)
@@ -75,7 +73,6 @@ type FileClient interface {
 	GetFile(ctx context.Context, req *filepb.GetFileReq) (*filepb.GetFileResp, error)
 	GetFileMeta(ctx context.Context, req *filepb.GetFileMetaReq) (*filepb.GetFileMetaResp, error)
 	DeleteFile(ctx context.Context, req *filepb.DeleteFileReq) (*filepb.DeleteFileResp, error)
-	GetFiles(ctx context.Context, req *filepb.GetFilesReq) (*filepb.GetFilesResp, error)
 }
 
 // CallSignaler routes call.* WebSocket frames (spec4-2).

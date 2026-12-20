@@ -145,6 +145,9 @@ type Store interface {
 	GetMember(ctx context.Context, convID, userID uint64) (*ConversationMember, error)
 	LockMember(ctx context.Context, convID, userID uint64) (*ConversationMember, error)
 	ActiveMemberIDs(ctx context.Context, convID uint64) ([]uint64, error)
+	// SingleChatPeers returns conversation_id -> peer user_id for the given
+	// single conversations in one query (eliminates per-row member N+1).
+	SingleChatPeers(ctx context.Context, userID uint64, convIDs []uint64) (map[uint64]uint64, error)
 	UpdateReadSeq(ctx context.Context, convID, userID uint64, readSeq int64, now time.Time) (int64, bool, error)
 	UpdatePin(ctx context.Context, convID, userID uint64, pinned bool, now time.Time) (*ConversationMember, error)
 	SetMemberStatus(ctx context.Context, convID, userID uint64, status int8, now time.Time) (*ConversationMember, error)

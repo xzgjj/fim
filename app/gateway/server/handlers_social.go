@@ -48,7 +48,7 @@ func maskAccount(account string) string {
 }
 
 func parsePageParams(r *http.Request) (int32, int32, error) {
-	page, err := parseOptionalInt64(r.URL.Query().Get("page"))
+	page, err := parsePageNumber(r.URL.Query().Get("page"))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -56,7 +56,7 @@ func parsePageParams(r *http.Request) (int32, int32, error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	return int32(page), size, nil
+	return page, size, nil
 }
 
 func (a *App) socialCaller(w http.ResponseWriter, r *http.Request) (int64, bool) {

@@ -54,6 +54,13 @@ func start(ctx context.Context, logger *slog.Logger, cfg syscfg.Config) (*rpcboo
 }
 
 func buildService(cfg syscfg.Config, logger *slog.Logger) (*logic.Service, *outbox.Relayer, func(), error) {
+	closer := &rpcboot.Closer{}
+	ok := false
+	defer func() {
+		if !ok {
+			closer.Close()
+		}
+	}()
 	priv, err := jwtx.LoadPrivateKeyPEM(cfg.JWT.PrivateKeyPath)
 	if err != nil {
 		return nil, nil, nil, err
@@ -62,19 +69,24 @@ func buildService(cfg syscfg.Config, logger *slog.Logger) (*logic.Service, *outb
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	closer.Add(func() { _ = sqlDB.Close() })
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB})
+	closer.Add(func() { _ = rdb.Close() })
 	authCli, err := authclient.New(cfg.AuthRPC.Endpoints, cfg.AuthRPC.Timeout)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	closer.Add(func() { _ = authCli.Close() })
 	userCli, err := userclient.New(cfg.UserRPC.Endpoints, cfg.UserRPC.Timeout)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	closer.Add(func() { _ = userCli.Close() })
 	groupCli, err := groupclient.New(cfg.GroupRPC.Endpoints, cfg.GroupRPC.Timeout)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	closer.Add(func() { _ = groupCli.Close() })
 	loc := time.Local
 	if cfg.Stat.Timezone != "" {
 		if l, err := time.LoadLocation(cfg.Stat.Timezone); err == nil {
@@ -85,32 +97,20 @@ func buildService(cfg syscfg.Config, logger *slog.Logger) (*logic.Service, *outb
 	svc, err := logic.New(logic.Options{
 		Store: model.NewGormStore(db), Auth: authCli, Users: userCli, Groups: groupCli,
 		Dedup: dedup, Active: dedup, PrivateKey: priv, AdminToken: cfg.Admin.Token,
-		AdminTTL: cfg.JWT.AdminTokenTTL, Location: loc, Logger: logger,
+		AdminTTL: cfg.JWT.AdminTokenTTL, Location: loc, Logger: logger, MaxRangeDays: cfg.Stat.MaxRangeDays,
 	})
 	if err != nil {
-		_ = authCli.Close()
-		_ = userCli.Close()
-		_ = groupCli.Close()
-		_ = rdb.Close()
-		_ = sqlDB.Close()
 		return nil, nil, nil, err
 	}
 	producer := kafka.NewProducer(cfg.Kafka.Brokers)
+	closer.Add(func() { _ = producer.Close() })
 	relayer := &outbox.Relayer{
 		DB: db, Sender: producer, BatchSize: cfg.Outbox.RelayBatch,
 		MaxRetry: cfg.Outbox.MaxRetry, DLQTopic: cfg.Kafka.DLQTopic, Logger: logger, Now: time.Now,
 	}
-	cleanup := func() {
-		_ = producer.Close()
-		_ = authCli.Close()
-		_ = userCli.Close()
-		_ = groupCli.Close()
-		_ = rdb.Close()
-		_ = sqlDB.Close()
-	}
-	return svc, relayer, cleanup, nil
+	ok = true
+	return svc, relayer, closer.Func(), nil
 }
-
 func consumeLoop(ctx context.Context, cfg syscfg.Config, svc *logic.Service, logger *slog.Logger) {
 	consumer := kafka.NewConsumer(cfg.Kafka.Brokers, cfg.Kafka.Group, cfg.Kafka.Topics)
 	defer func() { _ = consumer.Close() }()

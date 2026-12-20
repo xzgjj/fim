@@ -167,6 +167,9 @@ func (c *Config) checkAuth() []string {
 	if c.Auth.Producer == "" {
 		problems = append(problems, "auth.producer is required")
 	}
+	if _, err := validate.New(c.Rules()); err != nil {
+		problems = append(problems, "auth validation rules invalid: "+err.Error())
+	}
 	problems = append(problems, c.checkOutbox()...)
 	return problems
 }
