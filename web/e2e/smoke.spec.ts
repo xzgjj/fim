@@ -125,7 +125,8 @@ test("logged-in main shell shows active announcement banner and dismisses in mem
   expect(activeCalls).toBeGreaterThan(0);
   await page.getByTestId("dismiss-announcements").click();
   await expect(banner).toHaveCount(0);
-  await page.goto("/contacts");
+  await page.getByTestId("nav-contacts").click();
+  await expect(page.getByTestId("contacts-view")).toBeVisible();
   await expect(page.getByTestId("active-announcement")).toHaveCount(0);
   await context.close();
 });
