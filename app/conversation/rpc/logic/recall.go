@@ -74,7 +74,7 @@ func (s *Service) recallInTx(ctx context.Context, tx model.Store, convID, uid, m
 		return recallResp(msg, conv.ID, recalledTime(msg)), nil
 	}
 	now := s.o.Now()
-	if now.Sub(msg.CreatedAt) > s.o.Limits.RecallWindow {
+	if now.Sub(msg.CreatedAt) > s.CurrentRecallWindow() {
 		return nil, errno.New(errno.RecallExpired, "超过24小时不可撤回")
 	}
 	if err := tx.MarkMessageRecalled(ctx, msg.ID, now); err != nil {

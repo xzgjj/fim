@@ -40,6 +40,17 @@ GroupRPC:
     - 127.0.0.1:9097
   Timeout: 2s
 
+SystemRPC:
+  Endpoints:
+    - 127.0.0.1:9099
+  Timeout: 2s
+
+Config:
+  RefreshInterval: 30s
+
+Admin:
+  Token: "fim-dev-admin-token" # dev 占位，生产通过 FIM_ADMIN_TOKEN 注入
+
 Conv:
   TextMaxLen: 2000 # spec 产品上限；M2 压测验证通过，保持 2000
   HistoryPageSize: 30

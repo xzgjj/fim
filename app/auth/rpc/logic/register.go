@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"fim/app/auth/rpc/model"
 	authpb "fim/app/auth/rpc/pb"
 	userpb "fim/app/user/rpc/pb"
 	"fim/pkg/errno"
+	"fim/pkg/outbox"
 )
 
 // Register creates a pending account, creates the user profile via user RPC
@@ -55,11 +57,25 @@ func (s *Service) Register(ctx context.Context, req *authpb.RegisterReq) (*authp
 			slog.Bool("pendingRemoved", s.removePendingAccount(ctx, accountID)), slog.Any("error", err))
 		return nil, errno.New(errno.InternalError, "注册失败，请重试")
 	}
-	if err := s.opts.Store.ActivateAccount(ctx, accountID, now); err != nil {
+	ev := s.newEvent(ctx, EventTypeUserRegister, userKey(userID), map[string]any{
+		"userId": userIDInt64(userID), "registeredAt": now.UnixMilli(),
+	})
+	if es, ok := s.opts.Store.(activateEventStore); ok {
+		if err := es.ActivateAccountWithEvent(ctx, accountID, now, ev); err != nil {
+			s.opts.Logger.Error("register: activate account failed", slog.Uint64("accountId", accountID), slog.Any("error", err))
+			return nil, errno.New(errno.InternalError, "注册失败，请重试")
+		}
+	} else if err := s.opts.Store.ActivateAccount(ctx, accountID, now); err != nil {
 		s.opts.Logger.Error("register: activate account failed", slog.Uint64("accountId", accountID), slog.Any("error", err))
 		return nil, errno.New(errno.InternalError, "注册失败，请重试")
 	}
 	return &authpb.RegisterResp{UserID: userIDInt64(userID)}, nil
+}
+
+// activateEventStore is the optional outbox-capable activation port;
+// production GormStore implements it so user.register lands atomically.
+type activateEventStore interface {
+	ActivateAccountWithEvent(ctx context.Context, id uint64, now time.Time, ev outbox.Event) error
 }
 
 func (s *Service) removePendingAccount(ctx context.Context, accountID uint64) bool {

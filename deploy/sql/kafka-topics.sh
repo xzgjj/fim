@@ -16,6 +16,8 @@ topics=(
   im.event.group
   im.event.presence
   im.event.file
+  im.log.service
+  im.log.client
   im.event.dlq
 )
 

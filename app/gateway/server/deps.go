@@ -131,6 +131,10 @@ type Options struct {
 	Conv      ConversationClient
 	Group     GroupClient
 	File      FileClient
+	System    SystemClient
+	LogQuery  LogQueryClient
+	LogPub    LogPublisher
+	Online    func(ctx context.Context) int64
 	Call      CallSignaler
 	Presence  PresenceQuerier
 	PublicKey *rsa.PublicKey

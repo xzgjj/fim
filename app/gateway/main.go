@@ -26,6 +26,8 @@ import (
 	"fim/app/gateway/rpcapi"
 	"fim/app/gateway/server"
 	groupclient "fim/app/group/rpc/client"
+	logclient "fim/app/log/rpc/client"
+	systemclient "fim/app/system/rpc/client"
 	userclient "fim/app/user/rpc/client"
 	userpb "fim/app/user/rpc/pb"
 	"fim/pkg/jwtx"
@@ -163,6 +165,9 @@ type pushProducerAdapter struct{ p *pkgkafka.Producer }
 func (a pushProducerAdapter) Publish(ctx context.Context, topic, key string, value []byte) error {
 	return a.p.Send(ctx, topic, key, value)
 }
+func (a pushProducerAdapter) Send(ctx context.Context, topic, key string, value []byte) error {
+	return a.p.Send(ctx, topic, key, value)
+}
 func (a pushProducerAdapter) Close() error { return a.p.Close() }
 
 type pushConsumerAdapter struct{ c *pkgkafka.Consumer }
@@ -186,6 +191,8 @@ type gatewayClients struct {
 	conv     *convclient.Client
 	group    *groupclient.Client
 	file     *fileclient.Client
+	system   *systemclient.Client
+	logcli   *logclient.Client
 	producer *pkgkafka.Producer
 }
 
@@ -214,6 +221,18 @@ func initGatewayClients(cfg config.Config, addClose func(func())) (*gatewayClien
 		return nil, err
 	}
 	addClose(func() { _ = out.file.Close() })
+	if len(cfg.SystemRPC.Endpoints) > 0 {
+		if out.system, err = systemclient.New(cfg.SystemRPC.Endpoints, cfg.SystemRPC.Timeout); err != nil {
+			return nil, err
+		}
+		addClose(func() { _ = out.system.Close() })
+	}
+	if len(cfg.LogRPC.Endpoints) > 0 {
+		if out.logcli, err = logclient.New(cfg.LogRPC.Endpoints, cfg.LogRPC.Timeout); err != nil {
+			return nil, err
+		}
+		addClose(func() { _ = out.logcli.Close() })
+	}
 	out.producer = pkgkafka.NewProducer(cfg.Kafka.Brokers)
 	addClose(func() { _ = out.producer.Close() })
 	return out, nil
@@ -301,12 +320,21 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	if err != nil {
 		return fail(err)
 	}
-	app, err := server.New(server.Options{
+	opts := server.Options{
 		Config: cfg, Redis: rdb, Auth: authCli, Users: userCli,
 		Conv: convCli, Group: groupCli, File: fileCli, Call: callSvc,
 		Presence:  presenceAdapter{presence: presence, friends: friends},
 		PublicKey: pub, Logger: logger, Limiter: limiter, WSHandler: wsHub,
-	})
+		LogPub: pushProducerAdapter{p: kProducer},
+		Online: func(ctx context.Context) int64 { return int64(wsHub.ConnCount()) + peers.OnlineCount(ctx) },
+	}
+	if clients.system != nil {
+		opts.System = clients.system
+	}
+	if clients.logcli != nil {
+		opts.LogQuery = clients.logcli
+	}
+	app, err := server.New(opts)
 	if err != nil {
 		return fail(err)
 	}

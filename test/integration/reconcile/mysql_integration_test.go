@@ -10,14 +10,12 @@ import (
 	"time"
 
 	"fim/internal/reconcile"
+	"fim/test/integration/testutil"
 )
 
 func openIT(t *testing.T) *reconcile.Service {
 	t.Helper()
-	dsn := os.Getenv("FIM_TEST_MYSQL_DSN")
-	if dsn == "" {
-		t.Skip("FIM_TEST_MYSQL_DSN not set; skipping reconcile integration test")
-	}
+	dsn := testutil.MySQLDSN(t)
 	st, err := reconcile.Open(context.Background(), dsn)
 	if err != nil {
 		t.Fatalf("open: %v", err)

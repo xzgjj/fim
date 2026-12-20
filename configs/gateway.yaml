@@ -38,6 +38,19 @@ FileRPC:
     - 127.0.0.1:9096
   Timeout: 5s
 
+SystemRPC:
+  Endpoints:
+    - 127.0.0.1:9099
+  Timeout: 3s
+
+LogRPC:
+  Endpoints:
+    - 127.0.0.1:9098
+  Timeout: 3s
+
+Admin:
+  Token: "fim-dev-admin-token" # dev 占位，生产通过 FIM_ADMIN_TOKEN 注入
+
 GatewayRPC:
   ListenOn: 127.0.0.1:9094
   Timeout: 2s
@@ -103,6 +116,12 @@ RateLimit:
     Window: 1m
   UploadUser:
     Limit: 30 # [dev 占位，E3 实测回填] 单用户上传频率护栏
+    Window: 1m
+  AdminLoginIP:
+    Limit: 10 # [dev 占位，E3 实测回填]
+    Window: 1m
+  LogClient:
+    Limit: 60 # [dev 占位，E3 实测回填] 单用户客户端日志上报频率护栏
     Window: 1m
 
 # 文件上传与富媒体校验（spec4-1 / spec4-2）；数值为开发占位，需实测回填

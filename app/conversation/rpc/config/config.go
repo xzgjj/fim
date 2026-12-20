@@ -15,19 +15,22 @@ import (
 
 // Config is the conversation service configuration.
 type Config struct {
-	Name     string
-	NodeID   int64
-	ListenOn string
-	Timeout  int64 // zRPC timeout in milliseconds
-	Etcd     EtcdConfig
-	Log      LogConfig
-	MySQL    MySQLConfig
-	Redis    RedisConfig
-	Kafka    KafkaConfig
-	UserRPC  RPCConfig
-	GroupRPC RPCConfig
-	Conv     ConvOptions
-	Outbox   OutboxOptions
+	Name      string
+	NodeID    int64
+	ListenOn  string
+	Timeout   int64 // zRPC timeout in milliseconds
+	Etcd      EtcdConfig
+	Log       LogConfig
+	MySQL     MySQLConfig
+	Redis     RedisConfig
+	Kafka     KafkaConfig
+	UserRPC   RPCConfig
+	GroupRPC  RPCConfig
+	SystemRPC RPCConfig
+	Admin     AdminConfig
+	Config    ConfigOptions
+	Conv      ConvOptions
+	Outbox    OutboxOptions
 }
 
 // Shared config fragments.
@@ -37,6 +40,8 @@ type (
 	MySQLConfig   = configx.MySQLConfig
 	RedisConfig   = configx.RedisConfig
 	RPCConfig     = configx.RPCConfig
+	AdminConfig   = configx.AdminConfig
+	ConfigOptions = configx.ConfigOptions
 	OutboxOptions = configx.OutboxOptions
 )
 
@@ -83,11 +88,20 @@ func (c *Config) ApplyEnv(lookup func(string) string) {
 	configx.EnvList(lookup, "FIM_USER_RPC_ENDPOINTS", &c.UserRPC.Endpoints)
 	configx.EnvList(lookup, "FIM_GROUP_RPC_ENDPOINTS", &c.GroupRPC.Endpoints)
 	configx.EnvList(lookup, "FIM_KAFKA_BROKERS", &c.Kafka.Brokers)
+	configx.EnvList(lookup, "FIM_SYSTEM_RPC_ENDPOINTS", &c.SystemRPC.Endpoints)
+	configx.Env(lookup, "FIM_ADMIN_TOKEN", &c.Admin.Token)
+	configx.EnvDuration(lookup, "FIM_CONFIG_REFRESH_INTERVAL", &c.Config.RefreshInterval)
 	configx.Env(lookup, "FIM_LOG_LEVEL", &c.Log.Level)
 }
 
 // Check reviews required fields and consistency constraints after env overrides.
 func (c *Config) Check() error {
+	if c.Config.RefreshInterval < 0 {
+		return errors.New("conversation config invalid: config.refresh_interval must not be negative")
+	}
+	if c.Config.RefreshInterval == 0 {
+		c.Config.RefreshInterval = 30 * time.Second
+	}
 	var problems []string
 	if c.ListenOn == "" || c.Timeout <= 0 {
 		problems = append(problems, "listenOn and positive timeout are required")

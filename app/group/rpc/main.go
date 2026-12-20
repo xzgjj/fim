@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"log/slog"
 	"os"
@@ -16,8 +17,10 @@ import (
 	"fim/app/group/rpc/logic"
 	"fim/app/group/rpc/model"
 	groupb "fim/app/group/rpc/pb"
+	systemclient "fim/app/system/rpc/client"
 	userclient "fim/app/user/rpc/client"
 	userpb "fim/app/user/rpc/pb"
+	"fim/pkg/hotconfig"
 	"fim/pkg/idgen"
 	"fim/pkg/kafka"
 	"fim/pkg/lifecycle"
@@ -54,6 +57,7 @@ func main() {
 	defer bg.Stop(5 * time.Second)
 	bg.Go("outbox relay", func(ctx context.Context) { outbox.RunRelay(ctx, relayer, cfg.Outbox.RelayInterval, logger) })
 	bg.Go("outbox retention", func(ctx context.Context) { outbox.RunRelayerRetention(ctx, relayer, cfg.Outbox.Retention, logger) })
+	bg.Go("config refresh", func(ctx context.Context) { runConfigRefresh(ctx, cfg, svc, logger) })
 
 	srv, err := rpcboot.NewServer(rpcboot.ServerConfig{
 		Name: cfg.Name, ListenOn: cfg.ListenOn, Timeout: cfg.Timeout,
@@ -107,6 +111,35 @@ func (a convAdapter) CreateGroupConversation(ctx context.Context, groupID int64,
 func (a convAdapter) DisbandGroupConversation(ctx context.Context, groupID int64) error {
 	_, err := a.c.DisbandGroupConversation(ctx, &convpb.DisbandGroupConversationReq{GroupID: groupID})
 	return err
+}
+
+func runConfigRefresh(ctx context.Context, cfg groupcfg.Config, svc *logic.Service, logger *slog.Logger) {
+	if len(cfg.SystemRPC.Endpoints) == 0 {
+		return
+	}
+	client, err := systemclient.New(cfg.SystemRPC.Endpoints, cfg.SystemRPC.Timeout)
+	if err != nil {
+		logger.Warn("config refresh client init failed", slog.Any("error", err))
+		return
+	}
+	defer func() { _ = client.Close() }()
+	fallback := cfg.Group.MaxMember
+	watcher := hotconfig.Watcher{
+		Fetcher:  systemclient.ConfigFetcher{Client: client, Token: cfg.Admin.Token},
+		Keys:     []string{"group.max_member"},
+		Interval: cfg.Config.RefreshInterval,
+		Logger:   logger,
+		Apply: func(values map[string]json.RawMessage) {
+			limit := fallback
+			if raw, ok := values["group.max_member"]; ok {
+				if n, ok := hotconfig.PositiveInt(raw); ok && n <= 10000 {
+					limit = n
+				}
+			}
+			svc.SetMaxMember(limit)
+		},
+	}
+	watcher.Run(ctx)
 }
 
 func buildService(cfg groupcfg.Config, logger *slog.Logger) (*logic.Service, *outbox.Relayer, func(), error) {

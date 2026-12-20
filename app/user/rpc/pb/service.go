@@ -27,6 +27,7 @@ type UserServer interface {
 	IsBlocked(ctx context.Context, req *IsBlockedReq) (*IsBlockedResp, error)
 	AdminSetUserStatus(ctx context.Context, req *AdminSetUserStatusReq) (*AdminSetUserStatusResp, error)
 	AdminListUsers(ctx context.Context, req *AdminListUsersReq) (*AdminListUsersResp, error)
+	CountUsers(ctx context.Context, req *CountUsersReq) (*CountUsersResp, error)
 }
 
 // RegisterUserServer registers srv on the gRPC server.
@@ -56,6 +57,7 @@ var UserServiceDesc = grpc.ServiceDesc{
 		{MethodName: "IsBlocked", Handler: rpcx.UnaryHandler(newIsBlockedResp, UserServer.IsBlocked)},
 		{MethodName: "AdminSetUserStatus", Handler: rpcx.UnaryHandler(newAdminSetUserStatusResp, UserServer.AdminSetUserStatus)},
 		{MethodName: "AdminListUsers", Handler: rpcx.UnaryHandler(newAdminListUsersResp, UserServer.AdminListUsers)},
+		{MethodName: "CountUsers", Handler: rpcx.UnaryHandler(newCountUsersResp, UserServer.CountUsers)},
 	},
 	Streams:  []grpc.StreamDesc{},
 	Metadata: "app/user/rpc/user.proto",

@@ -51,14 +51,17 @@ func testKey(t *testing.T) *rsa.PrivateKey {
 }
 
 type gwHarness struct {
-	t     *testing.T
-	app   *server.App
-	auth  *fakes.GatewayAuth
-	users *fakes.GatewayUsers
-	group *fakeGroupClient
-	mr    *miniredis.Miniredis
-	rdb   *redis.Client
-	key   *rsa.PrivateKey
+	t        *testing.T
+	app      *server.App
+	auth     *fakes.GatewayAuth
+	users    *fakes.GatewayUsers
+	group    *fakeGroupClient
+	system   *fakeSystem
+	logQuery *fakeLogQuery
+	logPub   *fakeLogPublisher
+	mr       *miniredis.Miniredis
+	rdb      *redis.Client
+	key      *rsa.PrivateKey
 }
 
 func newGW(t *testing.T, mutate func(*config.Config)) *gwHarness {
@@ -76,6 +79,7 @@ func newGW(t *testing.T, mutate func(*config.Config)) *gwHarness {
 			WSHandshake:  ratelimitRule(100),
 		},
 	}
+	cfg.Admin.Token = "admin-internal"
 	if mutate != nil {
 		mutate(&cfg)
 	}
@@ -83,15 +87,22 @@ func newGW(t *testing.T, mutate func(*config.Config)) *gwHarness {
 	auth := &fakes.GatewayAuth{}
 	users := &fakes.GatewayUsers{}
 	group := &fakeGroupClient{}
+	system := &fakeSystem{}
+	logQuery := &fakeLogQuery{}
+	logPub := &fakeLogPublisher{}
 	app, err := server.New(server.Options{
-		Config: cfg, Redis: rdb, Auth: auth, Users: users, Group: group,
+		Config: cfg, Redis: rdb, Auth: auth, Users: users, Group: group, System: system,
+		LogQuery: logQuery, LogPub: logPub,
 		PublicKey: &key.PublicKey,
 		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
-	return &gwHarness{t: t, app: app, auth: auth, users: users, group: group, mr: mr, rdb: rdb, key: key}
+	return &gwHarness{
+		t: t, app: app, auth: auth, users: users, group: group, system: system,
+		logQuery: logQuery, logPub: logPub, mr: mr, rdb: rdb, key: key,
+	}
 }
 
 func ratelimitRule(limit int) ratelimit.Rule {

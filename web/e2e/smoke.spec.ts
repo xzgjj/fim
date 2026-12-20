@@ -96,3 +96,37 @@ test("history uses cursor pagination and loading older messages does not force s
   expect(after.max - after.top).toBeGreaterThan(runtime.ui.scrollBottomThreshold);
   await context.close();
 });
+
+test("logged-in main shell shows active announcement banner and dismisses in memory", async ({ browser }) => {
+  const backend = new MockBackend();
+  const context = await browser.newContext();
+  await backend.install(context);
+  let activeCalls = 0;
+  await context.route("**/api/v1/announcements/active", async (route) => {
+    activeCalls += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        code: 0,
+        message: "ok",
+        traceId: "e2e",
+        data: { items: [{ id: 3, title: "系统维护通知", content: "今晚 23:00 进行维护", publishedAt: 1700000000000 }] }
+      })
+    });
+  });
+  const page = await context.newPage();
+  await loginAs(page, "alice");
+  await expect(page.getByTestId("chat-view")).toBeVisible();
+  const banner = page.getByTestId("active-announcement");
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText("系统维护通知");
+  await expect(banner).toContainText("今晚 23:00 进行维护");
+  expect(activeCalls).toBeGreaterThan(0);
+  await page.getByTestId("dismiss-announcements").click();
+  await expect(banner).toHaveCount(0);
+  await page.getByTestId("nav-contacts").click();
+  await expect(page.getByTestId("contacts-view")).toBeVisible();
+  await expect(page.getByTestId("active-announcement")).toHaveCount(0);
+  await context.close();
+});

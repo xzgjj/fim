@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS sys_admin (
   password_hash VARCHAR(100)    NOT NULL,
   role          VARCHAR(16)     NOT NULL DEFAULT 'operator',
   status        TINYINT         NOT NULL DEFAULT 0,
+  must_change_password TINYINT  NOT NULL DEFAULT 1,
   last_login_at DATETIME(3)     NULL DEFAULT NULL,
   created_at    DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at    DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
@@ -90,4 +91,23 @@ CREATE TABLE IF NOT EXISTS stat_daily (
   recall_cnt      BIGINT       NOT NULL DEFAULT 0,
   updated_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (stat_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+-- system 服务审计事件经本库 outbox 中继到 im.log.service。
+CREATE TABLE IF NOT EXISTS outbox_event (
+  id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  event_id      VARCHAR(36)     NOT NULL,
+  topic         VARCHAR(128)    NOT NULL,
+  msg_key       VARCHAR(128)    NOT NULL DEFAULT '',
+  payload       JSON            NOT NULL,
+  status        TINYINT         NOT NULL DEFAULT 0,
+  retry_count   INT             NOT NULL DEFAULT 0,
+  created_at    DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  published_at  DATETIME(3)     NULL DEFAULT NULL,
+  next_retry_at DATETIME(3)     NULL DEFAULT NULL,
+  locked_until  DATETIME(3)     NULL DEFAULT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_event_id (event_id),
+  KEY idx_claim (status, next_retry_at, id),
+  KEY idx_published (status, published_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

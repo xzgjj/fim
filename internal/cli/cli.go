@@ -18,6 +18,8 @@ import (
 	filecfg "fim/app/file/rpc/config"
 	gwcfg "fim/app/gateway/config"
 	groupcfg "fim/app/group/rpc/config"
+	logcfg "fim/app/log/rpc/config"
+	syscfg "fim/app/system/rpc/config"
 	usercfg "fim/app/user/rpc/config"
 	"fim/internal/reconcile"
 )
@@ -39,7 +41,8 @@ const (
 const usageText = `usage: fim <command> [flags]
 commands:
   version                              print version metadata
-  config check -f <file> --service <gateway|auth|user|conversation|file|group>
+  admin hash-password                  read a password from stdin and print its bcrypt hash
+  config check -f <file> --service <gateway|auth|user|conversation|file|group|log|system>
   health --url <base-url> [--timeout 3s]
   reconcile [--conversation-dsn dsn] [--group-dsn dsn] [--user-dsn dsn] [--file-dsn dsn] [--fix] [--json]
   outbox replay --dsn dsn [--ids id,id] [--limit 100] [--json]
@@ -47,6 +50,11 @@ commands:
 
 // Run executes the CLI with args (excluding argv[0]) and returns an exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
+	return RunWithInput(args, os.Stdin, stdout, stderr)
+}
+
+// RunWithInput is Run with an explicit stdin reader for testability.
+func RunWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		writeUsage(stderr)
 		return ExitUsage
@@ -59,6 +67,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		}
 		_, _ = fmt.Fprintf(stdout, "fim %s (commit %s, built %s)\n", Version, Commit, BuildTime)
 		return ExitOK
+	case "admin":
+		return runAdmin(args[1:], stdin, stdout, stderr)
 	case "config":
 		return runConfig(args[1:], stdout, stderr)
 	case "health":
@@ -87,7 +97,7 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("config check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	path := fs.String("f", os.Getenv("FIM_CONFIG"), "config yaml path")
-	service := fs.String("service", "", "service name: gateway|auth|user|conversation|file|group")
+	service := fs.String("service", "", "service name: gateway|auth|user|conversation|file|group|log|system")
 	if err := fs.Parse(args[1:]); err != nil {
 		return ExitUsage
 	}
@@ -109,8 +119,12 @@ func runConfig(args []string, stdout, stderr io.Writer) int {
 		err = checkFile(*path)
 	case "group":
 		err = checkGroup(*path)
+	case "log":
+		err = checkLog(*path)
+	case "system":
+		err = checkSystem(*path)
 	default:
-		_, _ = fmt.Fprintln(stderr, "config check: --service must be gateway, auth, user, conversation, file or group")
+		_, _ = fmt.Fprintln(stderr, "config check: --service must be gateway, auth, user, conversation, file, group, log or system")
 		return ExitUsage
 	}
 	if err != nil {
@@ -158,6 +172,12 @@ func checkFile(path string) error { return checkConfig[filecfg.Config](path, fil
 
 // checkGroup validates the group service configuration.
 func checkGroup(path string) error { return checkConfig[groupcfg.Config](path, groupcfg.Load) }
+
+// checkLog validates the log service configuration.
+func checkLog(path string) error { return checkConfig[logcfg.Config](path, logcfg.Load) }
+
+// checkSystem validates the system service configuration.
+func checkSystem(path string) error { return checkConfig[syscfg.Config](path, syscfg.Load) }
 
 func runHealth(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("health", flag.ContinueOnError)

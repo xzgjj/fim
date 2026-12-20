@@ -1,4 +1,4 @@
-package system_test
+package platform_test
 
 import (
 	"context"

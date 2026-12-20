@@ -149,7 +149,7 @@ func (s *Service) checkInviteCandidates(ctx context.Context, req *groupb.InviteM
 	if err != nil {
 		return nil, err
 	}
-	if len(candidates)+1 > s.o.Limits.MaxMember {
+	if len(candidates)+1 > s.CurrentMaxMember() {
 		return nil, errno.New(errno.GroupMemberFull, "群成员已达上限")
 	}
 	users, err := s.loadUsers(ctx, candidates)
@@ -199,7 +199,7 @@ func (s *Service) inviteInTx(ctx context.Context, tx model.Store, req *groupb.In
 	if err != nil {
 		return 0, err
 	}
-	if int(info.MemberCount)+len(plans) > s.o.Limits.MaxMember {
+	if int(info.MemberCount)+len(plans) > s.CurrentMaxMember() {
 		return 0, errno.New(errno.GroupMemberFull, "群成员已达上限")
 	}
 	return s.addInvitedRows(ctx, tx, info, req.OperatorID, plans, now)

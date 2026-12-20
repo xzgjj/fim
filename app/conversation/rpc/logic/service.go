@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -110,7 +111,8 @@ type Options struct {
 
 // Service implements pb.ConversationServer.
 type Service struct {
-	o Options
+	o            Options
+	recallWindow atomic.Int64
 }
 
 // New validates options and builds the service.
@@ -133,7 +135,26 @@ func New(o Options) (*Service, error) {
 	if o.DedupTTL <= 0 {
 		o.DedupTTL = 72 * time.Hour
 	}
-	return &Service{o: o}, nil
+	svc := &Service{o: o}
+	svc.recallWindow.Store(int64(o.Limits.RecallWindow))
+	return svc, nil
+}
+
+// SetRecallWindow updates the hot-refreshable recall window at runtime.
+func (s *Service) SetRecallWindow(d time.Duration) bool {
+	if d <= 0 {
+		return false
+	}
+	s.recallWindow.Store(int64(d))
+	return true
+}
+
+// CurrentRecallWindow returns the active recall window.
+func (s *Service) CurrentRecallWindow() time.Duration {
+	if d := time.Duration(s.recallWindow.Load()); d > 0 {
+		return d
+	}
+	return s.o.Limits.RecallWindow
 }
 
 func checkLimits(l Limits) error {

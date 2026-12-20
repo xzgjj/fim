@@ -1,0 +1,18 @@
+[Unit]
+Description=FIM Unified Log Service
+After=network-online.target fim-mysql.service fim-redis.service fim-etcd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@FIM_ROOT@
+Environment=FIM_CONFIG=@FIM_ETC@/log.yaml
+EnvironmentFile=-@FIM_ETC@/log.env
+ExecStart=@FIM_ROOT@/build/bin/fim-log
+Restart=on-failure
+RestartSec=2
+KillSignal=SIGTERM
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

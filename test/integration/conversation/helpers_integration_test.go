@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -22,6 +21,7 @@ import (
 	"fim/pkg/errno"
 	"fim/pkg/outbox"
 	"fim/pkg/rpcboot"
+	"fim/test/integration/testutil"
 )
 
 var integrationTestTopics = []string{
@@ -39,10 +39,7 @@ func allocID() int64 { return atomic.AddInt64(&nextTestID, 1) }
 // tables plus the shared outbox table. Tests skip when the DSN is absent.
 func openIntegrationDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := os.Getenv("FIM_TEST_MYSQL_DSN")
-	if dsn == "" {
-		t.Skip("FIM_TEST_MYSQL_DSN not set; skipping real MySQL conversation integration test")
-	}
+	dsn := testutil.MySQLDSN(t)
 	db, sqlDB, err := rpcboot.OpenMySQL(dsn)
 	if err != nil {
 		t.Fatalf("open mysql: %v", err)

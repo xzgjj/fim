@@ -5,7 +5,6 @@ package group_integration_test
 import (
 	"context"
 	"errors"
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -15,6 +14,7 @@ import (
 
 	"fim/app/group/rpc/model"
 	"fim/pkg/rpcboot"
+	"fim/test/integration/testutil"
 )
 
 func igNoErr(t *testing.T, err error, msg string) {
@@ -33,10 +33,7 @@ func igTrue(t *testing.T, ok bool, format string, args ...any) {
 
 func openGroupTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := os.Getenv("FIM_TEST_MYSQL_DSN")
-	if dsn == "" {
-		t.Skip("FIM_TEST_MYSQL_DSN not set; skipping real MySQL group integration test")
-	}
+	dsn := testutil.MySQLDSN(t)
 	db, sqlDB, err := rpcboot.OpenMySQL(dsn)
 	igNoErr(t, err, "open mysql")
 	t.Cleanup(func() { _ = sqlDB.Close() })

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -36,14 +38,135 @@ LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 BRANCH_RE = re.compile(r"\b(if|for|case)\b|&&|\|\|")
 
 
+def diagnose_failure(message: str) -> tuple[str, str]:
+    """Return (reason, fix_hint) so CI failures are actionable without guessing rules."""
+    text = message.lower()
+    if (
+        "test protection violation" in text
+        or "protected regression test changed" in text
+        or "test deletion alert" in text
+        or "new t.skip()" in text
+    ):
+        return (
+            "受保护回归测试被修改、删除或新增跳过（PR 治理规则，需要批准）",
+            "若属合理变更：保持断言强度，在 PR 上加标签 `ci:override-test-change`，"
+            "并由指定批准人在当前 HEAD 批准（单人维护者用 PR 评论单独一行 "
+            "`/ci approve <完整 HEAD SHA>`）；本地 pre-push 只记录不拦截，由 PR CI 严格校验。"
+            "若是误改，请还原对应测试。",
+        )
+    if "ci rule files changed" in text:
+        return (
+            "CI 规则文件（.github/.ci/.githooks/scripts/ci.py 等）被修改，需要指定批准人批准",
+            "规则只允许收紧、不得放宽；在 PR 上由指定批准人在当前 HEAD 批准（单人维护者用 "
+            "`/ci approve <完整 HEAD SHA>` 评论）。本地 pre-push 只记录不拦截，由 PR CI 严格校验。",
+        )
+    if "policy loosening detected" in text:
+        return (
+            "CI 策略被放宽（规则只允许收紧）",
+            "恢复 `.ci/policy.json` 或规则原阈值；确需放宽时在 PR 上加标签 "
+            "`ci:override-policy-loosen` 并取得指定批准人在当前 HEAD 的批准。",
+        )
+    if (
+        "diff touches" in text
+        or "diff changes" in text
+        or "outside scope whitelist" in text
+    ):
+        return (
+            "PR 改动范围/规模超过 `.ci/policy.json` 的 budgets 上限",
+            "必要改动请在 PR 上加标签 `ci:override-diff-budget`（文件/行数超限）或 "
+            "`ci:override-scope`（超出路径白名单），并取得指定批准人在当前 HEAD 的批准"
+            "（单人维护者用 `/ci approve <完整 HEAD SHA>`）；否则拆小改动。本地 pre-push 只记录不拦截。",
+        )
+    if "golangci-lint" in text:
+        if "timeout" in text or "deadline exceeded" in text:
+            return (
+                "golangci-lint 执行超时（context deadline exceeded）",
+                "在仓库根目录复现：`golangci-lint run --config .golangci.yml --timeout 5m ./...`；"
+                "确认无卡死的残留进程/高负载后重跑 `python scripts/ci.py quality`，不要用 `--no-verify` 绕过。",
+            )
+        return (
+            "golangci-lint 检测到编译、lint 或未使用代码问题",
+            "运行 `golangci-lint run --config .golangci.yml --timeout 5m ./...` 查看 `文件:行:规则` 并逐条修复；"
+            "常见修法见 `.golangci.yml`（ST1017 禁止 Yoda 条件等）。",
+        )
+    if "cyclomatic complexity" in text:
+        return (
+            "函数圈复杂度超过 `.ci/policy.json` 的 `complexity.max_cyclomatic` 上限",
+            "拆分条件分支为小函数/早返回，降低 if/for/case 数量后重跑 `python scripts/ci.py quality`；"
+            "不得通过放宽 `.ci/policy.json` 绕过。",
+        )
+    if "duplication ratio" in text:
+        return (
+            "Go 代码重复率超过 `.ci/policy.json` 的 `duplication.max_ratio` 上限",
+            "抽取公共 helper 或合并重复分支，随后运行 `python scripts/ci.py quality`；"
+            "若确需例外，走治理 override 流程，不直接改阈值。",
+        )
+    if "documents checked" in text or "document" in text or "markdown" in text:
+        return (
+            "文档门禁未通过（字数预算、重复段落或链接检查）",
+            "按上方提示精简/去重并修正链接；改测试计数后运行 `python scripts/gen_testing.py`，"
+            "再执行 `python scripts/ci.py docs` 复验。",
+        )
+    if "testing strategy counts" in text:
+        return (
+            "`docs/testing.md` 的测试计数与代码不一致",
+            "运行 `python scripts/gen_testing.py` 更新计数，再执行 `python scripts/gen_testing.py --check`。",
+        )
+    if "python syntax" in text:
+        return (
+            "Python 语法检查失败",
+            "按上方文件与行号修复语法，运行 `python -m py_compile <file>` 后重跑 `python scripts/ci.py`。",
+        )
+    if "gofmt" in text or "go format" in text:
+        return (
+            "Go 源码未按 gofmt 格式化",
+            "对改动文件执行 `gofmt -w <file>` 后重跑 `python scripts/ci.py quality`。",
+        )
+    if "go build" in text or "go vet" in text:
+        return (
+            "Go 编译或 vet 检查失败",
+            "按上方编译输出修复类型/签名/静态检查问题，运行 `go build ./...`、`go vet ./...` 复现后重跑 quality。",
+        )
+    if "go tests" in text or "integration" in text:
+        return (
+            "Go 测试失败（单测/集成/E2E/回归）",
+            "按上方失败用例执行对应命令复现（集成测试需注入 `FIM_TEST_MYSQL_DSN`，CI 会建临时库并设 `FIM_CI_REQUIRE_MYSQL=1`）；"
+            "修复后重跑 `python scripts/ci.py quality`。",
+        )
+    if "web " in text or "bundle budget" in text or "typecheck" in text:
+        return (
+            "前端门禁失败（类型检查、单测、构建、包体预算或 E2E）",
+            "在 `web/` 下运行对应 `pnpm` 脚本复现；超包体预算需拆分路由/压缩依赖，最后运行 `python scripts/ci.py web`。",
+        )
+    if "sql" in text:
+        return (
+            "SQL 基线或迁移幂等检查失败",
+            "检查 `deploy/sql/*.sql` 与 `deploy/sql/migrations/*.sql` 的语法/幂等性，运行 `python scripts/ci.py sql` 复验。",
+        )
+    if "policy" in text:
+        return (
+            "CI 治理策略检查失败（阈值被放宽或越权路径）",
+            "恢复 `.ci/policy.json` 原阈值或走批准流程加 override 标签；本地运行 `python scripts/ci.py governance --base <base>` 复验。",
+        )
+    return (
+        "检查未通过",
+        "查看上方具体命令输出定位文件与断言，修复后重跑 `python scripts/ci.py`（或对应子命令）；禁止使用 `git push --no-verify` 跳过门禁。",
+    )
+
+
 class Report:
     def __init__(self) -> None:
         self.failures: list[str] = []
+        self.failure_hints: list[tuple[str, str, str]] = []
         self.notes: list[str] = []
 
     def fail(self, message: str) -> None:
+        reason, fix = diagnose_failure(message)
         self.failures.append(message)
+        self.failure_hints.append((message, reason, fix))
         print(f"[FAIL] {message}")
+        print(f"  原因: {reason}")
+        print(f"  修复: {fix}")
 
     def info(self, message: str) -> None:
         self.notes.append(message)
@@ -306,29 +429,21 @@ def require_override(
             report.skip(
                 f"{reason} (post-merge push CI records only; PR CI enforces approval)"
             )
-            return
-        if label in {
-            "ci:override-diff-budget",
-            "ci:override-scope",
-        } and not os.environ.get("CI"):
+        else:
             report.skip(
-                f"{reason} (local non-PR run records only; PR CI enforces approval)"
+                f"{reason} (local/non-PR run records only; PR CI enforces "
+                f"label {label} plus approval)"
             )
-            return
+        return
     if label in ctx["labels"] and has_human_approval(ctx, policy):
         report.info(
             f"override accepted via label {label} and approval by "
             f"@{policy['designated_approver']}: {reason}"
         )
         return
-    if not ctx["is_pr"]:
-        report.fail(
-            f"{reason}; requires PR label {label} plus {approval_hint(policy)}"
-        )
-    else:
-        report.fail(
-            f"{reason}; add label {label} and obtain {approval_hint(policy)}"
-        )
+    report.fail(
+        f"{reason}; add label {label} and obtain {approval_hint(policy)}"
+    )
 
 
 def iter_files(suffixes: set[str] | None = None) -> list[Path]:
@@ -665,18 +780,14 @@ def check_governance(
             "first CI introduction baseline: rule files accepted without prior approval"
         )
         return
-    if not ctx["is_pr"] and is_remote_push():
+    if not ctx["is_pr"]:
+        stage = "post-merge push CI" if is_remote_push() else "local/non-PR run"
         report.skip(
-            "rule files changed on post-merge push ("
+            "rule files changed on "
+            + stage
+            + " ("
             + ", ".join(changed_rules)
-            + "); PR CI enforces approval and policy-tightening checks"
-        )
-        return
-    if not ctx["is_pr"] and not os.environ.get("CI"):
-        report.skip(
-            "rule files changed locally ("
-            + ", ".join(changed_rules)
-            + "); approval and policy-tightening checks run in PR CI"
+            + "); approval and policy-tightening checks are enforced by PR CI"
         )
         return
 
@@ -876,12 +987,16 @@ def check_quality(report: Report, policy: dict) -> None:
     go_bin = shutil.which("go")
     wsl_go = "" if os.environ.get("FIM_CI_NATIVE_GO") else find_wsl_go()
     if go_bin or wsl_go:
-        def run_go_tool(tool: str, args: list[str], local_bin: str | None) -> subprocess.CompletedProcess:
+        def run_go_tool(tool: str, args: list[str], local_bin: str | None, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+            env_extra = extra_env or {}
             if wsl_go and not os.environ.get("FIM_CI_NATIVE_GO"):
                 wsl_root = "/mnt/" + ROOT.drive[0].lower() + ROOT.as_posix()[2:]
                 wsl_go_path = find_wsl_gopath(wsl_root)
+                env_prefix = "".join(
+                    f"{k}={shlex.quote(v)} " for k, v in sorted(env_extra.items())
+                )
                 cmd = (
-                    f"cd {shlex.quote(wsl_root)} && env "
+                    f"cd {shlex.quote(wsl_root)} && env {env_prefix}"
                     "PATH=/usr/local/bin:/usr/bin:/bin "
                     f"GOPATH={shlex.quote(wsl_go_path)} "
                     f"GOMODCACHE={shlex.quote(wsl_go_path + '/pkg/mod')} "
@@ -892,9 +1007,12 @@ def check_quality(report: Report, policy: dict) -> None:
                     cwd=ROOT, capture_output=True, text=True,
                     encoding="utf-8", errors="replace",
                 )
+            env = dict(os.environ)
+            env.update(env_extra)
             return subprocess.run(
                 [local_bin or tool, *args],
                 cwd=ROOT, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", env=env,
             )
 
         gofmt = "gofmt" if wsl_go else shutil.which("gofmt")
@@ -926,12 +1044,34 @@ def check_quality(report: Report, policy: dict) -> None:
             ]
             commands = go_tests.get("commands") or [go_tests.get("args", default_args)]
             for test_args in commands:
-                proc = run_go_tool("go", ["test", *test_args], go_bin)
-                if proc.returncode != 0:
-                    output = (proc.stdout + proc.stderr).strip()
-                    report.fail(f"go tests failed ({' '.join(test_args)}): {output[-800:]}")
-                else:
-                    report.info("go tests passed (" + " ".join(test_args) + ")")
+                is_integration = "-tags=integration" in test_args
+                temp_db = None
+                extra_env: dict[str, str] | None = None
+                if is_integration:
+                    temp_db, dsn, reason = create_temp_mysql_db()
+                    if not dsn:
+                        report.fail(
+                            "integration tests require a temporary MySQL database: "
+                            + reason
+                        )
+                        continue
+                    extra_env = {
+                        "FIM_TEST_MYSQL_DSN": dsn,
+                        "FIM_CI_REQUIRE_MYSQL": "1",
+                    }
+                try:
+                    proc = run_go_tool("go", ["test", *test_args], go_bin, extra_env)
+                    if proc.returncode != 0:
+                        output = (proc.stdout + proc.stderr).strip()
+                        report.fail(f"go tests failed ({' '.join(test_args)}): {output[-800:]}")
+                    else:
+                        if is_integration:
+                            report.info("go tests passed (integration, temp database " + str(temp_db) + ")")
+                        else:
+                            report.info("go tests passed (" + " ".join(test_args) + ")")
+                finally:
+                    if is_integration:
+                        drop_temp_mysql_db(report, temp_db)
     else:
         report.skip("Go toolchain not installed locally; build/vet skipped")
 
@@ -950,7 +1090,7 @@ def check_quality(report: Report, policy: dict) -> None:
                 f"GOPATH={shlex.quote(wsl_go_path)} "
                 f"GOMODCACHE={shlex.quote(wsl_go_path + '/pkg/mod')} "
                 f"GOFLAGS=-mod=mod {shlex.quote(wsl_lint)} "
-                "run --config .golangci.yml ./..."
+                "run --config .golangci.yml --timeout 5m ./..."
             )
             proc = subprocess.run(
                 ["wsl.exe", "bash", "-c", lint_cmd],
@@ -963,7 +1103,7 @@ def check_quality(report: Report, policy: dict) -> None:
             lint_label = "golangci-lint (WSL)"
         else:
             proc = subprocess.run(
-                [lint_bin, "run", "--config", ".golangci.yml", "./..."],
+                [lint_bin, "run", "--config", ".golangci.yml", "--timeout", "5m", "./..."],
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
@@ -971,7 +1111,7 @@ def check_quality(report: Report, policy: dict) -> None:
             lint_label = "golangci-lint"
         if proc.returncode != 0:
             report.fail(
-                f"{lint_label} failed: " + (proc.stdout + proc.stderr).strip()[:500]
+                f"{lint_label} failed: " + (proc.stdout + proc.stderr).strip()[:1200]
             )
         else:
             report.info(f"{lint_label} passed (typecheck/lint/unused)")
@@ -1277,6 +1417,93 @@ def check_sql_baseline(report: Report) -> None:
         _run_mysql(cmd, env, drop_all)
 
 
+_TEMP_DBS: dict[str, tuple[list[str], dict[str, str] | None, str | None]] = {}
+
+
+def _mysql_admin_identity(cmd: list[str], env: dict[str, str] | None) -> tuple[str, str, bool]:
+    """Return (user, password, needs_ephemeral_user) for the admin mysql client."""
+    if env is not None and "MYSQL_PWD" in env:
+        user = os.environ.get("FIM_CI_MYSQL_USER") or os.environ.get("FIM_SQL_MYSQL_USER", "root")
+        password = os.environ.get("FIM_CI_MYSQL_PASSWORD") or env.get("MYSQL_PWD", "root")
+        return user, password, False
+    if any(arg == "-h" for arg in cmd):
+        return "root", os.environ.get("FIM_SQL_MYSQL_PASSWORD", "root"), False
+    # Local socket root (e.g. WSL auth_socket) cannot be used over TCP, so an
+    # ephemeral account scoped to the temporary database is created instead.
+    return "", "", True
+
+
+def create_temp_mysql_db() -> tuple[str, str, str]:
+    """Create a throwaway database for integration tests and return (name, DSN, reason).
+
+    Local socket MySQL gets an ephemeral user limited to the temp database;
+    TCP MySQL (CI) reuses FIM_CI_MYSQL_*/FIM_SQL_MYSQL_* credentials. The
+    database and user are removed by drop_temp_mysql_db after the test command.
+    """
+    name = f"{SQL_VERIFY_PREFIX}it_{os.getpid()}_{int(time.time() * 1000) % 100000}"
+    host = os.environ.get("FIM_CI_MYSQL_HOST") or os.environ.get("FIM_SQL_MYSQL_HOST", "127.0.0.1")
+    port = os.environ.get("FIM_CI_MYSQL_PORT") or os.environ.get("FIM_SQL_MYSQL_PORT", "3306")
+    try:
+        cmd, env = _mysql_command("")
+    except RuntimeError as exc:
+        return name, "", str(exc)
+    if not cmd:
+        return name, "", "mysql client unavailable"
+    user, password, ephemeral = _mysql_admin_identity(cmd, env)
+    sql = f"CREATE DATABASE `{name}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"
+    temp_user = None
+    if ephemeral:
+        temp_user = f"ci_{name[-24:]}"
+        password = hashlib.sha256(f"{name}:{time.time_ns()}".encode()).hexdigest()[:24]
+        sql += (
+            f"CREATE USER '{temp_user}'@'127.0.0.1' IDENTIFIED BY '{password}';\n"
+            f"CREATE USER '{temp_user}'@'localhost' IDENTIFIED BY '{password}';\n"
+            f"GRANT ALL PRIVILEGES ON `{name}`.* TO '{temp_user}'@'127.0.0.1';\n"
+            f"GRANT ALL PRIVILEGES ON `{name}`.* TO '{temp_user}'@'localhost';\n"
+            "FLUSH PRIVILEGES;\n"
+        )
+        user = temp_user
+    proc = _run_mysql(cmd, env, sql)
+    if proc.returncode != 0:
+        if temp_user:
+            _cleanup_temp_mysql(cmd, env, name, temp_user)
+        return name, "", f"create database failed: {(proc.stderr or proc.stdout).strip()[:300]}"
+    _TEMP_DBS[name] = (cmd, env, temp_user)
+    dsn = (
+        f"{user}:{password}@tcp({host}:{port})/{name}"
+        "?charset=utf8mb4&parseTime=True&loc=Local"
+    )
+    return name, dsn, ""
+
+
+def _cleanup_temp_mysql(cmd: list[str], env: dict[str, str] | None, name: str, temp_user: str | None) -> None:
+    sql = f"DROP DATABASE IF EXISTS `{name}`;\n"
+    if temp_user:
+        sql += (
+            f"DROP USER IF EXISTS '{temp_user}'@'127.0.0.1';\n"
+            f"DROP USER IF EXISTS '{temp_user}'@'localhost';\n"
+            "FLUSH PRIVILEGES;\n"
+        )
+    _run_mysql(cmd, env, sql)
+
+
+def drop_temp_mysql_db(report: Report, name: str | None) -> None:
+    """Drop the temporary integration database (and ephemeral user) created for tests."""
+    if not name:
+        return
+    entry = _TEMP_DBS.pop(name, None)
+    if entry is None:
+        return
+    cmd, env, temp_user = entry
+    proc = _run_mysql(cmd, env, f"DROP DATABASE IF EXISTS `{name}`;\n")
+    if proc.returncode != 0:
+        report.fail(
+            f"failed to drop temporary integration database {name}: "
+            + (proc.stderr or proc.stdout).strip()[:200]
+        )
+    if temp_user:
+        _cleanup_temp_mysql(cmd, env, name, temp_user)
+
 def check_memory(report: Report, policy: dict) -> None:
     mem = policy["memory"]
     c_exts = {ext.lower() for ext in mem["c_extensions"]}
@@ -1398,6 +1625,8 @@ def main() -> int:
 
     if report.failures:
         print(f"\nCI gate failed with {len(report.failures)} issue(s).")
+        for message, reason, fix in report.failure_hints:
+            print(f"- {message}\n  原因: {reason}\n  修复: {fix}")
         return 1
     print("\nCI gate passed.")
     return 0

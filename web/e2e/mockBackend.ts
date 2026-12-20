@@ -989,6 +989,7 @@ export class MockBackend {
       return this.restFileRoute(method, Number(fileMatch[1]!), userId, req.query.get("download") === "1");
     }
     if (method === "GET" && path === "/users/me") return envelopeOk(this.publicUser(userId));
+    if (method === "GET" && path === "/announcements/active") return envelopeOk({ items: [] });
     if (method === "PUT" && path === "/users/me") return this.restUpdateMe(body, userId);
     if (method === "GET" && path === "/users/search") return this.restSearchUsers(req.query, userId);
     const avatarMatch = /^\/users\/(\d+)\/avatar$/.exec(path);

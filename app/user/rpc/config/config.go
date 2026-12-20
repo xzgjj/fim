@@ -14,21 +14,23 @@ import (
 
 // Config is the user service configuration.
 type Config struct {
-	Name     string
-	NodeID   int64
-	ListenOn string
-	Timeout  int64
-	Etcd     EtcdConfig
-	Log      LogConfig
-	MySQL    MySQLConfig
-	Redis    RedisConfig
-	Kafka    KafkaConfig
-	User     UserOptions
-	Search   SearchOptions
-	Page     PageOptions
-	Friend   FriendOptions
-	Outbox   OutboxOptions
-	Admin    AdminConfig
+	Name      string
+	NodeID    int64
+	ListenOn  string
+	Timeout   int64
+	Etcd      EtcdConfig
+	Log       LogConfig
+	MySQL     MySQLConfig
+	Redis     RedisConfig
+	Kafka     KafkaConfig
+	User      UserOptions
+	Search    SearchOptions
+	Page      PageOptions
+	Friend    FriendOptions
+	Outbox    OutboxOptions
+	Admin     AdminConfig
+	SystemRPC RPCConfig
+	Config    ConfigOptions
 }
 
 // Shared config fragments.
@@ -39,6 +41,8 @@ type (
 	RedisConfig   = configx.RedisConfig
 	OutboxOptions = configx.OutboxOptions
 	AdminConfig   = configx.AdminConfig
+	RPCConfig     = configx.RPCConfig
+	ConfigOptions = configx.ConfigOptions
 )
 
 // KafkaConfig holds broker list, DLQ and auth-event consumer settings.
@@ -93,11 +97,19 @@ func (c *Config) ApplyEnv(lookup func(string) string) {
 	configx.Env(lookup, "FIM_REDIS_PASSWORD", &c.Redis.Password)
 	configx.EnvList(lookup, "FIM_KAFKA_BROKERS", &c.Kafka.Brokers)
 	configx.Env(lookup, "FIM_ADMIN_TOKEN", &c.Admin.Token)
+	configx.EnvList(lookup, "FIM_SYSTEM_RPC_ENDPOINTS", &c.SystemRPC.Endpoints)
+	configx.EnvDuration(lookup, "FIM_CONFIG_REFRESH_INTERVAL", &c.Config.RefreshInterval)
 	configx.Env(lookup, "FIM_LOG_LEVEL", &c.Log.Level)
 }
 
 // Check reviews required fields and consistency constraints.
 func (c *Config) Check() error {
+	if c.Config.RefreshInterval < 0 {
+		return errors.New("user config invalid: config.refresh_interval must not be negative")
+	}
+	if c.Config.RefreshInterval == 0 {
+		c.Config.RefreshInterval = 30 * time.Second
+	}
 	problems := make([]string, 0, 8)
 	if c.ListenOn == "" || c.Timeout <= 0 {
 		problems = append(problems, "listenOn and positive timeout are required")

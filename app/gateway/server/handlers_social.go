@@ -111,9 +111,8 @@ func (a *App) handleListFriends(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, size, err := parsePageParams(r)
-	if err != nil {
-		response.Write(w, r, nil, err)
+	page, size, ok := pageOrWrite(w, r)
+	if !ok {
 		return
 	}
 	resp, rpcErr := a.users.ListFriends(r.Context(), &userpb.ListFriendsReq{UserID: uid, Page: page, PageSize: size})
@@ -137,9 +136,8 @@ func (a *App) handleListFriendRequests(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, size, err := parsePageParams(r)
-	if err != nil {
-		response.Write(w, r, nil, err)
+	page, size, ok := pageOrWrite(w, r)
+	if !ok {
 		return
 	}
 	reqType := r.URL.Query().Get("type")

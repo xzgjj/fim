@@ -36,10 +36,11 @@ type Options struct {
 
 // Service implements userpb.UserServer.
 type Service struct {
-	opts  Options
-	admin adminauth.Authorizer
-	now   func() time.Time
-	idSeq atomic.Int64
+	opts      Options
+	admin     adminauth.Authorizer
+	now       func() time.Time
+	idSeq     atomic.Int64
+	searchMax atomic.Int64
 }
 
 // New validates options and builds a Service.
@@ -67,7 +68,25 @@ func New(opts Options) (*Service, error) {
 	applySocialDefaults(&opts)
 	svc := &Service{opts: opts, admin: adminauth.New(opts.AdminToken), now: opts.Now}
 	svc.idSeq.Store(opts.Now().UnixMilli() << 20)
+	svc.searchMax.Store(int64(opts.SearchMax))
 	return svc, nil
+}
+
+// SetSearchMax updates the hot-refreshable search result cap.
+func (s *Service) SetSearchMax(n int) bool {
+	if n <= 0 {
+		return false
+	}
+	s.searchMax.Store(int64(n))
+	return true
+}
+
+// CurrentSearchMax returns the active search result cap.
+func (s *Service) CurrentSearchMax() int {
+	if n := int(s.searchMax.Load()); n > 0 {
+		return n
+	}
+	return s.opts.SearchMax
 }
 
 func applySocialDefaults(opts *Options) {

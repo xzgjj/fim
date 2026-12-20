@@ -1,3 +1,5 @@
+import contextlib
+import io
 import re
 import unittest
 
@@ -204,6 +206,39 @@ class SelfApprovalTests(unittest.TestCase):
         )
         self.assertEqual(1, len(missing_approval.failures))
 
+    def test_override_defers_pr_only_approvals_in_local_non_pr_runs(self):
+        policy = {"designated_approver": "xzgjj", "ci": {"allow_self_approval": True}}
+        for label in (
+            "ci:override-test-change",
+            "ci:override-diff-budget",
+            "ci:override-scope",
+        ):
+            report = ci.Report()
+            with contextlib.redirect_stdout(io.StringIO()) as buffer:
+                ci.require_override(
+                    report,
+                    dict(self.ctx, is_pr=False),
+                    policy,
+                    label,
+                    "violation",
+                )
+            self.assertEqual([], report.failures, label)
+            self.assertTrue(
+                any("PR CI enforces" in note for note in report.notes), label
+            )
+            self.assertIn("PR CI enforces", buffer.getvalue())
+
+    def test_override_stays_strict_inside_pr_context(self):
+        policy = {"designated_approver": "xzgjj", "ci": {"allow_self_approval": True}}
+        ctx = dict(self.ctx, labels=set(), approvals=set(), comments=[])
+        report = ci.Report()
+        with contextlib.redirect_stdout(io.StringIO()):
+            ci.require_override(
+                report, ctx, policy, "ci:override-test-change", "1 violation"
+            )
+        self.assertEqual(1, len(report.failures))
+        self.assertIn("ci:override-test-change", report.failures[0])
+
     def test_policy_loosening_flags_self_approval_enable(self):
         old = {"ci": {"allow_self_approval": False}}
         new = {"ci": {"allow_self_approval": True}}
@@ -234,6 +269,62 @@ class SelfApprovalTests(unittest.TestCase):
         self.assertEqual(("M", old, new), entries[0])
         self.assertEqual(old, new)
         self.assertFalse(status == "A" or new is None)
+
+
+class ReportDiagnosticsTests(unittest.TestCase):
+    def test_lint_timeout_reports_reason_and_fix(self):
+        report = ci.Report()
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            report.fail(
+                "golangci-lint failed: context loading failed: context deadline exceeded"
+            )
+        output = buffer.getvalue()
+        self.assertIn("原因:", output)
+        self.assertIn("修复:", output)
+        self.assertIn("--timeout 5m", output)
+        self.assertIn("--no-verify", output)
+
+    def test_complexity_and_unknown_failures_are_actionable(self):
+        reason, fix = ci.diagnose_failure(
+            "cyclomatic complexity 18 > 15 in pkg/x/y.go:Run"
+        )
+        self.assertIn("复杂度", reason)
+        self.assertIn("拆分", fix)
+
+        reason, fix = ci.diagnose_failure("some unexpected broken invariant")
+        self.assertIn("检查未通过", reason)
+        self.assertIn("git push --no-verify", fix)
+
+    def test_failure_summary_keeps_hints(self):
+        report = ci.Report()
+        with contextlib.redirect_stdout(io.StringIO()) as buffer:
+            report.fail("testing strategy counts are stale")
+        self.assertEqual(1, len(report.failure_hints))
+        message, reason, fix = report.failure_hints[0]
+        self.assertIn("testing strategy", message)
+        self.assertIn("gen_testing.py", fix)
+
+    def test_governance_failures_name_the_label_and_approval_path(self):
+        reason, fix = ci.diagnose_failure(
+            "1 test protection violation(s) detected: protected regression test "
+            "changed or removed: test/regression/x_test.go (M); requires PR label "
+            "ci:override-test-change plus an APPROVED review"
+        )
+        self.assertIn("受保护回归测试", reason)
+        self.assertIn("ci:override-test-change", fix)
+        self.assertIn("/ci approve", fix)
+
+        reason, fix = ci.diagnose_failure(
+            "diff touches 388 files > 25; requires PR label ci:override-diff-budget plus approval"
+        )
+        self.assertIn("budgets", reason)
+        self.assertIn("ci:override-diff-budget", fix)
+
+        reason, fix = ci.diagnose_failure(
+            "CI rule files changed (scripts/ci.py); requires an APPROVED review"
+        )
+        self.assertIn("指定批准人", fix)
 
 
 if __name__ == "__main__":

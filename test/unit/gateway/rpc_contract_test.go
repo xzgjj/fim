@@ -109,6 +109,9 @@ func (s *contractUserServer) AdminSetUserStatus(context.Context, *userpb.AdminSe
 func (s *contractUserServer) AdminListUsers(context.Context, *userpb.AdminListUsersReq) (*userpb.AdminListUsersResp, error) {
 	return &userpb.AdminListUsersResp{}, s.err
 }
+func (s *contractUserServer) CountUsers(context.Context, *userpb.CountUsersReq) (*userpb.CountUsersResp, error) {
+	return &userpb.CountUsersResp{Total: 1}, s.err
+}
 
 func TestRPCDescriptorRegistrationAndEnvelopes(t *testing.T) {
 	areg := &contractRegistrar{}
@@ -118,7 +121,7 @@ func TestRPCDescriptorRegistrationAndEnvelopes(t *testing.T) {
 	}
 	ureg := &contractRegistrar{}
 	userpb.RegisterUserServer(ureg, &contractUserServer{})
-	if ureg.desc == nil || ureg.desc.ServiceName != "fim.user.User" || len(ureg.desc.Methods) != 17 {
+	if ureg.desc == nil || ureg.desc.ServiceName != "fim.user.User" || len(ureg.desc.Methods) != 18 {
 		t.Fatalf("unexpected user desc: %+v", ureg.desc)
 	}
 	envs := []rpcx.Envelope{

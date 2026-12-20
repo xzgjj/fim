@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rsa"
 	"errors"
 	"log/slog"
@@ -29,6 +30,10 @@ type App struct {
 	file      FileClient
 	call      CallSignaler
 	presence  PresenceQuerier
+	system    SystemClient
+	logQuery  LogQueryClient
+	logPub    LogPublisher
+	online    func(context.Context) int64
 	pubKey    *rsa.PublicKey
 	logger    *slog.Logger
 	limiter   *ratelimit.Limiter
@@ -59,7 +64,9 @@ func New(opts Options) (*App, error) {
 	}
 	return &App{
 		cfg: opts.Config, rdb: opts.Redis, auth: opts.Auth, users: opts.Users,
-		conv: opts.Conv, group: opts.Group, file: opts.File, call: opts.Call, presence: opts.Presence, pubKey: opts.PublicKey,
+		conv: opts.Conv, group: opts.Group, file: opts.File, call: opts.Call, presence: opts.Presence,
+		system: opts.System, logQuery: opts.LogQuery, logPub: opts.LogPub, online: opts.Online,
+		pubKey: opts.PublicKey,
 		logger: opts.Logger, limiter: opts.Limiter, now: opts.Now,
 		wsHandler: opts.WSHandler,
 	}, nil
@@ -132,7 +139,28 @@ func (a *App) Routes() []routeEntry {
 		{http.MethodGet, "/api/v1/favorites", true, a.handleListFavorites},
 		{http.MethodPost, "/api/v1/favorites", true, a.handleAddFavorite},
 		{http.MethodDelete, "/api/v1/favorites/{id}", true, a.handleDeleteFavorite},
+		{http.MethodGet, "/api/v1/announcements/active", true, a.handleActiveAnnouncements},
+		{http.MethodPost, "/api/v1/logs/client", true, a.handleClientLog},
+		{http.MethodPost, "/api/v1/admin/login", false, a.handleAdminLogin},
+		{http.MethodPost, "/api/v1/admin/password", false, a.handleAdminChangePassword},
+		{http.MethodGet, "/api/v1/admin/users", false, a.handleAdminListUsers},
+		{http.MethodPut, "/api/v1/admin/users/{id}/status", false, a.handleAdminSetUserStatus},
+		{http.MethodGet, "/api/v1/admin/groups", false, a.handleAdminListGroups},
+		{http.MethodPut, "/api/v1/admin/groups/{id}/status", false, a.handleAdminSetGroupStatus},
+		{http.MethodGet, "/api/v1/admin/stats/overview", false, a.handleAdminStatsOverview},
+		{http.MethodGet, "/api/v1/admin/stats/daily", false, a.handleAdminStatsDaily},
+		{http.MethodGet, "/api/v1/admin/configs", false, a.handleAdminListConfigs},
+		{http.MethodPut, "/api/v1/admin/configs/{key}", false, a.handleAdminSetConfig},
+		{http.MethodDelete, "/api/v1/admin/configs/{key}", false, a.handleAdminDeleteConfig},
+		{http.MethodGet, "/api/v1/admin/announcements", false, a.handleAdminListAnnouncements},
+		{http.MethodPost, "/api/v1/admin/announcements", false, a.handleAdminCreateAnnouncement},
+		{http.MethodPut, "/api/v1/admin/announcements/{id}", false, a.handleAdminUpdateAnnouncement},
+		{http.MethodPost, "/api/v1/admin/announcements/{id}/publish", false, a.handleAdminAnnouncementAction("publish")},
+		{http.MethodPost, "/api/v1/admin/announcements/{id}/offline", false, a.handleAdminAnnouncementAction("offline")},
+		{http.MethodDelete, "/api/v1/admin/announcements/{id}", false, a.handleAdminAnnouncementAction("delete")},
+		{http.MethodGet, "/api/v1/admin/logs", false, a.handleAdminQueryLogs},
 	}
+
 	if a.wsHandler != nil {
 		routes = append(routes, routeEntry{http.MethodGet, "/ws", false, a.wsHandler.ServeHTTP})
 	}
@@ -146,6 +174,8 @@ func (a *App) Handler() http.Handler {
 		h := rt.handler
 		if rt.protected {
 			h = a.protect(h)
+		} else if isAdminRoute(rt) {
+			h = a.protectAdmin(h)
 		}
 		mux.HandleFunc(rt.method+" "+rt.pattern, h)
 	}
@@ -160,6 +190,8 @@ func (a *App) GoZeroRoutes() []rest.Route {
 		h := rt.handler
 		if rt.protected {
 			h = a.protect(h)
+		} else if isAdminRoute(rt) {
+			h = a.protectAdmin(h)
 		}
 		wrapped := a.wrapGlobal(h)
 		out = append(out, rest.Route{Method: rt.method, Path: toColonPath(rt.pattern), Handler: wrapped.ServeHTTP})
@@ -198,4 +230,15 @@ func (a *App) internal(r *http.Request, op string, err error) error {
 	a.logger.Error("gateway downstream failure", slog.String("op", op),
 		slog.String("requestId", middleware.TraceID(r.Context())), slog.Any("error", err))
 	return errno.New(errno.InternalError, "")
+}
+
+func isAdminRoute(rt routeEntry) bool {
+	return strings.HasPrefix(rt.pattern, "/api/v1/admin/") && rt.pattern != "/api/v1/admin/login"
+}
+
+func (a *App) onlineCount(ctx context.Context) int64 {
+	if a.online == nil {
+		return 0
+	}
+	return a.online(ctx)
 }

@@ -161,9 +161,8 @@ func (a *App) handleListMyGroups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, size, err := parsePageParams(r)
-	if err != nil {
-		response.Write(w, r, nil, err)
+	page, size, ok := pageOrWrite(w, r)
+	if !ok {
 		return
 	}
 	groupType := r.URL.Query().Get("type")
@@ -184,9 +183,8 @@ func (a *App) handleListGroupMembers(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, size, err := parsePageParams(r)
-	if err != nil {
-		response.Write(w, r, nil, err)
+	page, size, ok := pageOrWrite(w, r)
+	if !ok {
 		return
 	}
 	resp, rpcErr := a.group.ListMembers(r.Context(), &grouppb.ListMembersReq{
@@ -241,9 +239,8 @@ func (a *App) handleListJoinRequests(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, size, err := parsePageParams(r)
-	if err != nil {
-		response.Write(w, r, nil, err)
+	page, size, ok := pageOrWrite(w, r)
+	if !ok {
 		return
 	}
 	reqType := r.URL.Query().Get("type")
@@ -454,9 +451,8 @@ func (a *App) handleListGroupNotices(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, size, err := parsePageParams(r)
-	if err != nil {
-		response.Write(w, r, nil, err)
+	page, size, ok := pageOrWrite(w, r)
+	if !ok {
 		return
 	}
 	resp, rpcErr := a.group.ListNotices(r.Context(), &grouppb.ListNoticesReq{
@@ -514,4 +510,13 @@ func (a *App) handleGetGroupAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.Write(w, r, avatarView{FileID: file.FileID, URL: file.URL, ExpiresAt: file.ExpiresAt}, nil)
+}
+
+func pageOrWrite(w http.ResponseWriter, r *http.Request) (int32, int32, bool) {
+	page, size, err := parsePageParams(r)
+	if err != nil {
+		response.Write(w, r, nil, err)
+		return 0, 0, false
+	}
+	return page, size, true
 }

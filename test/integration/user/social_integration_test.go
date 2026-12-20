@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -16,14 +15,12 @@ import (
 	"fim/app/user/rpc/model"
 	"fim/pkg/outbox"
 	"fim/pkg/rpcboot"
+	"fim/test/integration/testutil"
 )
 
 func openSocialTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := os.Getenv("FIM_TEST_MYSQL_DSN")
-	if dsn == "" {
-		t.Skip("FIM_TEST_MYSQL_DSN not set; skipping real MySQL social integration test")
-	}
+	dsn := testutil.MySQLDSN(t)
 	db, sqlDB, err := rpcboot.OpenMySQL(dsn)
 	if err != nil {
 		t.Fatalf("open mysql: %v", err)

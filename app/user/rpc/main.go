@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"log/slog"
 	"os"
@@ -15,10 +16,12 @@ import (
 	"github.com/zeromicro/go-zero/zrpc"
 	"google.golang.org/grpc"
 
+	systemclient "fim/app/system/rpc/client"
 	usercfg "fim/app/user/rpc/config"
 	"fim/app/user/rpc/logic"
 	"fim/app/user/rpc/model"
 	userpb "fim/app/user/rpc/pb"
+	"fim/pkg/hotconfig"
 	"fim/pkg/idgen"
 	"fim/pkg/kafka"
 	"fim/pkg/lifecycle"
@@ -59,6 +62,7 @@ func main() {
 	bg.Go("outbox retention", func(ctx context.Context) { outbox.RunRelayerRetention(ctx, relayer, cfg.Outbox.Retention, logger) })
 	bg.Go("friend request sweep", func(ctx context.Context) { expireLoop(ctx, svc, cfg.Friend.SweepInterval, logger) })
 	bg.Go("auth event consumer", func(ctx context.Context) { consumeAuthLoop(ctx, cfg, svc, logger) })
+	bg.Go("config refresh", func(ctx context.Context) { runConfigRefresh(ctx, cfg, svc, logger) })
 
 	srv, err := zrpc.NewServer(zrpc.RpcServerConf{
 		ServiceConf: service.ServiceConf{
@@ -81,6 +85,35 @@ func main() {
 	srv.AddOptions(rpccodec.ServerOptions()...)
 	logger.Info("user listening", slog.String("listenOn", cfg.ListenOn), slog.String("name", cfg.Name))
 	srv.Start()
+}
+
+func runConfigRefresh(ctx context.Context, cfg usercfg.Config, svc *logic.Service, logger *slog.Logger) {
+	if len(cfg.SystemRPC.Endpoints) == 0 {
+		return
+	}
+	client, err := systemclient.New(cfg.SystemRPC.Endpoints, cfg.SystemRPC.Timeout)
+	if err != nil {
+		logger.Warn("config refresh client init failed", slog.Any("error", err))
+		return
+	}
+	defer func() { _ = client.Close() }()
+	fallback := cfg.Search.MaxResults
+	watcher := hotconfig.Watcher{
+		Fetcher:  systemclient.ConfigFetcher{Client: client, Token: cfg.Admin.Token},
+		Keys:     []string{"search.max_results"},
+		Interval: cfg.Config.RefreshInterval,
+		Logger:   logger,
+		Apply: func(values map[string]json.RawMessage) {
+			limit := fallback
+			if raw, ok := values["search.max_results"]; ok {
+				if n, ok := hotconfig.PositiveInt(raw); ok && n <= 100 {
+					limit = n
+				}
+			}
+			svc.SetSearchMax(limit)
+		},
+	}
+	watcher.Run(ctx)
 }
 
 func buildService(cfg usercfg.Config, logger *slog.Logger) (*logic.Service, *outbox.Relayer, func(), error) {

@@ -86,6 +86,12 @@ export interface RuntimeConfig {
     /** [需实测/查询硬件手册后填写] max recording duration in seconds; mirrors server voice.max_duration */
     maxDuration: number;
   };
+  admin: {
+    /** admin list page size */
+    pageSize: number;
+    /** dashboard daily chart range in days */
+    dashboardRangeDays: number;
+  };
   call: {
     /** [需实测/查询硬件手册后填写] ring timeout in ms; mirrors server call.ring_timeout */
     ringTimeout: number;
@@ -155,6 +161,10 @@ const DEFAULTS: RuntimeConfig = {
   voice: {
     maxDuration: 60 // [需实测/查询硬件手册后填写]
   },
+  admin: {
+    pageSize: 20,
+    dashboardRangeDays: 7
+  },
   call: {
     ringTimeout: 30 * 1000, // [需实测/查询硬件手册后填写]
     turnCredentialTtl: 10 * 60 * 1000, // [需实测/查询硬件手册后填写]
@@ -175,6 +185,7 @@ function cloneConfig(cfg: RuntimeConfig): RuntimeConfig {
     group: { ...cfg.group },
     file: { ...cfg.file },
     voice: { ...cfg.voice },
+    admin: { ...cfg.admin },
     call: { ...cfg.call }
   };
 }
@@ -207,6 +218,7 @@ function applyOverrides(patch: unknown): void {
   if (source.group) mergeSection(runtime.group, source.group);
   if (source.file) mergeSection(runtime.file, source.file);
   if (source.voice) mergeSection(runtime.voice, source.voice);
+  if (source.admin) mergeSection(runtime.admin, source.admin);
   if (source.call) mergeSection(runtime.call, source.call);
 }
 
@@ -270,6 +282,11 @@ function applyMediaSnakeSections(source: Record<string, unknown>): void {
   }
   const voice = source.voice as Record<string, unknown> | undefined;
   if (voice && typeof voice.max_duration === "number") runtime.voice.maxDuration = voice.max_duration;
+  const admin = source.admin as Record<string, unknown> | undefined;
+  if (admin) {
+    if (typeof admin.page_size === "number") runtime.admin.pageSize = admin.page_size;
+    if (typeof admin.dashboard_range_days === "number") runtime.admin.dashboardRangeDays = admin.dashboard_range_days;
+  }
   const call = source.call as Record<string, unknown> | undefined;
   if (!call) return;
   if (typeof call.ring_timeout === "number") runtime.call.ringTimeout = call.ring_timeout;

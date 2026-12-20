@@ -49,3 +49,11 @@ Outbox:
 
 Admin:
   Token: "fim-dev-admin-token" # dev 占位，生产通过 FIM_ADMIN_TOKEN 注入
+
+SystemRPC:
+  Endpoints:
+    - 127.0.0.1:9099
+  Timeout: 2s
+
+Config:
+  RefreshInterval: 30s

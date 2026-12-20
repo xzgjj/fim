@@ -3,7 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 import { runtime } from "./src/config/runtime";
 import { WEB_DEV_PORT } from "./ports";
 
-const baseURL = `http://127.0.0.1:${WEB_DEV_PORT}`;
+const baseURL = `http://localhost:${WEB_DEV_PORT}`;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -22,7 +22,7 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: `pnpm exec vite --host 127.0.0.1 --port ${WEB_DEV_PORT}`,
+    command: `pnpm exec vite --host localhost --port ${WEB_DEV_PORT}`,
     url: `${baseURL}/login`,
     reuseExistingServer: true,
     timeout: runtime.http.timeout * 3

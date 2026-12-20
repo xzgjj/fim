@@ -26,6 +26,9 @@ type Config struct {
 	ConversationRPC RPCClientConfig
 	GroupRPC        RPCClientConfig
 	FileRPC         RPCClientConfig
+	SystemRPC       RPCClientConfig `json:",optional"` //nolint:staticcheck // go-zero conf optional tag
+	LogRPC          RPCClientConfig `json:",optional"` //nolint:staticcheck // go-zero conf optional tag
+	Admin           AdminConfig     `json:",optional"` //nolint:staticcheck // go-zero conf optional tag
 	GatewayRPC      GatewayRPCConfig
 	Kafka           KafkaConfig
 	Push            PushConfig
@@ -37,6 +40,11 @@ type Config struct {
 	File            FileConfig
 	Voice           VoiceConfig
 	Call            CallConfig
+}
+
+// AdminConfig holds the shared internal admin token (spec5-2).
+type AdminConfig struct {
+	Token string
 }
 
 // FileConfig holds gateway-side upload limits (spec4-1 1.6).
@@ -130,6 +138,8 @@ type RateLimitConfig struct {
 	APIUser      ratelimit.Rule
 	WSHandshake  ratelimit.Rule
 	UploadUser   ratelimit.Rule
+	AdminLoginIP ratelimit.Rule
+	LogClient    ratelimit.Rule
 }
 
 // WSConfig holds WebSocket hub settings; numeric values are dev placeholders
@@ -171,11 +181,14 @@ func (c *Config) ApplyEnv(lookup func(string) string) {
 	configx.Env(lookup, "FIM_LOG_LEVEL", &c.Log.Level)
 	configx.EnvList(lookup, "FIM_FILE_RPC_ENDPOINTS", &c.FileRPC.Endpoints)
 	configx.Env(lookup, "FIM_CALL_TURN_SECRET", &c.Call.TurnSecret)
+	configx.EnvList(lookup, "FIM_SYSTEM_RPC_ENDPOINTS", &c.SystemRPC.Endpoints)
+	configx.EnvList(lookup, "FIM_LOG_RPC_ENDPOINTS", &c.LogRPC.Endpoints)
+	configx.Env(lookup, "FIM_ADMIN_TOKEN", &c.Admin.Token)
 }
 
 // Rules returns the rate-limit rule map keyed by scope.
 func (c *Config) Rules() map[string]ratelimit.Rule {
-	return map[string]ratelimit.Rule{
+	rules := map[string]ratelimit.Rule{
 		"login:ip":      c.RateLimit.LoginIP,
 		"login:account": c.RateLimit.LoginAccount,
 		"register:ip":   c.RateLimit.RegisterIP,
@@ -184,6 +197,13 @@ func (c *Config) Rules() map[string]ratelimit.Rule {
 		"ws-handshake":  c.RateLimit.WSHandshake,
 		"upload:user":   c.RateLimit.UploadUser,
 	}
+	if c.RateLimit.AdminLoginIP.Valid() {
+		rules["admin:login:ip"] = c.RateLimit.AdminLoginIP
+	}
+	if c.RateLimit.LogClient.Valid() {
+		rules["log:client:user"] = c.RateLimit.LogClient
+	}
+	return rules
 }
 
 // Check reviews required fields and consistency constraints. It is named Check
