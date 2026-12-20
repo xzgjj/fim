@@ -79,3 +79,9 @@
 | G5 兜底门禁 | KB-01～KB-10 自动化注入通过 | 本文件 §2 | 通过（测试级注入；真实停服演练未在本轮重跑） |
 | G6 功能演示 | 聊天/社交/富媒体/管理后台/公告 E2E 通过 | `python scripts/ci.py web`（Playwright `admin.spec.ts`/`smoke.spec.ts` 等） | 通过 |
 | G7 交付物 | 脚本、配置、迁移、文档、测试齐备 | 本文件、`deploy/bench/*`、`deploy/sql/migrations/001~010` | 通过 |
+
+## 5. 本轮验证边界（未验证项）
+
+- WSL 运行中的 14 个 systemd 单元仍是旧进程：本轮已执行 010 迁移、追加 `/etc/fim/*.env` 并重建 `build/bin` Linux 二进制，但批量 `systemctl restart` 被本机工具安全策略阻断，未执行重启，因此“通过真实运行中服务冒烟管理后台/热更新/客户端日志”未在本轮重新验证。
+- 替代证据：真实 MySQL + 真 gRPC 集成测试（`test/integration/system/*`、`group/ban_integration_test.go`）、gateway 路由单测（`test/unit/gateway/admin_routes_test.go`）与前端 Playwright E2E（`python scripts/ci.py web`）。
+- 真实停服演练（停 Redis/Kafka/MinIO 观察恢复）未在本轮重跑，保持现有环境不被扰动；E4 依据为自动化故障注入与集成测试。
