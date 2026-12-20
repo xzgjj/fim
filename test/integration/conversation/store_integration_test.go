@@ -103,6 +103,70 @@ func TestGormStoreTransactionRollbackAndCanceledContext(t *testing.T) {
 	mustTrue(t, err != nil, "canceled EnqueueOutbox should fail")
 }
 
+func TestGormStoreListChatFilesSearchIndexes(t *testing.T) {
+	store := model.NewGormStore(openIntegrationDB(t))
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Millisecond)
+	createStoreSingle(t, store, newConversationRow(230, "s:130:131", now), [2]uint64{130, 131}, now)
+	messages := []*model.Message{
+		{ID: 4301, ConversationID: 230, Seq: 1, SenderID: 130, MsgType: model.MsgTypeFile, ClientMsgID: "f-1",
+			Content: []byte(`{"fileId":1,"name":"季度报告2026.pdf","size":1,"mime":"application/pdf"}`), CreatedAt: now, UpdatedAt: now},
+		{ID: 4302, ConversationID: 230, Seq: 2, SenderID: 130, MsgType: model.MsgTypeFile, ClientMsgID: "f-2",
+			Content: []byte(`{"fileId":2,"name":"2026季度总结.xlsx","size":1,"mime":"application/vnd.ms-excel"}`), CreatedAt: now, UpdatedAt: now},
+		{ID: 4303, ConversationID: 230, Seq: 3, SenderID: 130, MsgType: model.MsgTypeImage, ClientMsgID: "f-3",
+			Content: []byte(`{"fileId":3,"name":"Vacation Photo.PNG","size":1,"mime":"image/png"}`), CreatedAt: now, UpdatedAt: now},
+		{ID: 4304, ConversationID: 230, Seq: 4, SenderID: 130, MsgType: model.MsgTypeText, ClientMsgID: "f-4",
+			Content: []byte(`{"text":"季度报告"}`), CreatedAt: now, UpdatedAt: now},
+	}
+	for _, msg := range messages {
+		mustNoErr(t, store.InsertMessage(ctx, msg), "InsertMessage")
+	}
+	cases := []struct {
+		name    string
+		keyword string
+		wantID  uint64
+	}{
+		{"fulltext chinese substring", "报告", 4301},
+		{"fulltext mixed chinese digits", "2026", 4302},
+		{"fulltext case-insensitive english", "VACATION", 4303},
+		{"single rune prefix", "季", 4301},
+		{"quote wildcard does not match all", "%", 0},
+	}
+	for _, tc := range cases {
+		got, err := store.ListChatFiles(ctx, 130, 0, tc.keyword, 0, 10)
+		mustNoErr(t, err, tc.name)
+		if tc.keyword == "2026" {
+			if len(got) != 2 || got[0].ID != 4302 || got[1].ID != 4301 {
+				t.Fatalf("%s: got ids %+v want [4302 4301]", tc.name, messageIDs(got))
+			}
+			continue
+		}
+		if tc.wantID == 0 {
+			if len(got) != 0 {
+				t.Fatalf("%s: got ids %+v want none", tc.name, messageIDs(got))
+			}
+			continue
+		}
+		if len(got) != 1 || got[0].ID != tc.wantID {
+			t.Fatalf("%s: got ids %+v want [%d]", tc.name, messageIDs(got), tc.wantID)
+		}
+	}
+	// Non-members never see the conversation's files.
+	got, err := store.ListChatFiles(ctx, 999, 0, "报告", 0, 10)
+	mustNoErr(t, err, "non member chat files")
+	if len(got) != 0 {
+		t.Fatalf("non member got ids %+v", messageIDs(got))
+	}
+}
+
+func messageIDs(msgs []model.Message) []uint64 {
+	ids := make([]uint64, len(msgs))
+	for i := range msgs {
+		ids[i] = msgs[i].ID
+	}
+	return ids
+}
+
 func seedStoreMessages(t *testing.T, store *model.GormStore, now time.Time) {
 	t.Helper()
 	ctx := context.Background()

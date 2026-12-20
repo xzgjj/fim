@@ -3,13 +3,13 @@ package model
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
 
 	"fim/pkg/dbtx"
 	"fim/pkg/outbox"
+	"fim/pkg/search"
 )
 
 // Friend request status values (spec3-1 §1.1). Transitions are one-way:
@@ -145,26 +145,50 @@ func (s *GormSocialStore) GetUsers(ctx context.Context, ids []uint64) ([]User, e
 	return users, translate(err)
 }
 
-// SearchUsers matches account exact, then nickname substring; excluded are self,
-// banned, deleted and users with any block relation to meID.
+// SearchUsers matches account exact, then account/nickname substring; excluded
+// are self, banned, deleted and users with any block relation to meID.
+// 精确账号走唯一索引单独查询；其余关键词按 ngram 全文索引（至少两个字母/数字）
+// 或前缀索引收敛，再由 LIKE 做包含过滤，避免 account/nickname 全表模糊扫描。
 func (s *GormSocialStore) SearchUsers(ctx context.Context, meID uint64, keyword string, limit int) ([]User, error) {
-	pattern := "%" + escapeLike(keyword) + "%"
-	prefix := escapeLike(keyword) + "%"
-	var users []User
-	err := s.db.WithContext(ctx).Raw(`
-SELECT u.* FROM user u
+	if limit <= 0 {
+		return []User{}, nil
+	}
+	const base = `
+FROM user u
 WHERE u.status = 0 AND u.deleted_at IS NULL AND u.id <> ?
-  AND (u.account = ? OR u.nickname LIKE ?)
-  AND NOT EXISTS (SELECT 1 FROM user_block b WHERE (b.user_id = ? AND b.blocked_user_id = u.id) OR (b.user_id = u.id AND b.blocked_user_id = ?))
-ORDER BY CASE WHEN u.account = ? THEN 0 WHEN u.account LIKE ? THEN 1 WHEN u.nickname LIKE ? THEN 2 ELSE 3 END,
+  AND NOT EXISTS (SELECT 1 FROM user_block b WHERE (b.user_id = ? AND b.blocked_user_id = u.id) OR (b.user_id = u.id AND b.blocked_user_id = ?))`
+	var exact []User
+	err := s.db.WithContext(ctx).Raw("SELECT u.*"+base+" AND u.account = ? LIMIT 1",
+		meID, meID, meID, keyword).Scan(&exact).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	remaining := limit - len(exact)
+	if remaining <= 0 {
+		return exact, nil
+	}
+	term := search.Parse(keyword)
+	var extra []User
+	if term.FullText {
+		err = s.db.WithContext(ctx).Raw("SELECT u.*"+base+`
+  AND u.account <> ?
+  AND MATCH(u.account, u.nickname) AGAINST(? IN NATURAL LANGUAGE MODE)
+  AND (u.account LIKE ? OR u.nickname LIKE ?)
+ORDER BY CASE WHEN u.account LIKE ? THEN 1 WHEN u.nickname LIKE ? THEN 2 ELSE 3 END,
          u.id DESC
-LIMIT ?`, meID, keyword, pattern, meID, meID, keyword, prefix, pattern, limit).Scan(&users).Error
-	return users, translate(err)
-}
-
-func escapeLike(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
+LIMIT ?`, meID, meID, meID, keyword, term.Keyword, term.Pattern, term.Pattern, term.Prefix, term.Pattern, remaining).Scan(&extra).Error
+	} else {
+		err = s.db.WithContext(ctx).Raw("SELECT u.*"+base+`
+  AND u.account <> ?
+  AND (u.account LIKE ? OR u.nickname LIKE ?)
+ORDER BY CASE WHEN u.account LIKE ? THEN 1 WHEN u.nickname LIKE ? THEN 2 ELSE 3 END,
+         u.id DESC
+LIMIT ?`, meID, meID, meID, keyword, term.Prefix, term.Prefix, term.Prefix, term.Prefix, remaining).Scan(&extra).Error
+	}
+	if err != nil {
+		return nil, translate(err)
+	}
+	return append(exact, extra...), nil
 }
 
 // PendingRequest returns the latest pending request from -> to, or nil.
@@ -355,8 +379,13 @@ func (s *GormSocialStore) SetStatus(ctx context.Context, uid uint64, status int8
 func (s *GormSocialStore) ListUsers(ctx context.Context, keyword string, status *int8, offset, limit int) ([]User, int64, error) {
 	q := s.db.WithContext(ctx).Model(&User{})
 	if keyword != "" {
-		pattern := "%" + escapeLike(keyword) + "%"
-		q = q.Where("(account LIKE ? OR nickname LIKE ?)", pattern, pattern)
+		term := search.Parse(keyword)
+		if term.FullText {
+			q = q.Where("MATCH(account, nickname) AGAINST(? IN NATURAL LANGUAGE MODE) AND (account LIKE ? OR nickname LIKE ?)",
+				term.Keyword, term.Pattern, term.Pattern)
+		} else {
+			q = q.Where("(account LIKE ? OR nickname LIKE ?)", term.Prefix, term.Prefix)
+		}
 	}
 	if status != nil {
 		q = q.Where("status = ?", *status)

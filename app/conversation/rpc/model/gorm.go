@@ -3,7 +3,6 @@ package model
 import (
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -12,6 +11,7 @@ import (
 
 	"fim/pkg/dbtx"
 	"fim/pkg/outbox"
+	"fim/pkg/search"
 )
 
 // GormStore implements Store on MySQL via GORM.
@@ -470,12 +470,6 @@ func (s *GormStore) CanAccessFile(ctx context.Context, userID, fileID int64) (bo
 	return false, nil
 }
 
-// likePattern 转义 LIKE 通配符，避免用户输入 % 或 _ 把检索范围放大。
-func likePattern(keyword string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return "%" + replacer.Replace(keyword) + "%"
-}
-
 const chatFileSelect = "m.id, m.conversation_id, m.seq, m.sender_id, m.msg_type, m.content, " +
 	"m.client_msg_id, m.reply_to_id, m.status, m.created_at, m.updated_at, m.recalled_at, m.edited_at"
 
@@ -493,8 +487,14 @@ func (s *GormStore) ListChatFiles(ctx context.Context, userID, conversationID in
 		args = append(args, conversationID)
 	}
 	if keyword != "" {
-		query += " AND JSON_UNQUOTE(JSON_EXTRACT(m.content, '$.name')) LIKE ?"
-		args = append(args, likePattern(keyword))
+		term := search.Parse(keyword)
+		if term.FullText {
+			query += " AND MATCH(m.file_name) AGAINST(? IN NATURAL LANGUAGE MODE) AND m.file_name LIKE ?"
+			args = append(args, term.Keyword, term.Pattern)
+		} else {
+			query += " AND m.file_name LIKE ?"
+			args = append(args, term.Prefix)
+		}
 	}
 	if beforeID > 0 {
 		query += " AND m.id < ?"

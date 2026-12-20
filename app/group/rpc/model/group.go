@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"sort"
-	"strings"
 	"time"
 
 	mysqldriver "github.com/go-sql-driver/mysql"
@@ -13,6 +12,7 @@ import (
 
 	"fim/pkg/dbtx"
 	"fim/pkg/outbox"
+	"fim/pkg/search"
 )
 
 // Group and membership state constants.
@@ -37,10 +37,6 @@ const (
 // ErrNotFound is returned when a row does not exist.
 var ErrNotFound = errors.New("group: not found")
 
-func escapeLike(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
-}
-
 // ErrDuplicate is returned for unique-key conflicts.
 var ErrDuplicate = errors.New("group: duplicate key")
 
@@ -61,9 +57,9 @@ func translate(err error) error {
 // GroupInfo maps fim_group.group_info.
 type GroupInfo struct {
 	ID             uint64    `gorm:"primaryKey;column:id"`
-	GroupNo        string    `gorm:"column:group_no;size:16;uniqueIndex:uk_group_no"`
+	GroupNo        string    `gorm:"column:group_no;size:16;uniqueIndex:uk_group_no;index:ft_name_no,class:FULLTEXT,option:WITH PARSER ngram,priority:2"`
 	ConversationID uint64    `gorm:"column:conversation_id;index:idx_conversation"`
-	Name           string    `gorm:"column:name;size:64"`
+	Name           string    `gorm:"column:name;size:64;index:idx_name;index:ft_name_no,class:FULLTEXT,option:WITH PARSER ngram,priority:1"`
 	AvatarFileID   uint64    `gorm:"column:avatar_file_id"`
 	OwnerID        uint64    `gorm:"column:owner_id;index:idx_owner"`
 	MemberCount    int32     `gorm:"column:member_count"`
@@ -233,17 +229,44 @@ func (s *GormStore) SetGroupStatus(ctx context.Context, id uint64, status int8, 
 		Updates(map[string]any{"status": status, "ban_reason": reason, "updated_at": now}).Error)
 }
 
-// SearchGroups matches active groups: exact group_no first, then name prefix/substring.
+// SearchGroups matches active groups: exact group_no (unique index) first, then
+// name prefix/substring via ngram full-text index or prefix index.
 func (s *GormStore) SearchGroups(ctx context.Context, keyword string, limit int) ([]GroupInfo, error) {
-	pattern := "%" + escapeLike(keyword) + "%"
-	prefix := escapeLike(keyword) + "%"
-	var groups []GroupInfo
-	err := s.db.WithContext(ctx).Raw(`
+	if limit <= 0 {
+		return []GroupInfo{}, nil
+	}
+	var exact []GroupInfo
+	err := s.db.WithContext(ctx).Raw(
+		"SELECT * FROM group_info WHERE status = 0 AND group_no = ? LIMIT 1", keyword).Scan(&exact).Error
+	if err != nil {
+		return nil, translate(err)
+	}
+	remaining := limit - len(exact)
+	if remaining <= 0 {
+		return exact, nil
+	}
+	term := search.Parse(keyword)
+	var extra []GroupInfo
+	if term.FullText {
+		// 复合全文索引 (name, group_no) 负责召回，name LIKE 负责精确包含过滤。
+		err = s.db.WithContext(ctx).Raw(`
 SELECT * FROM group_info
-WHERE status = 0 AND (group_no = ? OR name LIKE ?)
-ORDER BY CASE WHEN group_no = ? THEN 0 WHEN name LIKE ? THEN 1 ELSE 2 END, id DESC
-LIMIT ?`, keyword, pattern, keyword, prefix, limit).Scan(&groups).Error
-	return groups, translate(err)
+WHERE status = 0 AND group_no <> ?
+  AND MATCH(name, group_no) AGAINST(? IN NATURAL LANGUAGE MODE)
+  AND name LIKE ?
+ORDER BY CASE WHEN name LIKE ? THEN 1 ELSE 2 END, id DESC
+LIMIT ?`, keyword, term.Keyword, term.Pattern, term.Prefix, remaining).Scan(&extra).Error
+	} else {
+		err = s.db.WithContext(ctx).Raw(`
+SELECT * FROM group_info
+WHERE status = 0 AND group_no <> ? AND name LIKE ?
+ORDER BY CASE WHEN name LIKE ? THEN 1 ELSE 2 END, id DESC
+LIMIT ?`, keyword, term.Prefix, term.Prefix, remaining).Scan(&extra).Error
+	}
+	if err != nil {
+		return nil, translate(err)
+	}
+	return append(exact, extra...), nil
 }
 
 // ListMyCreated lists groups owned by uid, newest first.
@@ -270,8 +293,13 @@ func (s *GormStore) ListAdminGroups(ctx context.Context, keyword string, status 
 	base := func() *gorm.DB {
 		q := s.db.WithContext(ctx).Model(&GroupInfo{})
 		if keyword != "" {
-			pattern := "%" + escapeLike(keyword) + "%"
-			q = q.Where("(name LIKE ? OR group_no LIKE ?)", pattern, pattern)
+			term := search.Parse(keyword)
+			if term.FullText {
+				q = q.Where("MATCH(name, group_no) AGAINST(? IN NATURAL LANGUAGE MODE) AND (name LIKE ? OR group_no LIKE ?)",
+					term.Keyword, term.Pattern, term.Pattern)
+			} else {
+				q = q.Where("(name LIKE ? OR group_no LIKE ?)", term.Prefix, term.Prefix)
+			}
 		}
 		if status != nil {
 			q = q.Where("status = ?", *status)

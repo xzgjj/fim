@@ -2,6 +2,11 @@
 USE fim_user;
 
 -- 状态：0=正常 1=封禁；逻辑删除使用 deleted_at
+-- ngram 全文索引配套空停用词表：默认单字母停用词会误过滤英文 ngram 词元。
+CREATE TABLE IF NOT EXISTS _fim_ft_stopwords (
+  value VARCHAR(30) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+SET SESSION innodb_ft_user_stopword_table = 'fim_user/_fim_ft_stopwords';
 CREATE TABLE IF NOT EXISTS `user` (
   id             BIGINT UNSIGNED NOT NULL,
   account        VARCHAR(64)     NOT NULL,
@@ -16,7 +21,9 @@ CREATE TABLE IF NOT EXISTS `user` (
   PRIMARY KEY (id),
   UNIQUE KEY uk_account (account),
   KEY idx_status (status),
-  KEY idx_deleted_at (deleted_at)
+  KEY idx_deleted_at (deleted_at),
+  KEY idx_nickname (nickname),
+  FULLTEXT KEY ft_account_nickname (account, nickname) WITH PARSER ngram
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- spec3-1 好友申请：active_key 仅在 status=0 时为 "from:to"，终态置 NULL，

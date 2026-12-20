@@ -2,6 +2,12 @@
 -- 字段与 spec5-1（log_event）和 spec5-2（sys_*、stat_daily）对齐。
 USE fim_log;
 
+-- ngram 全文索引配套空停用词表：默认单字母停用词会误过滤英文 ngram 词元。
+CREATE TABLE IF NOT EXISTS _fim_ft_stopwords (
+  value VARCHAR(30) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+SET SESSION innodb_ft_user_stopword_table = 'fim_log/_fim_ft_stopwords';
+
 CREATE TABLE IF NOT EXISTS log_event (
   id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   event_id    VARCHAR(36)     NOT NULL,
@@ -21,7 +27,9 @@ CREATE TABLE IF NOT EXISTS log_event (
   KEY idx_category_created (category, created_at),
   KEY idx_user_created (user_id, created_at),
   KEY idx_trace (trace_id),
-  KEY idx_created (created_at)
+  KEY idx_created (created_at),
+  KEY idx_event_type_created (event_type, created_at),
+  FULLTEXT KEY ft_event_type (event_type) WITH PARSER ngram
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS operation_audit (

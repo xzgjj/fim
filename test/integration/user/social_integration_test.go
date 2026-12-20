@@ -26,9 +26,7 @@ func openSocialTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("open mysql: %v", err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.FriendRequest{}, &model.UserFriend{}, &model.UserBlock{}, &outbox.Row{}); err != nil {
-		t.Fatalf("migrate social tables: %v", err)
-	}
+	testutil.AutoMigrateWithSearchStopwords(t, db, &model.User{}, &model.FriendRequest{}, &model.UserFriend{}, &model.UserBlock{}, &outbox.Row{})
 	t.Cleanup(func() {
 		s := db.Unscoped().Session(&gorm.Session{AllowGlobalUpdate: true})
 		_ = s.Delete(&outbox.Row{}).Error
@@ -247,6 +245,33 @@ func TestGormSocialSearchFilters(t *testing.T) {
 	mustSearchIDs(t, store, 1, "bob", 2, 3)
 	mustSearchIDs(t, store, 1, "eve")
 	mustSearchIDs(t, store, 1, "frank")
+}
+
+func TestGormSocialSearchIndexModes(t *testing.T) {
+	db := openSocialTestDB(t)
+	store := model.NewGormSocialStore(db)
+	now := time.Now().Truncate(time.Second)
+	seedSocialUsers(t, db, now,
+		model.User{ID: 1, Account: "alice", Nickname: "Alice", Status: model.StatusNormal},
+		model.User{ID: 9, Account: "is", Nickname: "Stopword", Status: model.StatusNormal},
+		model.User{ID: 10, Account: "lisi", Nickname: "李小龙", Status: model.StatusNormal},
+		model.User{ID: 11, Account: "zhao", Nickname: "赵六", Status: model.StatusNormal},
+	)
+	// 2 个汉字走 ngram 全文索引 + LIKE 精确过滤，命中昵称中间子串。
+	mustSearchIDs(t, store, 1, "小龙", 10)
+	// 单汉字无法形成 ngram 词元，退化为前缀索引匹配。
+	mustSearchIDs(t, store, 1, "李", 10)
+	// 精确账号走唯一索引单独查询且排在最前，不受 ngram 停用词（is）影响；
+	// 余量由 ngram 全文补充（lisi 含词元 is），与旧 LIKE 包含语义一致。
+	mustSearchIDs(t, store, 1, "IS", 9, 10)
+	// 通配符被转义，不会放大成全表匹配。
+	mustSearchIDs(t, store, 1, "%")
+	// Admin 列表同样按包含语义检索。
+	list, total, err := store.ListUsers(context.Background(), "小龙", nil, 0, 10)
+	socialFail(t, err, "admin list users")
+	if total != 1 || len(list) != 1 || list[0].ID != 10 {
+		t.Fatalf("admin list total=%d rows=%+v want user 10", total, list)
+	}
 }
 
 func TestGormSocialTransactionalOutbox(t *testing.T) {

@@ -1,6 +1,12 @@
 -- FIM 群组服务（fim_group）：spec3-2 群组、成员、入群申请、公告与 outbox
 USE fim_group;
 
+-- ngram 全文索引配套空停用词表：默认单字母停用词会误过滤英文 ngram 词元。
+CREATE TABLE IF NOT EXISTS _fim_ft_stopwords (
+  value VARCHAR(30) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+SET SESSION innodb_ft_user_stopword_table = 'fim_group/_fim_ft_stopwords';
+
 -- 状态：0=正常 1=已解散 2=已封禁
 CREATE TABLE IF NOT EXISTS group_info (
   id BIGINT UNSIGNED NOT NULL,
@@ -20,7 +26,9 @@ CREATE TABLE IF NOT EXISTS group_info (
   UNIQUE KEY uk_group_no (group_no),
   KEY idx_conversation (conversation_id),
   KEY idx_owner (owner_id),
-  KEY idx_status (status)
+  KEY idx_status (status),
+  KEY idx_name (name),
+  FULLTEXT KEY ft_name_no (name, group_no) WITH PARSER ngram
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 角色：1=群主 2=管理员 3=普通成员；状态：0=在群 1=已退群 2=被踢出

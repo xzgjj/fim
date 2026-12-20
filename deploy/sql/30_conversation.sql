@@ -1,6 +1,12 @@
 -- FIM 会话与消息核心（spec2-1）schema: fim_conversation
 USE fim_conversation;
 
+-- ngram 全文索引配套空停用词表：默认单字母停用词会误过滤英文 ngram 词元。
+CREATE TABLE IF NOT EXISTS _fim_ft_stopwords (
+  value VARCHAR(30) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+SET SESSION innodb_ft_user_stopword_table = 'fim_conversation/_fim_ft_stopwords';
+
 CREATE TABLE IF NOT EXISTS conversation (
   id BIGINT UNSIGNED NOT NULL,
   type TINYINT NOT NULL COMMENT '1=单聊 2=群聊',
@@ -55,11 +61,17 @@ CREATE TABLE IF NOT EXISTS message (
   poster_ref_id BIGINT UNSIGNED GENERATED ALWAYS AS (
     CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.posterFileId')) AS UNSIGNED)
   ) STORED,
+  -- 聊天文件名称生成列：支撑名称检索走全文/前缀索引，避免 JSON_EXTRACT 全表 LIKE
+  file_name VARCHAR(255) GENERATED ALWAYS AS (
+    NULLIF(JSON_UNQUOTE(JSON_EXTRACT(content, '$.name')), 'NULL')
+  ) STORED,
   PRIMARY KEY (id),
   UNIQUE KEY uk_conv_seq (conversation_id, seq),
   UNIQUE KEY uk_conv_sender_client (conversation_id, sender_id, client_msg_id),
   KEY idx_file_ref (file_ref_id),
-  KEY idx_poster_ref (poster_ref_id)
+  KEY idx_poster_ref (poster_ref_id),
+  KEY idx_file_name (file_name),
+  FULLTEXT KEY ft_file_name (file_name) WITH PARSER ngram
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- 消息冷归档（迁移 006）：结构同热表并保留文件引用生成列；归档任务计划见 006_message_archive.sql。
