@@ -26,4 +26,5 @@
 - 重试限制：CI 工作流设置 `concurrency` 与 `timeout-minutes: 20`，不包含自动重试循环；人工重跑最多 2 次，超过需排查根因。
 - 本地钩子：运行 `python scripts/ci.py install-hooks` 启用 `.githooks/`；`pre-commit` 检查文档/计数/语法，`pre-push` 运行全量门禁。
 - 统一入口：`python scripts/ci.py`（Windows）或 `python3 scripts/ci.py`（Linux/macOS），也可用 `make ci`。
-- 本地普通提交若改动规则文件会被拦截，这是有意设计；规则变更请走 PR 并取得 `@xzgjj` 在当前 HEAD 的批准。本地非 PR 且未设置 `CI` 环境变量运行时，规则审批与 Diff 预算仅记录告警不拦截（用于里程碑本地门禁）；测试保护、文档、质量与 Go 单测仍严格判定。远端仅在 `push main` 与 `pull_request` 触发 CI：`push main` 是合并后验证，跳过仅能在 PR 上下文完成的审批/范围豁免门禁；`pull_request` 严格检查规则审批、Diff 预算与测试保护。
+- PR 审批类治理（规则文件变更、Diff 预算/范围豁免、受保护测试变更的 override、策略放宽豁免）只在 GitHub `pull_request` 上下文判定：标签、指定批准人在当前 HEAD 的批准或 `/ci approve <完整当前 HEAD sha>` 评论都绑定 PR，本地 pre-push 阶段无法满足。因此本地/非 PR 运行（包括设置了 `CI` 环境变量的本地运行）与合并后的 `push main` 一样，对这些项只输出 `[SKIP] ... PR CI enforces ...` 记录，不拦截 `git push`；推送分支后请开 PR，由 PR CI 严格检查并在合并前拦截。文档、质量、Go 单测、前端测试等实际检查在本地仍严格判定。规则变更请走 PR 并取得 `@xzgjj` 在当前 HEAD 的批准。
+- 远端仅在 `push main` 与 `pull_request` 触发完整 CI：`push main` 是合并后验证，跳过仅能在 PR 上下文完成的审批/范围豁免门禁；`pull_request` 严格检查规则审批、Diff 预算与测试保护。

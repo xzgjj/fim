@@ -41,6 +41,42 @@ BRANCH_RE = re.compile(r"\b(if|for|case)\b|&&|\|\|")
 def diagnose_failure(message: str) -> tuple[str, str]:
     """Return (reason, fix_hint) so CI failures are actionable without guessing rules."""
     text = message.lower()
+    if (
+        "test protection violation" in text
+        or "protected regression test changed" in text
+        or "test deletion alert" in text
+        or "new t.skip()" in text
+    ):
+        return (
+            "受保护回归测试被修改、删除或新增跳过（PR 治理规则，需要批准）",
+            "若属合理变更：保持断言强度，在 PR 上加标签 `ci:override-test-change`，"
+            "并由指定批准人在当前 HEAD 批准（单人维护者用 PR 评论单独一行 "
+            "`/ci approve <完整 HEAD SHA>`）；本地 pre-push 只记录不拦截，由 PR CI 严格校验。"
+            "若是误改，请还原对应测试。",
+        )
+    if "ci rule files changed" in text:
+        return (
+            "CI 规则文件（.github/.ci/.githooks/scripts/ci.py 等）被修改，需要指定批准人批准",
+            "规则只允许收紧、不得放宽；在 PR 上由指定批准人在当前 HEAD 批准（单人维护者用 "
+            "`/ci approve <完整 HEAD SHA>` 评论）。本地 pre-push 只记录不拦截，由 PR CI 严格校验。",
+        )
+    if "policy loosening detected" in text:
+        return (
+            "CI 策略被放宽（规则只允许收紧）",
+            "恢复 `.ci/policy.json` 或规则原阈值；确需放宽时在 PR 上加标签 "
+            "`ci:override-policy-loosen` 并取得指定批准人在当前 HEAD 的批准。",
+        )
+    if (
+        "diff touches" in text
+        or "diff changes" in text
+        or "outside scope whitelist" in text
+    ):
+        return (
+            "PR 改动范围/规模超过 `.ci/policy.json` 的 budgets 上限",
+            "必要改动请在 PR 上加标签 `ci:override-diff-budget`（文件/行数超限）或 "
+            "`ci:override-scope`（超出路径白名单），并取得指定批准人在当前 HEAD 的批准"
+            "（单人维护者用 `/ci approve <完整 HEAD SHA>`）；否则拆小改动。本地 pre-push 只记录不拦截。",
+        )
     if "golangci-lint" in text:
         if "timeout" in text or "deadline exceeded" in text:
             return (
@@ -393,29 +429,21 @@ def require_override(
             report.skip(
                 f"{reason} (post-merge push CI records only; PR CI enforces approval)"
             )
-            return
-        if label in {
-            "ci:override-diff-budget",
-            "ci:override-scope",
-        } and not os.environ.get("CI"):
+        else:
             report.skip(
-                f"{reason} (local non-PR run records only; PR CI enforces approval)"
+                f"{reason} (local/non-PR run records only; PR CI enforces "
+                f"label {label} plus approval)"
             )
-            return
+        return
     if label in ctx["labels"] and has_human_approval(ctx, policy):
         report.info(
             f"override accepted via label {label} and approval by "
             f"@{policy['designated_approver']}: {reason}"
         )
         return
-    if not ctx["is_pr"]:
-        report.fail(
-            f"{reason}; requires PR label {label} plus {approval_hint(policy)}"
-        )
-    else:
-        report.fail(
-            f"{reason}; add label {label} and obtain {approval_hint(policy)}"
-        )
+    report.fail(
+        f"{reason}; add label {label} and obtain {approval_hint(policy)}"
+    )
 
 
 def iter_files(suffixes: set[str] | None = None) -> list[Path]:
@@ -752,18 +780,14 @@ def check_governance(
             "first CI introduction baseline: rule files accepted without prior approval"
         )
         return
-    if not ctx["is_pr"] and is_remote_push():
+    if not ctx["is_pr"]:
+        stage = "post-merge push CI" if is_remote_push() else "local/non-PR run"
         report.skip(
-            "rule files changed on post-merge push ("
+            "rule files changed on "
+            + stage
+            + " ("
             + ", ".join(changed_rules)
-            + "); PR CI enforces approval and policy-tightening checks"
-        )
-        return
-    if not ctx["is_pr"] and not os.environ.get("CI"):
-        report.skip(
-            "rule files changed locally ("
-            + ", ".join(changed_rules)
-            + "); approval and policy-tightening checks run in PR CI"
+            + "); approval and policy-tightening checks are enforced by PR CI"
         )
         return
 
