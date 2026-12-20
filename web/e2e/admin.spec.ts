@@ -221,3 +221,87 @@ test("admin 20003/20001 clears session and redirects to admin login", async ({ b
   expect(session).toBeNull();
   await context.close();
 });
+
+test("admin dashboard renders SVG trend chart and logs support filters and JSON toggle", async ({ browser }) => {
+  const backend = new MockBackend();
+  const context = await browser.newContext();
+  await backend.install(context);
+  let logQuery = "";
+  await context.route("**/api/v1/admin/**", async (route: Route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname.replace(/^\/api\/v1\/admin/, "");
+    if (path === "/login") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: ok({ token: "admin-token", expiresIn: 7200, admin: { adminId: 1, username: "root", role: "super" } }).body
+      });
+      return;
+    }
+    if (path === "/stats/overview") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: ok({ totalUsers: 2, totalGroups: 1, todayNewUsers: 1, todayActiveUsers: 1, todayMessages: 5, todayFiles: 0, todayRecalls: 0, onlineConnections: 1 }).body
+      });
+      return;
+    }
+    if (path === "/stats/daily") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: ok({
+          items: [
+            { date: "2026-12-19", newUsers: 1, activeUsers: 2, messages: 3, groups: 1, files: 0, recalls: 0 },
+            { date: "2026-12-20", newUsers: 1, activeUsers: 4, messages: 8, groups: 1, files: 0, recalls: 0 }
+          ]
+        }).body
+      });
+      return;
+    }
+    if (path === "/logs") {
+      logQuery = url.search;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: ok({
+          items: [{
+            eventId: "evt-1", category: "client", service: "gateway", level: "error", eventType: "client.error",
+            traceId: "trace-9", userId: 7, source: "client", detail: { message: "boom", nested: { ok: true } }, occurredAt: 1700000000000
+          }],
+          total: 1,
+          hasMore: false
+        }).body
+      });
+      return;
+    }
+    await route.fulfill({ status: 200, contentType: "application/json", body: ok({ items: [] }).body });
+  });
+  const page = await context.newPage();
+  await page.goto("/admin/login");
+  await page.locator("input[autocomplete=username]").fill("root");
+  await page.locator("input[autocomplete=current-password]").fill("pw");
+  await page.getByRole("button", { name: "登录" }).click();
+  await expect(page.getByRole("heading", { name: "概览" })).toBeVisible();
+  await expect(page.locator("svg.admin-trend-svg")).toBeVisible();
+  await expect(page.locator("svg.admin-trend-svg polyline.series")).toHaveCount(2);
+
+  await page.getByRole("link", { name: "日志查询" }).click();
+  await expect(page.getByRole("heading", { name: "日志查询" })).toBeVisible();
+  await page.getByPlaceholder("用户 ID").fill("7");
+  await page.getByPlaceholder("Trace ID").fill("trace-9");
+  await page.locator("input[type=datetime-local]").first().fill("2026-12-20T00:00");
+  await page.locator("input[type=datetime-local]").nth(1).fill("2026-12-20T23:59");
+  await page.getByRole("button", { name: "查询" }).click();
+  await expect.poll(() => logQuery).toContain("userId=7");
+  expect(logQuery).toContain("traceId=trace-9");
+  expect(logQuery).toMatch(/from=\d+/);
+  expect(logQuery).toMatch(/to=\d+/);
+  await expect(page.locator("pre.detail-json")).toHaveCount(0);
+  await page.getByRole("button", { name: "展开" }).click();
+  await expect(page.locator("pre.detail-json")).toContainText('"message": "boom"');
+  await page.getByRole("button", { name: "收起" }).click();
+  await expect(page.locator("pre.detail-json")).toHaveCount(0);
+  await context.close();
+});

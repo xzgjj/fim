@@ -651,4 +651,13 @@ export const enUS: Record<string, string> = {
   "保存公告": "Save announcement",
   "确定{action}该公告？": "Confirm {action} for this announcement?",
   "公告操作": "Announcement action",
+  "日统计趋势": "Daily trend",
+  "暂无数据": "No data",
+  "活跃用户": "Active users",
+  "消息数": "Messages",
+  "用户 ID": "User ID",
+  "Trace ID": "Trace ID",
+  "开始时间": "From",
+  "结束时间": "To",
+  "展开": "Expand",
 };

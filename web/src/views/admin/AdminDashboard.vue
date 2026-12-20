@@ -2,6 +2,7 @@
 import { onMounted, ref } from "vue";
 
 import { statsDaily, statsOverview, type AdminStatDaily, type AdminStatsOverview } from "@/api/admin";
+import AdminTrendChart from "@/components/AdminTrendChart.vue";
 import { runtime } from "@/config/runtime";
 import { t } from "@/i18n/locales";
 import { errorMessage } from "@/utils/error";
@@ -44,6 +45,8 @@ onMounted(() => void load());
       <div class="card"><span>{{ t("当前在线连接") }}</span><strong>{{ overview.onlineConnections }}</strong></div>
     </div>
     <h2>{{ t("按日统计") }}</h2>
+    <h3>{{ t("日统计趋势") }}</h3>
+    <AdminTrendChart :items="daily" />
     <table class="admin-table">
       <thead><tr><th>{{ t("日期") }}</th><th>{{ t("新增") }}</th><th>{{ t("活跃") }}</th><th>{{ t("消息") }}</th><th>{{ t("文件") }}</th><th>{{ t("撤回") }}</th><th>{{ t("群组") }}</th></tr></thead>
       <tbody>
