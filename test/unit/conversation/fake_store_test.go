@@ -508,6 +508,20 @@ func (u *fakeUsers) GetUser(_ context.Context, req *userpb.GetUserReq) (*userpb.
 	return &userpb.GetUserResp{User: &userpb.UserDTO{UserID: req.UserID, Account: "u" + strconv.FormatInt(req.UserID, 10), Nickname: name}}, nil
 }
 
+func (u *fakeUsers) GetUsers(ctx context.Context, req *userpb.GetUsersReq) (*userpb.GetUsersResp, error) {
+	out := &userpb.GetUsersResp{Users: make([]*userpb.UserDTO, 0, len(req.UserIDs))}
+	for _, id := range req.UserIDs {
+		resp, err := u.GetUser(ctx, &userpb.GetUserReq{UserID: id})
+		if err != nil {
+			return nil, err
+		}
+		if resp.User != nil {
+			out.Users = append(out.Users, resp.User)
+		}
+	}
+	return out, nil
+}
+
 func baseLimits() logic.Limits {
 	return logic.Limits{
 		TextMaxLen: 10, HistoryPageSize: 2, HistoryPageMax: 5,

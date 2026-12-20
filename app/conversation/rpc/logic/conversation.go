@@ -79,19 +79,11 @@ func (s *Service) buildConversationItems(ctx context.Context, uid uint64, rows [
 	return items, nil
 }
 
-type batchUserGetter interface {
-	GetUsers(ctx context.Context, req *userpb.GetUsersReq) (*userpb.GetUsersResp, error)
-}
-
-// loadPeerDTOs resolves peers with one batch RPC when the client supports it,
-// falling back to per-peer GetUser calls otherwise (review P1-5).
+// loadPeerDTOs resolves peers with one batch RPC, falling back to per-peer
+// GetUser calls only when the batch call returns an error.
 func (s *Service) batchUserDTOs(ctx context.Context, ids []int64, cache map[int64]*imdto.UserDTO) bool {
 	if s.o.Users == nil || len(ids) == 0 {
 		return true
-	}
-	batch, ok := s.o.Users.(batchUserGetter)
-	if !ok {
-		return false
 	}
 	unique := make([]int64, 0, len(ids))
 	seen := make(map[int64]bool, len(ids))
@@ -101,7 +93,7 @@ func (s *Service) batchUserDTOs(ctx context.Context, ids []int64, cache map[int6
 			unique = append(unique, id)
 		}
 	}
-	resp, err := batch.GetUsers(ctx, &userpb.GetUsersReq{UserIDs: unique})
+	resp, err := s.o.Users.GetUsers(ctx, &userpb.GetUsersReq{UserIDs: unique})
 	if err != nil || resp == nil {
 		s.o.Logger.Warn("batch resolve peers failed, falling back", slog.Any("error", err))
 		return false

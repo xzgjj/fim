@@ -515,6 +515,10 @@ func (u *errUsers) GetUser(context.Context, *userpb.GetUserReq) (*userpb.GetUser
 	return nil, errors.New("user rpc down")
 }
 
+func (u *errUsers) GetUsers(context.Context, *userpb.GetUsersReq) (*userpb.GetUsersResp, error) {
+	return nil, errors.New("user rpc down")
+}
+
 func TestUncoveredHelperBranches(t *testing.T) {
 	// checkBlockedPair blocked truthy and error through create single chat.
 	blocks := &fakeBlocks{blocked: map[[2]int64]bool{{1, 2}: true}}

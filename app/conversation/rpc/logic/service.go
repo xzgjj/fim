@@ -57,6 +57,9 @@ func (c *RedisCache) DelLastSeq(ctx context.Context, id uint64) error {
 // UserClient resolves peer profiles for single-chat list items.
 type UserClient interface {
 	GetUser(ctx context.Context, req *userpb.GetUserReq) (*userpb.GetUserResp, error)
+	// GetUsers batch-resolves profiles (required port; no silent N+1 fallback
+	// on type assertions — review 隐藏契约).
+	GetUsers(ctx context.Context, req *userpb.GetUsersReq) (*userpb.GetUsersResp, error)
 }
 
 // GroupClient checks group send permission (spec3-2 checkout against this port).

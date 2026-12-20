@@ -177,10 +177,13 @@ func verifyLoginArtifacts(t *testing.T, h *harness, login *authpb.LoginResp) {
 
 func verifyLoginOutbox(t *testing.T, h *harness) {
 	t.Helper()
-	if len(h.store.Events) != 1 {
-		t.Fatalf("outbox events=%d want 1", len(h.store.Events))
+	if len(h.store.Events) != 2 {
+		t.Fatalf("outbox events=%d want register+login", len(h.store.Events))
 	}
-	ev := h.store.Events[0]
+	if h.store.Events[0].EventType != logic.EventTypeUserRegister {
+		t.Fatalf("register outbox event=%+v", h.store.Events[0])
+	}
+	ev := h.store.Events[1]
 	if ev.EventType != logic.EventTypeUserLogin || ev.Topic != logic.AuthEventTopic {
 		t.Fatalf("outbox event=%+v", ev)
 	}
