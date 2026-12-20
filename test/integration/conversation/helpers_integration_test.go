@@ -45,9 +45,7 @@ func openIntegrationDB(t *testing.T) *gorm.DB {
 		t.Fatalf("open mysql: %v", err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.Conversation{}, &model.ConversationMember{}, &model.Message{}, &outbox.Row{}); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	testutil.AutoMigrateWithSearchStopwords(t, db, &model.Conversation{}, &model.ConversationMember{}, &model.Message{}, &outbox.Row{})
 	clearIntegrationDB(t, db)
 	t.Cleanup(func() { clearIntegrationDB(t, db) })
 	return db

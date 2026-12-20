@@ -37,7 +37,7 @@ func openGroupTestDB(t *testing.T) *gorm.DB {
 	db, sqlDB, err := rpcboot.OpenMySQL(dsn)
 	igNoErr(t, err, "open mysql")
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	igNoErr(t, db.AutoMigrate(&model.GroupInfo{}, &model.GroupMember{}, &model.GroupJoinRequest{}, &model.GroupNotice{}), "migrate group")
+	testutil.AutoMigrateWithSearchStopwords(t, db, &model.GroupInfo{}, &model.GroupMember{}, &model.GroupJoinRequest{}, &model.GroupNotice{})
 	t.Cleanup(func() {
 		for _, entity := range []any{&model.GroupNotice{}, &model.GroupJoinRequest{}, &model.GroupMember{}, &model.GroupInfo{}} {
 			_ = db.Unscoped().Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(entity).Error
@@ -72,6 +72,38 @@ func TestGormStoreGroupLifecycle(t *testing.T) {
 	igNoErr(t, err, "search groups")
 	igTrue(t, len(found) == 1, "found=%+v", found)
 	igTrue(t, found[0].ID == 9101, "found=%+v", found)
+}
+
+func TestGormStoreGroupSearchIndexModes(t *testing.T) {
+	store := model.NewGormStore(openGroupTestDB(t))
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Second)
+	groups := []*model.GroupInfo{
+		{ID: 9201, GroupNo: "GRE2E", Name: "测试群", OwnerID: 9201, MemberCount: 1, MaxMember: 500, Status: model.GroupActive, CreatedAt: now, UpdatedAt: now},
+		{ID: 9202, GroupNo: "GRPLAN", Name: "季度计划交流群", OwnerID: 9202, MemberCount: 1, MaxMember: 500, Status: model.GroupActive, CreatedAt: now, UpdatedAt: now},
+	}
+	for _, g := range groups {
+		igNoErr(t, store.InsertGroup(ctx, g), "insert group")
+	}
+	found, err := store.SearchGroups(ctx, "计划", 10)
+	igNoErr(t, err, "fulltext name substring")
+	igTrue(t, len(found) == 1 && found[0].ID == 9202, "found=%+v", found)
+
+	prefix, err := store.SearchGroups(ctx, "测", 10)
+	igNoErr(t, err, "single rune prefix")
+	igTrue(t, len(prefix) == 1 && prefix[0].ID == 9201, "prefix=%+v", prefix)
+
+	exact, err := store.SearchGroups(ctx, "GRE2E", 10)
+	igNoErr(t, err, "exact group_no")
+	igTrue(t, len(exact) == 1 && exact[0].ID == 9201, "exact=%+v", exact)
+
+	wildcard, err := store.SearchGroups(ctx, "%", 10)
+	igNoErr(t, err, "escaped wildcard")
+	igTrue(t, len(wildcard) == 0, "wildcard=%+v", wildcard)
+
+	admin, total, err := store.ListAdminGroups(ctx, "GR", nil, 0, 10)
+	igNoErr(t, err, "admin list groups")
+	igTrue(t, total == 2 && len(admin) == 2, "admin total=%d rows=%+v", total, admin)
 }
 
 func TestGormStoreGroupMembersAndRequests(t *testing.T) {

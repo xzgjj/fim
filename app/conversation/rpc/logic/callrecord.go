@@ -27,11 +27,15 @@ func (s *Service) AppendCallRecord(ctx context.Context, req *pb.AppendCallRecord
 		s.o.Logger.Error("append call record conversation failed", slog.Any("error", err))
 		return nil, errno.New(errno.InternalError, "")
 	}
-	content, err := json.Marshal(callRecordContent{
+	rawContent, err := json.Marshal(callRecordContent{
 		CallID: req.CallID, Media: req.Media, Duration: req.Duration, Status: req.Status,
 	})
 	if err != nil {
 		return nil, errno.New(errno.InternalError, "")
+	}
+	content, err := s.validateContent(int32(model.MsgTypeCallRecord), rawContent, true)
+	if err != nil {
+		return nil, err
 	}
 	msgReq := &pb.SendMessageReq{
 		ConversationID: int64(conv.ID),
@@ -52,7 +56,7 @@ func (s *Service) AppendCallRecord(ctx context.Context, req *pb.AppendCallRecord
 			return s.storeErr("reactivate callee member", err, 0)
 		}
 		var txErr error
-		resp, created, txErr = s.sendInTx(ctx, tx, msgReq, convID, senderID, true)
+		resp, created, txErr = s.sendInTx(ctx, tx, msgReq, convID, senderID, content)
 		return txErr
 	})
 	if err != nil {
@@ -68,6 +72,7 @@ func (s *Service) AppendCallRecord(ctx context.Context, req *pb.AppendCallRecord
 	}
 	if created {
 		s.invalidate(ctx, convID)
+		s.notifyOutbox()
 	}
 	return callRecordRespFromSend(resp), nil
 }

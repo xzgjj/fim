@@ -102,6 +102,8 @@ type Message struct {
 	EditedAt       *time.Time `gorm:"column:edited_at;type:datetime(3)"`
 	FileRefID      *uint64    `gorm:"column:file_ref_id;type:bigint unsigned GENERATED ALWAYS AS (CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.fileId')) AS UNSIGNED)) STORED;->;index:idx_file_ref"`
 	PosterRefID    *uint64    `gorm:"column:poster_ref_id;type:bigint unsigned GENERATED ALWAYS AS (CAST(JSON_UNQUOTE(JSON_EXTRACT(content, '$.posterFileId')) AS UNSIGNED)) STORED;->;index:idx_poster_ref"`
+	// FileName 是 content.name 的生成列，供聊天文件按名称检索走全文/前缀索引。
+	FileName *string `gorm:"column:file_name;type:varchar(255) GENERATED ALWAYS AS (NULLIF(JSON_UNQUOTE(JSON_EXTRACT(content, '$.name')), 'NULL')) STORED;->;index:idx_file_name;index:ft_file_name,class:FULLTEXT,option:WITH PARSER ngram"`
 }
 
 // TableName pins the table name.

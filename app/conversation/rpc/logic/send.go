@@ -36,11 +36,28 @@ func (s *Service) SendMessage(ctx context.Context, req *pb.SendMessageReq) (*pb.
 	if err := s.precheckSend(ctx, convID, senderID); err != nil {
 		return nil, err
 	}
+	// Read-only validation and the idempotent replay fast path also run before
+	// taking the conversation row lock; only the seq/insert/tail/outbox write
+	// happens under the lock, so retries and invalid input never queue behind
+	// hot-conversation writers.
+	content, err := s.validateContent(req.MsgType, req.Content, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkReplyTo(ctx, s.o.Store, convID, req.ReplyToID); err != nil {
+		return nil, err
+	}
+	if existing, found, err := s.findIdempotent(ctx, s.o.Store, convID, senderID, req.ClientMsgID); err != nil || found {
+		if err != nil {
+			return nil, err
+		}
+		return existing, nil
+	}
 	var resp *pb.SendMessageResp
 	var created bool
-	err := s.o.Store.Transaction(ctx, func(tx model.Store) error {
+	err = s.o.Store.Transaction(ctx, func(tx model.Store) error {
 		var txErr error
-		resp, created, txErr = s.sendInTx(ctx, tx, req, convID, senderID, false)
+		resp, created, txErr = s.sendInTx(ctx, tx, req, convID, senderID, content)
 		return txErr
 	})
 	if err != nil {
@@ -56,6 +73,7 @@ func (s *Service) SendMessage(ctx context.Context, req *pb.SendMessageReq) (*pb.
 	}
 	if created {
 		s.invalidate(ctx, convID)
+		s.notifyOutbox()
 	}
 	return resp, nil
 }
@@ -75,10 +93,16 @@ func (s *Service) precheckSend(ctx context.Context, convID, senderID uint64) err
 	if conv.Status != model.ConversationNormal {
 		return errno.New(errno.ConversationNotFound, "会话已解散")
 	}
+	// Membership is checked here so non-members fail before content validation
+	// or transaction start; sendInTx repeats the check under the row lock as
+	// defence in depth against concurrent member removal.
+	if err := checkMember(ctx, s.o.Store, convID, senderID); err != nil {
+		return s.storeErr("check member", err, 0)
+	}
 	return s.checkSendRelation(ctx, s.o.Store, conv, senderID)
 }
 
-func (s *Service) sendInTx(ctx context.Context, tx model.Store, req *pb.SendMessageReq, convID, senderID uint64, allowCallRecord bool) (*pb.SendMessageResp, bool, error) {
+func (s *Service) sendInTx(ctx context.Context, tx model.Store, req *pb.SendMessageReq, convID, senderID uint64, content []byte) (*pb.SendMessageResp, bool, error) {
 	conv, err := tx.LockConversation(ctx, convID)
 	if err != nil {
 		return nil, false, s.storeErr("lock conversation", err, errno.ConversationNotFound)
@@ -90,13 +114,6 @@ func (s *Service) sendInTx(ctx context.Context, tx model.Store, req *pb.SendMess
 	}
 	if err := checkMember(ctx, tx, convID, senderID); err != nil {
 		return nil, false, s.storeErr("check member", err, 0)
-	}
-	content, err := s.validateContent(req.MsgType, req.Content, allowCallRecord)
-	if err != nil {
-		return nil, false, err
-	}
-	if err := s.checkReplyTo(ctx, tx, convID, req.ReplyToID); err != nil {
-		return nil, false, err
 	}
 	if resp, found, err := s.findIdempotent(ctx, tx, convID, senderID, req.ClientMsgID); found || err != nil {
 		return resp, false, err

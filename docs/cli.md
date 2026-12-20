@@ -15,7 +15,7 @@
 - `fim health [--url base] [--timeout 3s]`：默认 `127.0.0.1:8888/healthz`；200 且 `code=0` 返0。
 - `fim reconcile --conversation-dsn <dsn> [--group-dsn|--user-dsn|--file-dsn] [--fix] [--json]`：修孤儿成员/消息/尾时间/群人数；余>0 返1。
 - `fim outbox replay --dsn <dsn> [--ids a,b] [--limit 100] [--json]`：缺省 `FIM_DB_DSN`；重置失败/DLQ 未租约行≤1000。
-- `ci.py sql`：校验 00~60 基线与 001~010 迁移幂等。
+- `ci.py sql`：校验 00~60 基线与 001~011 迁移幂等。
 
 ## Profile 与配置加载
 - `-f` > `FIM_CONFIG` > 默认；敏感项走环境变量；启动与 `config check` 同校验，失败拒启。
@@ -25,7 +25,7 @@
 - 前端 `runtime.ts`：默认<`VITE_*`<`config.json`<`window.__FIM_CONFIG__`。
 
 ## 插件与迁移
-无 CLI 插件；systemd/Vite；`fim-reconcile.timer` 每小时对账。基线 00~60，`setup.sh`/`migrate.sh` 幂等执行 001~010；初始 `admin` 由 `FIM_ADMIN_PASSWORD` 或随机注入，强制首次改密。
+无 CLI 插件；systemd/Vite；`fim-reconcile.timer` 每小时对账。基线 00~60，`setup.sh`/`migrate.sh` 幂等执行 001~011；初始 `admin` 由 `FIM_ADMIN_PASSWORD` 或随机注入，强制首次改密。
 
 ## 环境变量与权限
 均 `FIM_` 前缀，需 `*_DB_DSN`、`ADMIN_TOKEN`、`REDIS_*`、`KAFKA_BROKERS`、`*_RPC_ENDPOINTS`、`OSS_*`、`*_JWT_*_KEY`、`CALL_TURN_SECRET`、`GATEWAY_WS_INSTANCE_ID`、`LOG_LEVEL`、`METRICS_LISTEN` 等；令牌存 `localStorage`，禁打印；管理 RPC metadata `x-fim-admin-token`/`x-fim-actor-id`/`x-fim-actor-role=admin`，缺/错 20001，非管理员 20003。

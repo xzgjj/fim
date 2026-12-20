@@ -28,12 +28,20 @@ import (
 // (for example 127.0.0.1:9101). Empty disables the listener.
 const MetricsAddrEnv = "FIM_METRICS_LISTEN"
 
-// Metrics is a small thread-safe Prometheus-text registry.
+const metricsShards = 32
+
+// Metrics is a small thread-safe Prometheus-text registry. Series are spread
+// across shards by full metric key so per-request Inc/Observe calls rarely
+// contend on one mutex, while Render merges a consistent sorted view.
 type Metrics struct {
-	mu       sync.Mutex
-	counters map[string]float64
-	counterH map[metricKey]*histogram
-	gauges   map[string]float64
+	shards [metricsShards]metricShard
+}
+
+type metricShard struct {
+	mu        sync.Mutex
+	counters  map[string]float64
+	histogram map[metricKey]*histogram
+	gauges    map[string]float64
 }
 
 type metricKey struct {
@@ -46,6 +54,12 @@ type histogram struct {
 	counts  []uint64
 	count   uint64
 	sum     float64
+}
+
+type histogramSample struct {
+	counts []uint64
+	count  uint64
+	sum    float64
 }
 
 var (
@@ -61,11 +75,22 @@ func Default() *Metrics {
 
 // NewMetrics creates an isolated registry (used by tests).
 func NewMetrics() *Metrics {
-	return &Metrics{
-		counters: map[string]float64{},
-		counterH: map[metricKey]*histogram{},
-		gauges:   map[string]float64{},
+	m := &Metrics{}
+	for i := range m.shards {
+		m.shards[i].counters = map[string]float64{}
+		m.shards[i].histogram = map[metricKey]*histogram{}
+		m.shards[i].gauges = map[string]float64{}
 	}
+	return m
+}
+
+func (m *Metrics) shardFor(key string) *metricShard {
+	var h uint64 = 14695981039346656037
+	for i := 0; i < len(key); i++ {
+		h ^= uint64(key[i])
+		h *= 1099511628211
+	}
+	return &m.shards[h%metricsShards]
 }
 
 func labelString(labels map[string]string) string {
@@ -106,17 +131,19 @@ func (m *Metrics) Inc(name string, labels map[string]string) { m.Add(name, label
 // Add adds delta to a counter.
 func (m *Metrics) Add(name string, labels map[string]string, delta float64) {
 	key := fullName(name, labels)
-	m.mu.Lock()
-	m.counters[key] += delta
-	m.mu.Unlock()
+	sh := m.shardFor(key)
+	sh.mu.Lock()
+	sh.counters[key] += delta
+	sh.mu.Unlock()
 }
 
 // Set sets a gauge.
 func (m *Metrics) Set(name string, labels map[string]string, v float64) {
 	key := fullName(name, labels)
-	m.mu.Lock()
-	m.gauges[key] = v
-	m.mu.Unlock()
+	sh := m.shardFor(key)
+	sh.mu.Lock()
+	sh.gauges[key] = v
+	sh.mu.Unlock()
 }
 
 var durationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
@@ -124,11 +151,12 @@ var durationBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5
 // Observe records a histogram observation in seconds.
 func (m *Metrics) Observe(name string, labels map[string]string, seconds float64) {
 	key := metricKey{name: name, labels: labelString(labels)}
-	m.mu.Lock()
-	h := m.counterH[key]
+	sh := m.shardFor(key.name + "\x00" + key.labels)
+	sh.mu.Lock()
+	h := sh.histogram[key]
 	if h == nil {
 		h = &histogram{buckets: durationBuckets, counts: make([]uint64, len(durationBuckets)+1)}
-		m.counterH[key] = h
+		sh.histogram[key] = h
 	}
 	h.count++
 	h.sum += seconds
@@ -138,7 +166,7 @@ func (m *Metrics) Observe(name string, labels map[string]string, seconds float64
 		}
 	}
 	h.counts[len(h.buckets)]++
-	m.mu.Unlock()
+	sh.mu.Unlock()
 }
 
 // Handler serves the registry in Prometheus text exposition format.
@@ -151,36 +179,55 @@ func (m *Metrics) Handler() http.Handler {
 
 // Render renders all metrics deterministically for scraping/tests.
 func (m *Metrics) Render() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	counters := make(map[string]float64)
+	gauges := make(map[string]float64)
+	histograms := make(map[metricKey]histogramSample)
+	for i := range m.shards {
+		sh := &m.shards[i]
+		sh.mu.Lock()
+		for k, v := range sh.counters {
+			counters[k] = v
+		}
+		for k, v := range sh.gauges {
+			gauges[k] = v
+		}
+		for k, h := range sh.histogram {
+			histograms[k] = histogramSample{
+				counts: append([]uint64(nil), h.counts...),
+				count:  h.count,
+				sum:    h.sum,
+			}
+		}
+		sh.mu.Unlock()
+	}
 	var b strings.Builder
-	keys := make([]string, 0, len(m.counters))
-	for k := range m.counters {
+	keys := make([]string, 0, len(counters))
+	for k := range counters {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		fmt.Fprintf(&b, "%s %s\n", k, strconv.FormatFloat(m.counters[k], 'f', -1, 64))
+		fmt.Fprintf(&b, "%s %s\n", k, strconv.FormatFloat(counters[k], 'f', -1, 64))
 	}
-	gkeys := make([]string, 0, len(m.gauges))
-	for k := range m.gauges {
+	gkeys := make([]string, 0, len(gauges))
+	for k := range gauges {
 		gkeys = append(gkeys, k)
 	}
 	sort.Strings(gkeys)
 	for _, k := range gkeys {
-		fmt.Fprintf(&b, "%s %s\n", k, strconv.FormatFloat(m.gauges[k], 'f', -1, 64))
+		fmt.Fprintf(&b, "%s %s\n", k, strconv.FormatFloat(gauges[k], 'f', -1, 64))
 	}
-	hkeys := make([]metricKey, 0, len(m.counterH))
-	for k := range m.counterH {
+	hkeys := make([]metricKey, 0, len(histograms))
+	for k := range histograms {
 		hkeys = append(hkeys, k)
 	}
 	sort.Slice(hkeys, func(i, j int) bool { return hkeys[i].name+hkeys[i].labels < hkeys[j].name+hkeys[j].labels })
 	for _, k := range hkeys {
-		h := m.counterH[k]
-		for i, bound := range h.buckets {
+		h := histograms[k]
+		for i, bound := range durationBuckets {
 			fmt.Fprintf(&b, "%s_bucket%s %d\n", k.name, addLabel(k.labels, "le", strconv.FormatFloat(bound, 'f', -1, 64)), h.counts[i])
 		}
-		fmt.Fprintf(&b, "%s_bucket%s %d\n", k.name, addLabel(k.labels, "le", "+Inf"), h.counts[len(h.buckets)])
+		fmt.Fprintf(&b, "%s_bucket%s %d\n", k.name, addLabel(k.labels, "le", "+Inf"), h.counts[len(durationBuckets)])
 		fmt.Fprintf(&b, "%s_sum%s %s\n", k.name, k.labels, strconv.FormatFloat(h.sum, 'f', -1, 64))
 		fmt.Fprintf(&b, "%s_count%s %d\n", k.name, k.labels, h.count)
 	}

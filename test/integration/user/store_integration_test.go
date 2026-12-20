@@ -23,9 +23,7 @@ func openUserTestDB(t *testing.T) *gorm.DB {
 		t.Fatalf("open mysql: %v", err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}); err != nil {
-		t.Fatalf("migrate user: %v", err)
-	}
+	testutil.AutoMigrateWithSearchStopwords(t, db, &model.User{})
 	t.Cleanup(func() {
 		_ = db.Unscoped().Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.User{}).Error
 	})

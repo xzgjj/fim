@@ -22,13 +22,36 @@ func openLogDB(t *testing.T) *gorm.DB {
 		t.Fatalf("open mysql: %v", err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.LogEvent{}); err != nil {
-		t.Fatalf("migrate log_event: %v", err)
-	}
+	testutil.AutoMigrateWithSearchStopwords(t, db, &model.LogEvent{})
 	t.Cleanup(func() {
 		_ = db.Unscoped().Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.LogEvent{}).Error
 	})
 	return db
+}
+
+func TestGormStoreLogSearchIndexModes(t *testing.T) {
+	store := model.NewGormStore(openLogDB(t))
+	ctx := context.Background()
+	now := time.Now().Truncate(time.Second)
+	rows := []model.LogEvent{
+		{EventID: "evt-s1", Category: "auth", Service: "gateway", Level: "info", EventType: "user.login", OccurredAt: now, CreatedAt: now},
+		{EventID: "evt-s2", Category: "system", Service: "gateway", Level: "error", EventType: "admin.login.failed", OccurredAt: now, CreatedAt: now},
+	}
+	if err := store.InsertBatch(ctx, rows); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	all, total, err := store.Query(ctx, model.QueryFilter{Keyword: "login", Page: 1, PageSize: 10})
+	if err != nil || total != 2 || len(all) != 2 {
+		t.Fatalf("keyword login total=%d rows=%d err=%v", total, len(all), err)
+	}
+	prefix, total, err := store.Query(ctx, model.QueryFilter{Keyword: "a", Page: 1, PageSize: 10})
+	if err != nil || total != 1 || len(prefix) != 1 || prefix[0].EventID != "evt-s2" {
+		t.Fatalf("single rune prefix total=%d rows=%+v err=%v", total, prefix, err)
+	}
+	wildcard, total, err := store.Query(ctx, model.QueryFilter{Keyword: "%", Page: 1, PageSize: 10})
+	if err != nil || total != 0 || len(wildcard) != 0 {
+		t.Fatalf("escaped wildcard total=%d rows=%+v err=%v", total, wildcard, err)
+	}
 }
 
 func TestGormStoreLogLifecycle(t *testing.T) {

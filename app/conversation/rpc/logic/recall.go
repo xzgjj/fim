@@ -59,6 +59,7 @@ func (s *Service) RecallMessage(ctx context.Context, req *pb.RecallMessageReq) (
 		return nil, mapSendErr(err)
 	}
 	s.invalidate(ctx, uint64(resp.ConversationID))
+	s.notifyOutbox()
 	return resp, nil
 }
 

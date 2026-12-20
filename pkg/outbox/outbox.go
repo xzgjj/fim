@@ -144,10 +144,42 @@ type Relayer struct {
 	MaxBackoff     time.Duration
 	MaxConcurrency int // parallel publishes within one claimed batch (default 4)
 	SendTimeout    time.Duration
+
+	wakeOnce sync.Once
+	wake     chan struct{}
 }
 
 // ErrNotConfigured is returned when the relayer lacks required dependencies.
 var ErrNotConfigured = errors.New("outbox: relayer not configured")
+
+// Wake returns the coalesced wake-up channel consumed by RunLoop/RunRelay. A
+// nil relayer yields a nil channel so polling still works.
+func (r *Relayer) Wake() <-chan struct{} {
+	if r == nil {
+		return nil
+	}
+	return r.wakeCh()
+}
+
+// Notify asks the relay loop to run a pass immediately. Producers call it
+// after the transaction that enqueued the outbox row commits. It never blocks
+// and coalesces concurrent signals into one pending wake-up.
+func (r *Relayer) Notify() {
+	if r == nil {
+		return
+	}
+	select {
+	case r.wakeCh() <- struct{}{}:
+	default:
+	}
+}
+
+func (r *Relayer) wakeCh() chan struct{} {
+	r.wakeOnce.Do(func() {
+		r.wake = make(chan struct{}, 1)
+	})
+	return r.wake
+}
 
 func (r *Relayer) defaults() {
 	if r.MaxRetry <= 0 {

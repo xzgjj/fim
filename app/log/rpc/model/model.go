@@ -8,6 +8,8 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"fim/pkg/search"
 )
 
 // LogEvent is the gorm projection of fim_log.log_event.
@@ -17,14 +19,14 @@ type LogEvent struct {
 	Category   string          `gorm:"column:category;size:32"`
 	Service    string          `gorm:"column:service;size:64"`
 	Level      string          `gorm:"column:level;size:16"`
-	EventType  string          `gorm:"column:event_type;size:128"`
+	EventType  string          `gorm:"column:event_type;size:128;index:idx_event_type_created,priority:1;index:ft_event_type,class:FULLTEXT,option:WITH PARSER ngram"`
 	TraceID    string          `gorm:"column:trace_id;size:64"`
 	UserID     int64           `gorm:"column:user_id"`
 	IP         string          `gorm:"column:ip;size:64"`
 	Source     string          `gorm:"column:source;size:32"`
 	Detail     json.RawMessage `gorm:"column:detail;type:json"`
 	OccurredAt time.Time       `gorm:"column:occurred_at;type:datetime(3)"`
-	CreatedAt  time.Time       `gorm:"column:created_at;type:datetime(3);autoCreateTime"`
+	CreatedAt  time.Time       `gorm:"column:created_at;type:datetime(3);autoCreateTime;index:idx_event_type_created,priority:2"`
 }
 
 // TableName pins the physical table name.
@@ -96,7 +98,12 @@ func (s *GormStore) Query(ctx context.Context, f QueryFilter) ([]LogEvent, int64
 		q = q.Where("trace_id = ?", f.TraceID)
 	}
 	if f.Keyword != "" {
-		q = q.Where("event_type LIKE ?", "%"+f.Keyword+"%")
+		term := search.Parse(f.Keyword)
+		if term.FullText {
+			q = q.Where("MATCH(event_type) AGAINST(? IN NATURAL LANGUAGE MODE) AND event_type LIKE ?", term.Keyword, term.Pattern)
+		} else {
+			q = q.Where("event_type LIKE ?", term.Prefix)
+		}
 	}
 	if !f.From.IsZero() {
 		q = q.Where("created_at >= ?", f.From)

@@ -117,6 +117,10 @@ func buildService(cfg convcfg.Config, logger *slog.Logger) (*logic.Service, *out
 	if uc, ok := users.(*userclient.Client); ok {
 		blocks = blockAdapter{c: uc}
 	}
+	relayer := &outbox.Relayer{
+		DB: db, Sender: producer, BatchSize: cfg.Outbox.RelayBatch,
+		MaxRetry: cfg.Outbox.MaxRetry, DLQTopic: cfg.Kafka.DLQTopic, Logger: logger, Now: time.Now,
+	}
 	svc, err := logic.New(logic.Options{
 		Store: model.NewGormStore(db), Cache: &logic.RedisCache{RDB: rdb, TTL: cfg.Conv.CacheTTL},
 		Redis: rdb, DedupTTL: cfg.Kafka.DedupTTL,
@@ -129,13 +133,10 @@ func buildService(cfg convcfg.Config, logger *slog.Logger) (*logic.Service, *out
 			EditWindow: cfg.Conv.EditWindow, PageMaxSize: cfg.Conv.PageMaxSize,
 		},
 		Producer: cfg.Conv.Producer, Logger: logger,
+		NotifyOutbox: relayer.Notify,
 	})
 	if err != nil {
 		return nil, nil, nil, err
-	}
-	relayer := &outbox.Relayer{
-		DB: db, Sender: producer, BatchSize: cfg.Outbox.RelayBatch,
-		MaxRetry: cfg.Outbox.MaxRetry, DLQTopic: cfg.Kafka.DLQTopic, Logger: logger, Now: time.Now,
 	}
 	ok = true
 	return svc, relayer, closer.Func(), nil

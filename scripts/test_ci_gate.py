@@ -77,6 +77,35 @@ class SqlBaselineValidationTests(unittest.TestCase):
         migrate = (ci.ROOT / "deploy" / "wsl" / "migrate.sh").read_text(encoding="utf-8")
         self.assertIn('files=("${REPO_ROOT}"/deploy/sql/migrations/*.sql)', migrate)
 
+    def test_search_indexes_exist_in_baselines_and_migration(self):
+        migration = (
+            ci.ROOT / "deploy" / "sql" / "migrations" / "011_search_indexes.sql"
+        ).read_text(encoding="utf-8")
+        for needle in (
+            "CREATE TABLE IF NOT EXISTS _fim_ft_stopwords",
+            "SET SESSION innodb_ft_user_stopword_table = 'fim_conversation/_fim_ft_stopwords'",
+            "ADD FULLTEXT KEY ft_file_name (file_name) WITH PARSER ngram",
+            "ADD FULLTEXT KEY ft_account_nickname (account, nickname) WITH PARSER ngram",
+            "ADD FULLTEXT KEY ft_name_no (name, group_no) WITH PARSER ngram",
+            "ADD FULLTEXT KEY ft_event_type (event_type) WITH PARSER ngram",
+        ):
+            self.assertIn(needle, migration)
+        baselines = {
+            "30_conversation.sql": (
+                "file_name VARCHAR(255) GENERATED ALWAYS AS",
+                "FULLTEXT KEY ft_file_name (file_name) WITH PARSER ngram",
+            ),
+            "20_user.sql": ("FULLTEXT KEY ft_account_nickname (account, nickname) WITH PARSER ngram",),
+            "40_group.sql": ("FULLTEXT KEY ft_name_no (name, group_no) WITH PARSER ngram",),
+            "60_log_system.sql": ("FULLTEXT KEY ft_event_type (event_type) WITH PARSER ngram",),
+        }
+        for name, needles in baselines.items():
+            text = (ci.ROOT / "deploy" / "sql" / name).read_text(encoding="utf-8")
+            self.assertIn("CREATE TABLE IF NOT EXISTS _fim_ft_stopwords", text, name)
+            self.assertIn("SET SESSION innodb_ft_user_stopword_table", text, name)
+            for needle in needles:
+                self.assertIn(needle, text, name)
+
     def test_expected_tables_follow_use_statements(self):
         scripts = [
             ("a.sql", "USE fim_verify_auth;\nCREATE TABLE IF NOT EXISTS t1 (id INT);"),

@@ -4,24 +4,46 @@ package hub
 import (
 	"sort"
 	"sync"
+	"sync/atomic"
 )
 
-// registry tracks local connections as userId -> deviceId -> Conn.
-type registry struct {
+const registryShards = 64
+
+// registryShard guards a disjoint subset of users. Sharding keeps connect,
+// disconnect and local-deliver lookups off one global mutex.
+type registryShard struct {
 	mu    sync.RWMutex
 	users map[int64]map[string]*Conn
 }
 
+// registry tracks local connections as userId -> deviceId -> Conn.
+type registry struct {
+	shards [registryShards]registryShard
+	conns  atomic.Int64
+	users  atomic.Int64
+}
+
 func newRegistry() *registry {
-	return &registry{users: make(map[int64]map[string]*Conn)}
+	r := &registry{}
+	for i := range r.shards {
+		r.shards[i].users = make(map[int64]map[string]*Conn)
+	}
+	return r
+}
+
+func (r *registry) shard(userID int64) *registryShard {
+	// Fibonacci-style multiplicative hash spreads sequential user ids evenly.
+	const shift = 64 - 6
+	return &r.shards[(uint64(userID)*11400714819323198485)>>shift]
 }
 
 // full reports whether userID already holds max connections; a reconnect for
 // an existing device does not need a new slot.
 func (r *registry) full(userID int64, deviceID string, max int) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	devices := r.users[userID]
+	sh := r.shard(userID)
+	sh.mu.RLock()
+	defer sh.mu.RUnlock()
+	devices := sh.users[userID]
 	if len(devices) == 0 {
 		return false
 	}
@@ -34,13 +56,10 @@ func (r *registry) full(userID int64, deviceID string, max int) bool {
 // add registers c when a slot is available. A connection for the same device is
 // replaced and returned as old so the caller can close it.
 func (r *registry) add(c *Conn, max int) (old *Conn, ok bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	devices := r.users[c.userID]
-	if devices == nil {
-		devices = make(map[string]*Conn)
-		r.users[c.userID] = devices
-	}
+	sh := r.shard(c.userID)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	devices := sh.users[c.userID]
 	if prev, exists := devices[c.deviceID]; exists {
 		devices[c.deviceID] = c
 		return prev, true
@@ -48,74 +67,77 @@ func (r *registry) add(c *Conn, max int) (old *Conn, ok bool) {
 	if len(devices) >= max {
 		return nil, false
 	}
+	if devices == nil {
+		devices = make(map[string]*Conn)
+		sh.users[c.userID] = devices
+		r.users.Add(1)
+	}
 	devices[c.deviceID] = c
+	r.conns.Add(1)
 	return nil, true
 }
 
 // remove deletes c only when it is still the registered connection for its slot.
 func (r *registry) remove(c *Conn) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	devices := r.users[c.userID]
+	sh := r.shard(c.userID)
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+	devices := sh.users[c.userID]
 	if devices == nil || devices[c.deviceID] != c {
 		return false
 	}
 	delete(devices, c.deviceID)
+	r.conns.Add(-1)
 	if len(devices) == 0 {
-		delete(r.users, c.userID)
+		delete(sh.users, c.userID)
+		r.users.Add(-1)
 	}
 	return true
 }
 
 func (r *registry) get(userID int64, deviceID string) *Conn {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.users[userID][deviceID]
+	sh := r.shard(userID)
+	sh.mu.RLock()
+	defer sh.mu.RUnlock()
+	return sh.users[userID][deviceID]
 }
 
 func (r *registry) userConns(userID int64) []*Conn {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]*Conn, 0, len(r.users[userID]))
-	for _, c := range r.users[userID] {
+	sh := r.shard(userID)
+	sh.mu.RLock()
+	defer sh.mu.RUnlock()
+	out := make([]*Conn, 0, len(sh.users[userID]))
+	for _, c := range sh.users[userID] {
 		out = append(out, c)
 	}
 	return out
 }
 
 func (r *registry) all() []*Conn {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]*Conn, 0)
-	for _, devices := range r.users {
-		for _, c := range devices {
-			out = append(out, c)
+	out := make([]*Conn, 0, int(r.conns.Load()))
+	for i := range r.shards {
+		sh := &r.shards[i]
+		sh.mu.RLock()
+		for _, devices := range sh.users {
+			for _, c := range devices {
+				out = append(out, c)
+			}
 		}
+		sh.mu.RUnlock()
 	}
 	return out
 }
 
-func (r *registry) count() int {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	total := 0
-	for _, devices := range r.users {
-		total += len(devices)
-	}
-	return total
-}
+func (r *registry) count() int { return int(r.conns.Load()) }
 
-func (r *registry) userCount() int {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return len(r.users)
-}
+func (r *registry) userCount() int { return int(r.users.Load()) }
 
 func (r *registry) devices(userID int64) []string {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make([]string, 0, len(r.users[userID]))
-	for did := range r.users[userID] {
+	sh := r.shard(userID)
+	sh.mu.RLock()
+	defer sh.mu.RUnlock()
+	out := make([]string, 0, len(sh.users[userID]))
+	for did := range sh.users[userID] {
 		out = append(out, did)
 	}
 	sort.Strings(out)

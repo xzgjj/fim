@@ -24,8 +24,8 @@ const (
 // User is the gorm projection of fim_user.user.
 type User struct {
 	ID           uint64         `gorm:"primaryKey;column:id"`
-	Account      string         `gorm:"column:account;type:varchar(64);not null;uniqueIndex:uk_account"`
-	Nickname     string         `gorm:"column:nickname;type:varchar(64);not null;default:''"`
+	Account      string         `gorm:"column:account;type:varchar(64);not null;uniqueIndex:uk_account;index:ft_account_nickname,class:FULLTEXT,option:WITH PARSER ngram,priority:1"`
+	Nickname     string         `gorm:"column:nickname;type:varchar(64);not null;default:'';index:idx_nickname;index:ft_account_nickname,class:FULLTEXT,option:WITH PARSER ngram,priority:2"`
 	AvatarFileID uint64         `gorm:"column:avatar_file_id;not null;default:0"`
 	Signature    string         `gorm:"column:signature;type:varchar(255);not null;default:''"`
 	Gender       int8           `gorm:"column:gender;not null;default:0"`
