@@ -22,8 +22,8 @@ function logout(): void {
         <RouterLink :to="{ name: 'admin-users' }">{{ t("用户管理") }}</RouterLink>
         <RouterLink :to="{ name: 'admin-groups' }">{{ t("群组管理") }}</RouterLink>
         <RouterLink :to="{ name: 'admin-logs' }">{{ t("日志查询") }}</RouterLink>
-        <RouterLink :to="{ name: 'admin-configs' }">{{ t("系统配置") }}</RouterLink>
-        <RouterLink :to="{ name: 'admin-announcements' }">{{ t("公告管理") }}</RouterLink>
+        <RouterLink v-if="admin.isSuper" :to="{ name: 'admin-configs' }">{{ t("系统配置") }}</RouterLink>
+        <RouterLink v-if="admin.isSuper" :to="{ name: 'admin-announcements' }">{{ t("公告管理") }}</RouterLink>
       </nav>
       <div class="admin-who">
         <span>{{ admin.admin?.username }}（{{ admin.admin?.role }}）</span>

@@ -10,10 +10,13 @@ export interface HttpHooks {
   /** Single-flight refresh; returns true when a new access token is stored. */
   refresh: () => Promise<boolean>;
   onSessionExpired: () => void;
+  /** Clears admin session when an admin request returns 20001/20003. */
+  onAdminAuthExpired?: () => void;
 }
 
 interface RetryableConfig extends InternalAxiosRequestConfig {
   skipAuthRefresh?: boolean;
+  adminAuth?: boolean;
   __retried?: boolean;
 }
 
@@ -50,6 +53,13 @@ function attachHeaders(config: InternalAxiosRequestConfig, forceAuth = false): v
 async function handleBusinessError(config: RetryableConfig, envelope: ApiEnvelope<unknown>): Promise<unknown> {
   const sessionInvalid =
     envelope.code === ErrorCode.UNAUTHORIZED || envelope.code === ErrorCode.SESSION_REVOKED;
+  if (
+    config.adminAuth &&
+    (sessionInvalid || envelope.code === ErrorCode.FORBIDDEN)
+  ) {
+    hooks.onAdminAuthExpired?.();
+    throw new ApiError(envelope.code, errorMessage(envelope.code, envelope.message));
+  }
   if (sessionInvalid && !config.skipAuthRefresh && !config.__retried) {
     config.__retried = true;
     const refreshed = await hooks.refresh();
@@ -98,6 +108,7 @@ function urlWithBase(url: string): string {
 
 interface RequestOptions {
   skipAuthRefresh?: boolean;
+  adminAuth?: boolean;
   headers?: Record<string, string>;
 }
 
@@ -107,12 +118,13 @@ export interface UploadOptions {
 }
 
 async function send<T>(method: string, url: string, data?: unknown, options?: RequestOptions): Promise<T> {
-  const config: AxiosRequestConfig & { skipAuthRefresh?: boolean } = {
+  const config: AxiosRequestConfig & { skipAuthRefresh?: boolean; adminAuth?: boolean } = {
     method,
     url: urlWithBase(url),
     data,
     headers: options?.headers,
-    skipAuthRefresh: options?.skipAuthRefresh
+    skipAuthRefresh: options?.skipAuthRefresh,
+    adminAuth: options?.adminAuth
   };
   return client.request(config as AxiosRequestConfig) as unknown as Promise<T>;
 }

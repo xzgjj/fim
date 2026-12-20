@@ -13,6 +13,7 @@ import {
 import { runtime } from "@/config/runtime";
 import { t } from "@/i18n/locales";
 import { useAdminStore } from "@/stores/admin";
+import { adminConfirm } from "@/utils/adminConfirm";
 import { errorMessage } from "@/utils/error";
 
 const admin = useAdminStore();
@@ -54,10 +55,19 @@ function reset(): void {
 }
 
 async function save(): Promise<void> {
+  if (!admin.isSuper) return;
+  const titleText = title.value.trim();
+  const contentText = content.value.trim();
+  if (!titleText || !contentText) {
+    error.value = t("公告标题和内容不能为空");
+    return;
+  }
+  const message = editId.value > 0 ? t("确定保存公告修改？") : t("确定新建公告？");
+  if (!(await adminConfirm(message, t("保存公告")))) return;
   error.value = "";
   try {
-    if (editId.value > 0) await updateAnnouncement(editId.value, title.value, content.value);
-    else await createAnnouncement(title.value, content.value);
+    if (editId.value > 0) await updateAnnouncement(editId.value, titleText, contentText);
+    else await createAnnouncement(titleText, contentText);
     reset();
     await load();
   } catch (err) {
@@ -65,7 +75,9 @@ async function save(): Promise<void> {
   }
 }
 
-async function action(fn: (id: number) => Promise<unknown>, id: number): Promise<void> {
+async function action(fn: (id: number) => Promise<unknown>, id: number, label: string): Promise<void> {
+  if (!admin.isSuper) return;
+  if (!(await adminConfirm(t("确定{action}该公告？", { action: label }), t("公告操作")))) return;
   error.value = "";
   try {
     await fn(id);
@@ -90,9 +102,9 @@ onMounted(() => void load());
           <td>
             <template v-if="admin.isSuper">
               <button type="button" @click="edit(item)">{{ t("编辑") }}</button>
-              <button v-if="item.status !== 1" type="button" @click="action(publishAnnouncement, item.id)">{{ t("发布") }}</button>
-              <button v-if="item.status === 1" type="button" @click="action(offlineAnnouncement, item.id)">{{ t("下线") }}</button>
-              <button type="button" @click="action(deleteAnnouncement, item.id)">{{ t("删除") }}</button>
+              <button v-if="item.status !== 1" type="button" @click="action(publishAnnouncement, item.id, t('发布'))">{{ t("发布") }}</button>
+              <button v-if="item.status === 1" type="button" @click="action(offlineAnnouncement, item.id, t('下线'))">{{ t("下线") }}</button>
+              <button type="button" @click="action(deleteAnnouncement, item.id, t('删除'))">{{ t("删除") }}</button>
             </template>
           </td>
         </tr>

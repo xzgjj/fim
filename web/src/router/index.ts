@@ -28,12 +28,12 @@ const routes: RouteRecordRaw[] = [
     meta: { admin: true },
     children: [
       { path: "", redirect: { name: "admin-dashboard" } },
-      { path: "dashboard", name: "admin-dashboard", component: () => import("@/views/admin/AdminDashboard.vue") },
-      { path: "users", name: "admin-users", component: () => import("@/views/admin/AdminUsers.vue") },
-      { path: "groups", name: "admin-groups", component: () => import("@/views/admin/AdminGroups.vue") },
-      { path: "logs", name: "admin-logs", component: () => import("@/views/admin/AdminLogs.vue") },
-      { path: "configs", name: "admin-configs", component: () => import("@/views/admin/AdminConfigs.vue") },
-      { path: "announcements", name: "admin-announcements", component: () => import("@/views/admin/AdminAnnouncements.vue") }
+      { path: "dashboard", name: "admin-dashboard", component: () => import("@/views/admin/AdminDashboard.vue"), meta: { roles: ["super", "operator"] } },
+      { path: "users", name: "admin-users", component: () => import("@/views/admin/AdminUsers.vue"), meta: { roles: ["super", "operator"] } },
+      { path: "groups", name: "admin-groups", component: () => import("@/views/admin/AdminGroups.vue"), meta: { roles: ["super", "operator"] } },
+      { path: "logs", name: "admin-logs", component: () => import("@/views/admin/AdminLogs.vue"), meta: { roles: ["super", "operator"] } },
+      { path: "configs", name: "admin-configs", component: () => import("@/views/admin/AdminConfigs.vue"), meta: { roles: ["super"] } },
+      { path: "announcements", name: "admin-announcements", component: () => import("@/views/admin/AdminAnnouncements.vue"), meta: { roles: ["super"] } }
     ]
   },
   { path: "/:pathMatch(.*)*", redirect: "/" }
@@ -49,7 +49,10 @@ router.beforeEach((to) => {
   if (isAdmin) {
     const admin = useAdminStore();
     if (to.name === "admin-login") return admin.isAuthenticated ? { name: "admin-dashboard" } : true;
-    return admin.isAuthenticated ? true : { name: "admin-login" };
+    if (!admin.isAuthenticated) return { name: "admin-login" };
+    const roles = to.meta.roles as string[] | undefined;
+    if (roles && !roles.includes(admin.admin?.role ?? "")) return { name: "admin-dashboard" };
+    return true;
   }
   const auth = useAuthStore();
   if (to.meta.public !== true && !auth.isAuthenticated) return { name: "login" };

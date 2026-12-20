@@ -284,6 +284,27 @@ describe("http wrapper", () => {
     expect(calls).toHaveLength(1);
   });
 
+  it("clears admin session on admin 20003 without refreshing the user token", async () => {
+    const onAdminAuthExpired = vi.fn<() => void>();
+    configureHttpHooks({
+      getAccessToken: () => token,
+      getDeviceId: () => "device-1",
+      refresh,
+      onSessionExpired,
+      onAdminAuthExpired
+    });
+    hoisted.transport = async (config) => {
+      calls.push(config as unknown as RecordedConfig);
+      return businessError(ErrorCode.FORBIDDEN)(config as unknown as RecordedConfig);
+    };
+    await expect(
+      http.get("/admin/users", { skipAuthRefresh: true, adminAuth: true })
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    expect(onAdminAuthExpired).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+  });
+
   it("maps network failures and malformed envelopes to internal errors", async () => {
     hoisted.transport = async () => {
       throw new Error("offline");

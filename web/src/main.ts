@@ -11,6 +11,7 @@ import { initRuntime } from "./config/runtime";
 import { RealtimeClient } from "./realtime/RealtimeClient";
 import { setRealtimeClient } from "./realtime/instance";
 import { router } from "./router";
+import { useAdminStore } from "./stores/admin";
 import { useAuthStore } from "./stores/auth";
 import { useConnectionStore } from "./stores/connection";
 import { useContactStore } from "./stores/contact";
@@ -29,6 +30,7 @@ async function bootstrap(): Promise<void> {
   app.use(pinia);
 
   const auth = useAuthStore(pinia);
+  const admin = useAdminStore(pinia);
   const connection = useConnectionStore(pinia);
   const conversationStore = useConversationStore(pinia);
   const messageStore = useMessageStore(pinia);
@@ -63,6 +65,10 @@ async function bootstrap(): Promise<void> {
       realtime?.disconnect();
       clearSessionState();
       void router.push({ name: "login" });
+    },
+    onAdminAuthExpired: () => {
+      admin.logout();
+      void router.replace({ name: "admin-login" });
     }
   });
 

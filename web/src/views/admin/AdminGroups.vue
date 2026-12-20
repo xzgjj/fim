@@ -5,6 +5,7 @@ import { listGroups, setGroupStatus, type AdminGroup } from "@/api/admin";
 import { runtime } from "@/config/runtime";
 import { t } from "@/i18n/locales";
 import { useAdminStore } from "@/stores/admin";
+import { adminPromptReason } from "@/utils/adminConfirm";
 import { errorMessage } from "@/utils/error";
 
 const admin = useAdminStore();
@@ -32,8 +33,15 @@ async function load(): Promise<void> {
 }
 
 async function toggle(group: AdminGroup): Promise<void> {
+  if (!admin.isSuper) return;
   const next = group.status === 2 ? 0 : 2;
-  const reason = next === 2 ? t("后台封禁") : t("后台解封");
+  const title = next === 2 ? t("封禁") : t("解封");
+  const message = next === 2
+    ? t("确定封禁群组 {name}？封禁后群内将无法发送消息。", { name: group.name })
+    : t("确定解封群组 {name}？", { name: group.name });
+  const reason = await adminPromptReason(message, title);
+  if (!reason) return;
+  error.value = "";
   try {
     await setGroupStatus(group.groupId, next, reason);
     await load();

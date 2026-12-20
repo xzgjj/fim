@@ -97,6 +97,7 @@ export function setAdminToken(token: string): void {
 function authOptions() {
   return {
     skipAuthRefresh: true,
+    adminAuth: true,
     headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : undefined
   };
 }

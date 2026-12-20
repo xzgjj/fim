@@ -4,6 +4,7 @@ import { onMounted, ref } from "vue";
 import { deleteConfig, listConfigs, setConfig, type AdminConfigItem } from "@/api/admin";
 import { t } from "@/i18n/locales";
 import { useAdminStore } from "@/stores/admin";
+import { adminConfirm } from "@/utils/adminConfirm";
 import { errorMessage } from "@/utils/error";
 
 const admin = useAdminStore();
@@ -29,6 +30,12 @@ function pick(item: AdminConfigItem): void {
 }
 
 async function save(): Promise<void> {
+  if (!admin.isSuper) return;
+  const key = editKey.value.trim();
+  if (!key) {
+    error.value = t("配置键不能为空");
+    return;
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(editValue.value);
@@ -36,8 +43,10 @@ async function save(): Promise<void> {
     error.value = t("配置值需为合法 JSON");
     return;
   }
+  if (!(await adminConfirm(t("确定保存配置 {key}？", { key }), t("保存配置")))) return;
+  error.value = "";
   try {
-    await setConfig(editKey.value.trim(), parsed, editDescription.value.trim());
+    await setConfig(key, parsed, editDescription.value.trim());
     await load();
   } catch (err) {
     error.value = errorMessage(-1, err instanceof Error ? err.message : "");
@@ -45,6 +54,9 @@ async function save(): Promise<void> {
 }
 
 async function remove(key: string): Promise<void> {
+  if (!admin.isSuper) return;
+  if (!(await adminConfirm(t("确定删除配置 {key}？", { key }), t("删除配置")))) return;
+  error.value = "";
   try {
     await deleteConfig(key);
     await load();
