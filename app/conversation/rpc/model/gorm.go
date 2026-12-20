@@ -195,11 +195,17 @@ func (s *GormStore) LockMember(ctx context.Context, convID, userID uint64) (*Con
 }
 
 // ActiveMemberIDs lists active member user ids in ascending order.
+const memberFanoutQueryLimit = 200
+
+// ActiveMemberIDs lists active member user ids in ascending order. The result
+// is bounded to memberFanoutQueryLimit+1 rows (fanoutMemberIDs treats more
+// than the threshold as overflow and omits inline ids), so large groups never
+// load the full member list just to discard it.
 func (s *GormStore) ActiveMemberIDs(ctx context.Context, convID uint64) ([]uint64, error) {
 	var ids []uint64
 	err := s.db.WithContext(ctx).Model(&ConversationMember{}).
 		Where("conversation_id = ? AND status = ?", convID, MemberActive).
-		Order("user_id ASC").Pluck("user_id", &ids).Error
+		Order("user_id ASC").Limit(memberFanoutQueryLimit + 1).Pluck("user_id", &ids).Error
 	return ids, translate(err)
 }
 
@@ -280,6 +286,18 @@ func (s *GormStore) UpdateConversationTail(ctx context.Context, id uint64, seq i
 			"last_seq": seq, "last_message_id": msgID, "last_message_at": at, "updated_at": at,
 		}).Error; err != nil {
 		return translate(err)
+	}
+	// Member rows mirror last_message_at only for small conversations. Large
+	// groups read the ordering column from conversation.last_message_at
+	// directly, avoiding O(M) row writes per message.
+	var memberCount int64
+	if err := s.db.WithContext(ctx).Model(&ConversationMember{}).
+		Where("conversation_id = ? AND status = ?", id, MemberActive).
+		Count(&memberCount).Error; err != nil {
+		return translate(err)
+	}
+	if memberCount > memberFanoutQueryLimit {
+		return nil
 	}
 	return translate(s.db.WithContext(ctx).Model(&ConversationMember{}).
 		Where("conversation_id = ?", id).
@@ -374,7 +392,7 @@ func (s *GormStore) ListConversationRows(ctx context.Context, userID uint64, off
 			"m.read_seq, m.pinned, m.pinned_at").
 		Joins("JOIN conversation AS c ON c.id = m.conversation_id").
 		Where("m.user_id = ? AND m.status = ? AND c.status = ?", userID, MemberActive, ConversationNormal).
-		Order("m.pinned DESC, m.pinned_at DESC, m.last_message_at DESC, m.conversation_id DESC").
+		Order("m.pinned DESC, m.pinned_at DESC, c.last_message_at DESC, m.conversation_id DESC").
 		Limit(limit).Offset(offset).Scan(&rows).Error
 	return rows, translate(err)
 }
