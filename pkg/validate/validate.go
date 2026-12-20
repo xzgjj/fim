@@ -1,6 +1,7 @@
 // Package validate holds configurable input validators shared by services.
-// All thresholds come from configuration (auth.account_*, auth.password_*,
-// user.nickname_max_len); no business limit is hardcoded here.
+// Thresholds come from configuration (auth.account_*, auth.password_*,
+// user.nickname_max_len); package hard caps below bound any missing or
+// inflated configured maximum.
 package validate
 
 import (

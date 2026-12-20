@@ -473,30 +473,9 @@ func (s *Service) IsBlocked(ctx context.Context, req *userpb.IsBlockedReq) (*use
 	if req == nil {
 		return nil, errno.New(errno.InvalidParam, "")
 	}
-	blocked, err := s.socialBoolQuery(ctx, "IsBlocked", req.UserID, req.OtherID,
-		func(social model.SocialStore, a, b uint64) (bool, error) { return social.HasBlockEither(ctx, a, b) })
-	if err != nil {
-		return nil, err
-	}
-	return &userpb.IsBlockedResp{Blocked: blocked}, nil
-}
-
-// socialBoolQuery validates ids, resolves the social store and maps errors
-// for the point-lookup relation RPCs (IsFriend / IsBlocked).
-func (s *Service) socialBoolQuery(ctx context.Context, logOp string, a, b int64,
-	check func(model.SocialStore, uint64, uint64) (bool, error)) (bool, error) {
-	if !validID(a) || !validID(b) {
-		return false, errno.New(errno.InvalidParam, "")
-	}
-	social, err := s.socialStore()
-	if err != nil {
-		return false, err
-	}
-	ok, err := check(social, uint64(a), uint64(b))
-	if err != nil {
-		return false, s.logMap(logOp, err)
-	}
-	return ok, nil
+	return relationRPC(s, ctx, "IsBlocked", req.UserID, req.OtherID,
+		model.SocialStore.HasBlockEither,
+		func(blocked bool) *userpb.IsBlockedResp { return &userpb.IsBlockedResp{Blocked: blocked} })
 }
 
 // AdminSetUserStatus bans (1) or restores (0) a profile.

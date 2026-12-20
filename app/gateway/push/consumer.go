@@ -289,11 +289,13 @@ func (c *ConsumerLoop) deliverGrouped(ctx context.Context, eventID string, actio
 		c.deliverWorkers(runCtx, eventID, jobs, byUser, c.workerCount(len(order)), recordErr)
 	}()
 	for _, uid := range order {
-		if runCtx.Err() != nil {
-			break
+		select {
+		case jobs <- uid:
+		case <-runCtx.Done():
+			goto drain
 		}
-		jobs <- uid
 	}
+drain:
 	close(jobs)
 	wg.Wait()
 	if firstErr != nil {
