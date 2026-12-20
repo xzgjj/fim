@@ -129,6 +129,11 @@ func defaultGroupName(ownerNickname string, total int) string {
 }
 
 func (s *Service) normalizeInvitees(ids []int64, owner int64) ([]int64, error) {
+	// Reject oversized invite arrays before dedup/allocation (BIZ-015): a
+	// request can never legitimately exceed the group's member cap.
+	if len(ids) > s.CurrentMaxMember() {
+		return nil, errno.New(errno.InvalidParam, "成员列表过长")
+	}
 	seen := map[int64]bool{owner: true}
 	out := make([]int64, 0, len(ids))
 	for _, id := range ids {

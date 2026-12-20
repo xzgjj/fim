@@ -113,18 +113,28 @@ func (a *App) writeAdminRPC(w http.ResponseWriter, r *http.Request, op string, r
 	response.Write(w, r, resp, nil)
 }
 
-func adminPageParams(r *http.Request) (string, int32, int32, *int32) {
+// parseAdminPage validates admin list pagination uniformly: page >= 0 (0 uses
+// the service default), pageSize 1..maxPageLimit; malformed values are rejected.
+func parseAdminPage(r *http.Request) (string, int32, int32, *int32, error) {
 	q := r.URL.Query()
-	page, _ := strconv.ParseInt(q.Get("page"), 10, 32)
-	pageSize, _ := strconv.ParseInt(q.Get("pageSize"), 10, 32)
+	page, err := parsePageNumber(q.Get("page"))
+	if err != nil {
+		return "", 0, 0, nil, err
+	}
+	pageSize, err := parseLimit(q.Get("pageSize"))
+	if err != nil {
+		return "", 0, 0, nil, err
+	}
 	var status *int32
 	if raw := q.Get("status"); raw != "" {
-		if v, err := strconv.Atoi(raw); err == nil {
-			s := int32(v)
-			status = &s
+		v, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil {
+			return "", 0, 0, nil, errno.New(errno.InvalidParam, "status 不合法")
 		}
+		s := int32(v)
+		status = &s
 	}
-	return strings.TrimSpace(q.Get("keyword")), int32(page), int32(pageSize), status
+	return strings.TrimSpace(q.Get("keyword")), page, pageSize, status, nil
 }
 
 func adminPathID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
@@ -185,7 +195,11 @@ func (a *App) handleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 	if !a.requireSystem(w, r) {
 		return
 	}
-	keyword, page, pageSize, status := adminPageParams(r)
+	keyword, page, pageSize, status, perr := parseAdminPage(r)
+	if perr != nil {
+		response.Write(w, r, nil, perr)
+		return
+	}
 	resp, err := a.system.AdminListUsers(r.Context(), &syspb.AdminListUsersReq{Keyword: keyword, Page: page, PageSize: pageSize, Status: status})
 	a.writeAdminRPC(w, r, "system.AdminListUsers", resp, err)
 }
@@ -194,7 +208,11 @@ func (a *App) handleAdminListGroups(w http.ResponseWriter, r *http.Request) {
 	if !a.requireSystem(w, r) {
 		return
 	}
-	keyword, page, pageSize, status := adminPageParams(r)
+	keyword, page, pageSize, status, perr := parseAdminPage(r)
+	if perr != nil {
+		response.Write(w, r, nil, perr)
+		return
+	}
 	resp, err := a.system.AdminListGroups(r.Context(), &syspb.AdminListGroupsReq{Keyword: keyword, Page: page, PageSize: pageSize, Status: status})
 	a.writeAdminRPC(w, r, "system.AdminListGroups", resp, err)
 }
@@ -304,10 +322,12 @@ func (a *App) handleAdminListAnnouncements(w http.ResponseWriter, r *http.Reques
 	if !a.requireSystem(w, r) {
 		return
 	}
-	q := r.URL.Query()
-	page, _ := strconv.ParseInt(q.Get("page"), 10, 32)
-	pageSize, _ := strconv.ParseInt(q.Get("pageSize"), 10, 32)
-	resp, err := a.system.ListAnnouncements(r.Context(), &syspb.ListAnnouncementsReq{Page: int32(page), PageSize: int32(pageSize)})
+	_, page, pageSize, _, perr := parseAdminPage(r)
+	if perr != nil {
+		response.Write(w, r, nil, perr)
+		return
+	}
+	resp, err := a.system.ListAnnouncements(r.Context(), &syspb.ListAnnouncementsReq{Page: page, PageSize: pageSize})
 	if a.rpcFailed(w, r, "system.ListAnnouncements", err) {
 		return
 	}

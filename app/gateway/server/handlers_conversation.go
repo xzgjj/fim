@@ -165,6 +165,10 @@ func (a *App) handleSyncMessages(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &req) {
 		return
 	}
+	if len(req.Items) > maxSyncItems {
+		response.Write(w, r, nil, errno.New(errno.InvalidParam, "同步项数量过多"))
+		return
+	}
 	items := make([]convpb.SyncItem, 0, len(req.Items))
 	for _, it := range req.Items {
 		items = append(items, convpb.SyncItem{ConversationID: it.ConversationID, AfterSeq: it.AfterSeq, Limit: it.Limit})
@@ -356,12 +360,19 @@ func pathID(r *http.Request, name string) (int64, error) {
 	return id, nil
 }
 
+// Pagination is validated uniformly across REST endpoints (GWHTTP-003):
+// omitted -> downstream default; otherwise 1..maxPageLimit.
+const (
+	maxPageLimit = 200
+	maxSyncItems = 100
+)
+
 func parseLimit(raw string) (int32, error) {
 	if raw == "" {
 		return 0, nil
 	}
 	v, err := strconv.ParseInt(raw, 10, 32)
-	if err != nil || v < 0 {
+	if err != nil || v <= 0 || v > maxPageLimit {
 		return 0, errno.New(errno.InvalidParam, "limit 不合法")
 	}
 	return int32(v), nil
@@ -376,4 +387,15 @@ func parseOptionalInt64(raw string) (int64, error) {
 		return 0, errno.New(errno.InvalidParam, "参数不合法")
 	}
 	return v, nil
+}
+
+func parsePageNumber(raw string) (int32, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	v, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil || v < 0 {
+		return 0, errno.New(errno.InvalidParam, "page 不合法")
+	}
+	return int32(v), nil
 }
