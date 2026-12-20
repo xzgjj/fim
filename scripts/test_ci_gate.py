@@ -1,3 +1,5 @@
+import contextlib
+import io
 import re
 import unittest
 
@@ -234,6 +236,41 @@ class SelfApprovalTests(unittest.TestCase):
         self.assertEqual(("M", old, new), entries[0])
         self.assertEqual(old, new)
         self.assertFalse(status == "A" or new is None)
+
+
+class ReportDiagnosticsTests(unittest.TestCase):
+    def test_lint_timeout_reports_reason_and_fix(self):
+        report = ci.Report()
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            report.fail(
+                "golangci-lint failed: context loading failed: context deadline exceeded"
+            )
+        output = buffer.getvalue()
+        self.assertIn("原因:", output)
+        self.assertIn("修复:", output)
+        self.assertIn("--timeout 5m", output)
+        self.assertIn("--no-verify", output)
+
+    def test_complexity_and_unknown_failures_are_actionable(self):
+        reason, fix = ci.diagnose_failure(
+            "cyclomatic complexity 18 > 15 in pkg/x/y.go:Run"
+        )
+        self.assertIn("复杂度", reason)
+        self.assertIn("拆分", fix)
+
+        reason, fix = ci.diagnose_failure("some unexpected broken invariant")
+        self.assertIn("检查未通过", reason)
+        self.assertIn("git push --no-verify", fix)
+
+    def test_failure_summary_keeps_hints(self):
+        report = ci.Report()
+        with contextlib.redirect_stdout(io.StringIO()) as buffer:
+            report.fail("testing strategy counts are stale")
+        self.assertEqual(1, len(report.failure_hints))
+        message, reason, fix = report.failure_hints[0]
+        self.assertIn("testing strategy", message)
+        self.assertIn("gen_testing.py", fix)
 
 
 if __name__ == "__main__":

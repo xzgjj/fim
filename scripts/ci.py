@@ -38,14 +38,99 @@ LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 BRANCH_RE = re.compile(r"\b(if|for|case)\b|&&|\|\|")
 
 
+def diagnose_failure(message: str) -> tuple[str, str]:
+    """Return (reason, fix_hint) so CI failures are actionable without guessing rules."""
+    text = message.lower()
+    if "golangci-lint" in text:
+        if "timeout" in text or "deadline exceeded" in text:
+            return (
+                "golangci-lint 执行超时（context deadline exceeded）",
+                "在仓库根目录复现：`golangci-lint run --config .golangci.yml --timeout 5m ./...`；"
+                "确认无卡死的残留进程/高负载后重跑 `python scripts/ci.py quality`，不要用 `--no-verify` 绕过。",
+            )
+        return (
+            "golangci-lint 检测到编译、lint 或未使用代码问题",
+            "运行 `golangci-lint run --config .golangci.yml --timeout 5m ./...` 查看 `文件:行:规则` 并逐条修复；"
+            "常见修法见 `.golangci.yml`（ST1017 禁止 Yoda 条件等）。",
+        )
+    if "cyclomatic complexity" in text:
+        return (
+            "函数圈复杂度超过 `.ci/policy.json` 的 `complexity.max_cyclomatic` 上限",
+            "拆分条件分支为小函数/早返回，降低 if/for/case 数量后重跑 `python scripts/ci.py quality`；"
+            "不得通过放宽 `.ci/policy.json` 绕过。",
+        )
+    if "duplication ratio" in text:
+        return (
+            "Go 代码重复率超过 `.ci/policy.json` 的 `duplication.max_ratio` 上限",
+            "抽取公共 helper 或合并重复分支，随后运行 `python scripts/ci.py quality`；"
+            "若确需例外，走治理 override 流程，不直接改阈值。",
+        )
+    if "documents checked" in text or "document" in text or "markdown" in text:
+        return (
+            "文档门禁未通过（字数预算、重复段落或链接检查）",
+            "按上方提示精简/去重并修正链接；改测试计数后运行 `python scripts/gen_testing.py`，"
+            "再执行 `python scripts/ci.py docs` 复验。",
+        )
+    if "testing strategy counts" in text:
+        return (
+            "`docs/testing.md` 的测试计数与代码不一致",
+            "运行 `python scripts/gen_testing.py` 更新计数，再执行 `python scripts/gen_testing.py --check`。",
+        )
+    if "python syntax" in text:
+        return (
+            "Python 语法检查失败",
+            "按上方文件与行号修复语法，运行 `python -m py_compile <file>` 后重跑 `python scripts/ci.py`。",
+        )
+    if "gofmt" in text or "go format" in text:
+        return (
+            "Go 源码未按 gofmt 格式化",
+            "对改动文件执行 `gofmt -w <file>` 后重跑 `python scripts/ci.py quality`。",
+        )
+    if "go build" in text or "go vet" in text:
+        return (
+            "Go 编译或 vet 检查失败",
+            "按上方编译输出修复类型/签名/静态检查问题，运行 `go build ./...`、`go vet ./...` 复现后重跑 quality。",
+        )
+    if "go tests" in text or "integration" in text:
+        return (
+            "Go 测试失败（单测/集成/E2E/回归）",
+            "按上方失败用例执行对应命令复现（集成测试需注入 `FIM_TEST_MYSQL_DSN`，CI 会建临时库并设 `FIM_CI_REQUIRE_MYSQL=1`）；"
+            "修复后重跑 `python scripts/ci.py quality`。",
+        )
+    if "web " in text or "bundle budget" in text or "typecheck" in text:
+        return (
+            "前端门禁失败（类型检查、单测、构建、包体预算或 E2E）",
+            "在 `web/` 下运行对应 `pnpm` 脚本复现；超包体预算需拆分路由/压缩依赖，最后运行 `python scripts/ci.py web`。",
+        )
+    if "sql" in text:
+        return (
+            "SQL 基线或迁移幂等检查失败",
+            "检查 `deploy/sql/*.sql` 与 `deploy/sql/migrations/*.sql` 的语法/幂等性，运行 `python scripts/ci.py sql` 复验。",
+        )
+    if "policy" in text:
+        return (
+            "CI 治理策略检查失败（阈值被放宽或越权路径）",
+            "恢复 `.ci/policy.json` 原阈值或走批准流程加 override 标签；本地运行 `python scripts/ci.py governance --base <base>` 复验。",
+        )
+    return (
+        "检查未通过",
+        "查看上方具体命令输出定位文件与断言，修复后重跑 `python scripts/ci.py`（或对应子命令）；禁止使用 `git push --no-verify` 跳过门禁。",
+    )
+
+
 class Report:
     def __init__(self) -> None:
         self.failures: list[str] = []
+        self.failure_hints: list[tuple[str, str, str]] = []
         self.notes: list[str] = []
 
     def fail(self, message: str) -> None:
+        reason, fix = diagnose_failure(message)
         self.failures.append(message)
+        self.failure_hints.append((message, reason, fix))
         print(f"[FAIL] {message}")
+        print(f"  原因: {reason}")
+        print(f"  修复: {fix}")
 
     def info(self, message: str) -> None:
         self.notes.append(message)
@@ -981,7 +1066,7 @@ def check_quality(report: Report, policy: dict) -> None:
                 f"GOPATH={shlex.quote(wsl_go_path)} "
                 f"GOMODCACHE={shlex.quote(wsl_go_path + '/pkg/mod')} "
                 f"GOFLAGS=-mod=mod {shlex.quote(wsl_lint)} "
-                "run --config .golangci.yml ./..."
+                "run --config .golangci.yml --timeout 5m ./..."
             )
             proc = subprocess.run(
                 ["wsl.exe", "bash", "-c", lint_cmd],
@@ -994,7 +1079,7 @@ def check_quality(report: Report, policy: dict) -> None:
             lint_label = "golangci-lint (WSL)"
         else:
             proc = subprocess.run(
-                [lint_bin, "run", "--config", ".golangci.yml", "./..."],
+                [lint_bin, "run", "--config", ".golangci.yml", "--timeout", "5m", "./..."],
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
@@ -1002,7 +1087,7 @@ def check_quality(report: Report, policy: dict) -> None:
             lint_label = "golangci-lint"
         if proc.returncode != 0:
             report.fail(
-                f"{lint_label} failed: " + (proc.stdout + proc.stderr).strip()[:500]
+                f"{lint_label} failed: " + (proc.stdout + proc.stderr).strip()[:1200]
             )
         else:
             report.info(f"{lint_label} passed (typecheck/lint/unused)")
@@ -1516,6 +1601,8 @@ def main() -> int:
 
     if report.failures:
         print(f"\nCI gate failed with {len(report.failures)} issue(s).")
+        for message, reason, fix in report.failure_hints:
+            print(f"- {message}\n  原因: {reason}\n  修复: {fix}")
         return 1
     print("\nCI gate passed.")
     return 0
