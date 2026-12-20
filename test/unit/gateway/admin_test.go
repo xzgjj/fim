@@ -18,10 +18,17 @@ import (
 
 // fakeSystem records admin RPC requests for gateway handler tests.
 type fakeSystem struct {
-	changeReq  *syspb.AdminChangePasswordReq
-	adminToken string
-	actorID    string
-	actorRole  string
+	changeReq          *syspb.AdminChangePasswordReq
+	adminToken         string
+	actorID            string
+	actorRole          string
+	userStatusReq      *syspb.AdminSetUserStatusReq
+	groupStatusReq     *syspb.AdminSetGroupStatusReq
+	configSetReq       *syspb.SetConfigReq
+	configDeleteKey    string
+	announcementUpdate *syspb.UpdateAnnouncementReq
+	announcementAction *syspb.AnnouncementActionReq
+	logListReq         *syspb.ListAnnouncementsReq
 }
 
 func (f *fakeSystem) AdminLogin(context.Context, *syspb.AdminLoginReq) (*syspb.AdminLoginResp, error) {
@@ -39,13 +46,15 @@ func (f *fakeSystem) AdminChangePassword(ctx context.Context, req *syspb.AdminCh
 func (f *fakeSystem) AdminListUsers(context.Context, *syspb.AdminListUsersReq) (*syspb.AdminListUsersResp, error) {
 	return &syspb.AdminListUsersResp{Items: []*userpb.UserDTO{}}, nil
 }
-func (f *fakeSystem) AdminSetUserStatus(context.Context, *syspb.AdminSetUserStatusReq) (*syspb.AdminSetUserStatusResp, error) {
+func (f *fakeSystem) AdminSetUserStatus(_ context.Context, req *syspb.AdminSetUserStatusReq) (*syspb.AdminSetUserStatusResp, error) {
+	f.userStatusReq = req
 	return &syspb.AdminSetUserStatusResp{User: &userpb.UserDTO{}}, nil
 }
 func (f *fakeSystem) AdminListGroups(context.Context, *syspb.AdminListGroupsReq) (*syspb.AdminListGroupsResp, error) {
 	return &syspb.AdminListGroupsResp{Items: []*grouppb.GroupDTO{}}, nil
 }
-func (f *fakeSystem) AdminSetGroupStatus(context.Context, *syspb.AdminSetGroupStatusReq) (*syspb.AdminSetGroupStatusResp, error) {
+func (f *fakeSystem) AdminSetGroupStatus(_ context.Context, req *syspb.AdminSetGroupStatusReq) (*syspb.AdminSetGroupStatusResp, error) {
+	f.groupStatusReq = req
 	return &syspb.AdminSetGroupStatusResp{Group: &grouppb.GroupDTO{}}, nil
 }
 func (f *fakeSystem) StatsOverview(context.Context, *syspb.StatsOverviewReq) (*syspb.StatsOverviewResp, error) {
@@ -60,28 +69,35 @@ func (f *fakeSystem) ListConfigs(context.Context, *syspb.ListConfigsReq) (*syspb
 func (f *fakeSystem) GetConfigs(context.Context, *syspb.GetConfigsReq) (*syspb.GetConfigsResp, error) {
 	return &syspb.GetConfigsResp{}, nil
 }
-func (f *fakeSystem) SetConfig(context.Context, *syspb.SetConfigReq) (*syspb.SetConfigResp, error) {
+func (f *fakeSystem) SetConfig(_ context.Context, req *syspb.SetConfigReq) (*syspb.SetConfigResp, error) {
+	f.configSetReq = req
 	return &syspb.SetConfigResp{}, nil
 }
-func (f *fakeSystem) DeleteConfig(context.Context, *syspb.DeleteConfigReq) (*syspb.DeleteConfigResp, error) {
+func (f *fakeSystem) DeleteConfig(_ context.Context, req *syspb.DeleteConfigReq) (*syspb.DeleteConfigResp, error) {
+	f.configDeleteKey = req.Key
 	return &syspb.DeleteConfigResp{}, nil
 }
-func (f *fakeSystem) ListAnnouncements(context.Context, *syspb.ListAnnouncementsReq) (*syspb.ListAnnouncementsResp, error) {
+func (f *fakeSystem) ListAnnouncements(_ context.Context, req *syspb.ListAnnouncementsReq) (*syspb.ListAnnouncementsResp, error) {
+	f.logListReq = req
 	return &syspb.ListAnnouncementsResp{}, nil
 }
 func (f *fakeSystem) CreateAnnouncement(context.Context, *syspb.CreateAnnouncementReq) (*syspb.CreateAnnouncementResp, error) {
 	return &syspb.CreateAnnouncementResp{}, nil
 }
-func (f *fakeSystem) UpdateAnnouncement(context.Context, *syspb.UpdateAnnouncementReq) (*syspb.UpdateAnnouncementResp, error) {
+func (f *fakeSystem) UpdateAnnouncement(_ context.Context, req *syspb.UpdateAnnouncementReq) (*syspb.UpdateAnnouncementResp, error) {
+	f.announcementUpdate = req
 	return &syspb.UpdateAnnouncementResp{}, nil
 }
-func (f *fakeSystem) PublishAnnouncement(context.Context, *syspb.AnnouncementActionReq) (*syspb.PublishAnnouncementResp, error) {
+func (f *fakeSystem) PublishAnnouncement(_ context.Context, req *syspb.AnnouncementActionReq) (*syspb.PublishAnnouncementResp, error) {
+	f.announcementAction = req
 	return &syspb.PublishAnnouncementResp{}, nil
 }
-func (f *fakeSystem) OfflineAnnouncement(context.Context, *syspb.AnnouncementActionReq) (*syspb.OfflineAnnouncementResp, error) {
+func (f *fakeSystem) OfflineAnnouncement(_ context.Context, req *syspb.AnnouncementActionReq) (*syspb.OfflineAnnouncementResp, error) {
+	f.announcementAction = req
 	return &syspb.OfflineAnnouncementResp{}, nil
 }
-func (f *fakeSystem) DeleteAnnouncement(context.Context, *syspb.AnnouncementActionReq) (*syspb.DeleteAnnouncementResp, error) {
+func (f *fakeSystem) DeleteAnnouncement(_ context.Context, req *syspb.AnnouncementActionReq) (*syspb.DeleteAnnouncementResp, error) {
+	f.announcementAction = req
 	return &syspb.DeleteAnnouncementResp{}, nil
 }
 func (f *fakeSystem) ActiveAnnouncements(context.Context, *syspb.ActiveAnnouncementsReq) (*syspb.ActiveAnnouncementsResp, error) {
