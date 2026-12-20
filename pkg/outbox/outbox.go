@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -131,17 +132,18 @@ type Sender interface {
 // outside any transaction, and a second short transaction records the result.
 // A crashed relayer never holds row locks and its lease expires for reclaim.
 type Relayer struct {
-	DB           *gorm.DB
-	Sender       Sender
-	BatchSize    int
-	MaxRetry     int
-	DLQTopic     string // optional: failed rows are also forwarded here
-	Logger       *slog.Logger
-	Now          func() time.Time
-	Lease        time.Duration
-	RetryBackoff time.Duration
-	MaxBackoff   time.Duration
-	SendTimeout  time.Duration
+	DB             *gorm.DB
+	Sender         Sender
+	BatchSize      int
+	MaxRetry       int
+	DLQTopic       string // optional: failed rows are also forwarded here
+	Logger         *slog.Logger
+	Now            func() time.Time
+	Lease          time.Duration
+	RetryBackoff   time.Duration
+	MaxBackoff     time.Duration
+	MaxConcurrency int // parallel publishes within one claimed batch (default 4)
+	SendTimeout    time.Duration
 }
 
 // ErrNotConfigured is returned when the relayer lacks required dependencies.
@@ -183,17 +185,28 @@ func (r *Relayer) RelayOnce(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	published := 0
-	var dlqErrs []error
-	for i := range rows {
-		ok, err := r.process(ctx, &rows[i])
-		if err != nil {
-			dlqErrs = append(dlqErrs, err)
-		}
-		if ok {
-			published++
+	var okIDs []uint64
+	ok, errs := r.processBatch(ctx, rows)
+	for i, id := range ok {
+		if id {
+			okIDs = append(okIDs, rows[i].ID)
 		}
 	}
-	return published, errors.Join(dlqErrs...)
+	if len(okIDs) > 0 {
+		now := r.Now()
+		res := r.DB.WithContext(ctx).Model(&Row{}).
+			Where("id IN ? AND status = ?", okIDs, StatusPending).
+			Updates(map[string]any{
+				"status": StatusPublished, "published_at": now,
+				"locked_until": nil, "next_retry_at": nil,
+			})
+		if res.Error != nil {
+			errs = append(errs, res.Error)
+		} else {
+			published = int(res.RowsAffected)
+		}
+	}
+	return published, errors.Join(errs...)
 }
 
 // claim leases up to BatchSize eligible rows in a short transaction and
@@ -254,6 +267,55 @@ LIMIT ? FOR UPDATE SKIP LOCKED`
 	return query, []any{status, now, now, limit}
 }
 
+// processBatch publishes claimed rows with bounded in-batch concurrency and
+// returns per-row success flags (true = pending row ready to mark published).
+func (r *Relayer) processBatch(ctx context.Context, rows []Row) ([]bool, []error) {
+	ok := make([]bool, len(rows))
+	var (
+		mu   sync.Mutex
+		errs []error
+		wg   sync.WaitGroup
+	)
+	workers := r.MaxConcurrency
+	if workers <= 0 {
+		workers = 4
+	}
+	if workers > len(rows) {
+		workers = len(rows)
+	}
+	if workers == 0 {
+		return ok, nil
+	}
+	jobs := make(chan int)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				success, err := r.process(ctx, &rows[i])
+				mu.Lock()
+				ok[i] = success
+				if err != nil {
+					errs = append(errs, err)
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	for i := range rows {
+		select {
+		case jobs <- i:
+		case <-ctx.Done():
+			close(jobs)
+			wg.Wait()
+			return ok, append(errs, ctx.Err())
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	return ok, errs
+}
+
 func (r *Relayer) process(ctx context.Context, row *Row) (bool, error) {
 	if row.Status == StatusFailed {
 		return false, r.retryDLQ(ctx, row)
@@ -261,17 +323,7 @@ func (r *Relayer) process(ctx context.Context, row *Row) (bool, error) {
 	if err := r.sendWithTimeout(ctx, row.Topic, row); err != nil {
 		return false, r.recordSendFailure(ctx, row, err)
 	}
-	now := r.Now()
-	res := r.DB.WithContext(ctx).Model(&Row{}).
-		Where("id = ? AND status = ?", row.ID, StatusPending).
-		Updates(map[string]any{
-			"status": StatusPublished, "published_at": now,
-			"locked_until": nil, "next_retry_at": nil,
-		})
-	if res.Error != nil {
-		return false, res.Error
-	}
-	return res.RowsAffected > 0, nil
+	return true, nil
 }
 
 func (r *Relayer) sendWithTimeout(ctx context.Context, topic string, row *Row) error {
