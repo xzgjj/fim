@@ -586,7 +586,6 @@ func TestDeleteBlockSearchAndAdmin(t *testing.T) {
 	uAssert(t, len(bbEmpty.BlockedIDs) == 0, "empty batch=%v", bbEmpty.BlockedIDs)
 	_, err = h.svc.IsBlockedBatch(t.Context(), &userpb.IsBlockedBatchReq{UserID: 2, OtherIDs: []int64{0}})
 	uWantCode(t, err, errno.InvalidParam, "invalid batch target")
-	_, err = h.svc.IsBlocked(t.Context(), &userpb.IsBlockedReq{UserID: 2})
 	_, err = h.svc.UnblockUser(t.Context(), &userpb.UnblockUserReq{UserID: 1, TargetID: 2})
 	uFine(t, err, "unblock")
 	_, err = h.svc.UnblockUser(t.Context(), &userpb.UnblockUserReq{UserID: 1, TargetID: 2})
