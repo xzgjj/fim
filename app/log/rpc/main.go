@@ -57,7 +57,8 @@ func buildService(cfg logcfg.Config, logger *slog.Logger) (*logic.Service, func(
 		Store: model.NewGormStore(db), Dedup: logic.NewRedisDedup(rdb), AdminToken: cfg.Admin.Token,
 		BatchSize: cfg.LogSvc.BatchSize, DetailMaxBytes: cfg.LogSvc.DetailMaxBytes,
 		DedupTTL: cfg.Kafka.DedupTTL, MaxRangeDays: cfg.LogSvc.QueryMaxRangeDays,
-		QueryMaxLimit: cfg.LogSvc.QueryMaxLimit, Logger: logger,
+		QueryMaxLimit: cfg.LogSvc.QueryMaxLimit, MaxBufferRows: cfg.LogSvc.MaxBufferRows,
+		MaxBufferBytes: cfg.LogSvc.MaxBufferBytes, Logger: logger,
 	})
 	if err != nil {
 		_ = rdb.Close()

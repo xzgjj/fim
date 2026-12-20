@@ -19,17 +19,31 @@ import (
 	"fim/pkg/errno"
 )
 
-// Dedup marks consumed event ids so Kafka redelivery is ignored.
+// Dedup records consumed event ids so Kafka redelivery is ignored. Seen must
+// only report events that were persisted successfully; Mark is called after
+// the batch insert succeeds.
 type Dedup interface {
-	// Mark returns true when key was newly added.
+	Seen(ctx context.Context, key string) (bool, error)
 	Mark(ctx context.Context, key string, ttl time.Duration) (bool, error)
 }
 
-// RedisDedup implements Dedup over Redis SET NX.
+// RedisDedup implements Dedup over Redis.
 type RedisDedup struct{ rdb redis.Cmdable }
 
 // NewRedisDedup wraps a Redis client.
 func NewRedisDedup(rdb redis.Cmdable) *RedisDedup { return &RedisDedup{rdb: rdb} }
+
+// Seen reports whether the event id was already persisted.
+func (d *RedisDedup) Seen(ctx context.Context, key string) (bool, error) {
+	if d == nil || d.rdb == nil {
+		return false, nil
+	}
+	n, err := d.rdb.Exists(ctx, key).Result()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
 
 // Mark sets im:consumed:{eventId} with TTL.
 func (d *RedisDedup) Mark(ctx context.Context, key string, ttl time.Duration) (bool, error) {
@@ -49,6 +63,8 @@ type Options struct {
 	DedupTTL          time.Duration
 	MaxRangeDays      int
 	QueryMaxLimit     int
+	MaxBufferRows     int
+	MaxBufferBytes    int
 	Now               func() time.Time
 	Logger            *slog.Logger
 	OnDroppedRedacted func()
@@ -56,10 +72,30 @@ type Options struct {
 
 // Service implements logpb.LogServer and consumes Kafka log messages.
 type Service struct {
-	opts   Options
-	admin  adminauth.Authorizer
-	mu     sync.Mutex
-	buffer []model.LogEvent
+	opts       Options
+	admin      adminauth.Authorizer
+	mu         sync.Mutex
+	buffer     []model.LogEvent
+	buffered   map[string]struct{}
+	bufferSize int
+	flushMu    sync.Mutex
+	flushFail  bool
+	dropped    int64
+}
+
+// bufferLimits returns the effective hard bounds of the in-memory buffer.
+// When not configured they are derived from BatchSize and DetailMaxBytes
+// (10 batches) so the buffer can never grow without bound during an outage.
+func (o Options) bufferLimits() (int, int) {
+	rows := o.MaxBufferRows
+	if rows <= 0 {
+		rows = 10 * o.BatchSize
+	}
+	bytes := o.MaxBufferBytes
+	if bytes <= 0 {
+		bytes = rows * (o.DetailMaxBytes + 512)
+	}
+	return rows, bytes
 }
 
 // New validates options and builds a Service.
@@ -88,7 +124,7 @@ func New(opts Options) (*Service, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Service{opts: opts, admin: adminauth.New(opts.AdminToken)}, nil
+	return &Service{opts: opts, admin: adminauth.New(opts.AdminToken), buffered: map[string]struct{}{}}, nil
 }
 
 // sensitiveKeys are substrings that mark detail fields for masking.
@@ -241,21 +277,46 @@ func truncate(s string, max int) string {
 }
 
 // ConsumeRaw handles one Kafka message (outbox envelope or direct event JSON).
+// The buffer is bounded by MaxBufferRows/MaxBufferBytes: when the store is
+// unavailable and the buffer is full new events are dropped and counted
+// instead of growing memory without bound.
 func (s *Service) ConsumeRaw(ctx context.Context, raw []byte) error {
 	row, err := s.normalize(ctx, raw)
 	if err != nil {
 		return err
 	}
+	dedupKey := "im:consumed:" + row.EventID
 	if s.opts.Dedup != nil {
-		added, err := s.opts.Dedup.Mark(ctx, "im:consumed:"+row.EventID, s.opts.DedupTTL)
+		seen, err := s.opts.Dedup.Seen(ctx, dedupKey)
 		if err != nil {
-			s.opts.Logger.Warn("log dedup failed, relying on unique key", slog.Any("error", err))
-		} else if !added {
+			s.opts.Logger.Warn("log dedup lookup failed, relying on unique key", slog.Any("error", err))
+		} else if seen {
 			return nil
 		}
 	}
+	maxRows, maxBytes := s.opts.bufferLimits()
+	rowSize := logRowSize(row)
 	s.mu.Lock()
+	if _, ok := s.buffered[row.EventID]; ok {
+		failed := s.flushFail
+		s.mu.Unlock()
+		if !failed {
+			return nil
+		}
+		// Redelivery of an event whose flush already failed: retry persisting it
+		// so the Kafka offset is only committed after the row is durable.
+		return s.Flush(ctx)
+	}
+	if len(s.buffer) >= maxRows || s.bufferSize+rowSize > maxBytes {
+		s.dropped++
+		s.mu.Unlock()
+		s.opts.Logger.Warn("log buffer full, dropping event",
+			slog.String("eventId", row.EventID), slog.Int("buffered", maxRows))
+		return nil
+	}
 	s.buffer = append(s.buffer, row)
+	s.buffered[row.EventID] = struct{}{}
+	s.bufferSize += rowSize
 	full := len(s.buffer) >= s.opts.BatchSize
 	s.mu.Unlock()
 	if full {
@@ -264,21 +325,54 @@ func (s *Service) ConsumeRaw(ctx context.Context, raw []byte) error {
 	return nil
 }
 
-// Flush writes buffered events; failed batches stay buffered for retry.
+func logRowSize(row model.LogEvent) int {
+	return len(row.Detail) + len(row.EventID) + len(row.Category) + len(row.Service) +
+		len(row.Level) + len(row.EventType) + len(row.TraceID) + len(row.IP) + len(row.Source) + 128
+}
+
+// Flush writes up to BatchSize buffered events; failed batches stay buffered
+// for retry and dedup markers are only written after a successful insert.
 func (s *Service) Flush(ctx context.Context) error {
+	s.flushMu.Lock()
+	defer s.flushMu.Unlock()
 	s.mu.Lock()
 	if len(s.buffer) == 0 {
 		s.mu.Unlock()
 		return nil
 	}
-	batch := make([]model.LogEvent, len(s.buffer))
-	copy(batch, s.buffer)
+	n := len(s.buffer)
+	if n > s.opts.BatchSize {
+		n = s.opts.BatchSize
+	}
+	batch := make([]model.LogEvent, n)
+	copy(batch, s.buffer[:n])
 	s.mu.Unlock()
 	if err := s.opts.Store.InsertBatch(ctx, batch); err != nil {
+		s.mu.Lock()
+		s.flushFail = true
+		s.mu.Unlock()
 		return err
 	}
 	s.mu.Lock()
-	s.buffer = s.buffer[len(batch):]
+	s.flushFail = false
+	s.mu.Unlock()
+	if s.opts.Dedup != nil {
+		for i := range batch {
+			if _, err := s.opts.Dedup.Mark(ctx, "im:consumed:"+batch[i].EventID, s.opts.DedupTTL); err != nil {
+				s.opts.Logger.Warn("log dedup mark failed, unique key still protects duplicates",
+					slog.String("eventId", batch[i].EventID), slog.Any("error", err))
+			}
+		}
+	}
+	s.mu.Lock()
+	s.buffer = append(s.buffer[:0], s.buffer[n:]...)
+	for i := range batch {
+		delete(s.buffered, batch[i].EventID)
+	}
+	s.bufferSize = 0
+	for i := range s.buffer {
+		s.bufferSize += logRowSize(s.buffer[i])
+	}
 	s.mu.Unlock()
 	return nil
 }
@@ -290,19 +384,38 @@ func (s *Service) BufferLen() int {
 	return len(s.buffer)
 }
 
-// RunFlusher periodically flushes the buffer until ctx ends.
+// Dropped returns the number of events dropped because the buffer was full.
+func (s *Service) Dropped() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dropped
+}
+
+// RunFlusher periodically flushes the buffer until ctx ends. Consecutive
+// failures back off exponentially up to 32x the base interval.
 func (s *Service) RunFlusher(ctx context.Context, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	if interval <= 0 {
+		return
+	}
+	const maxBackoffFactor = 32
+	wait := interval
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			_ = s.Flush(context.Background())
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			if err := s.Flush(ctx); err != nil {
-				s.opts.Logger.Warn("log flush failed", slog.Any("error", err))
+				s.opts.Logger.Warn("log flush failed", slog.Any("error", err), slog.Duration("nextWait", wait))
+				if next := wait * 2; next <= interval*maxBackoffFactor {
+					wait = next
+				}
+			} else {
+				wait = interval
 			}
+			timer.Reset(wait)
 		}
 	}
 }
@@ -404,6 +517,9 @@ func (s *Service) WriteBatch(ctx context.Context, req *logpb.WriteBatchReq) (*lo
 	}
 	if req == nil {
 		return nil, errno.New(errno.InvalidParam, "")
+	}
+	if len(req.Events) > 1000 {
+		return nil, errno.New(errno.InvalidParam, "单次写入事件数量超过上限")
 	}
 	rows := make([]model.LogEvent, 0, len(req.Events))
 	for _, item := range req.Events {

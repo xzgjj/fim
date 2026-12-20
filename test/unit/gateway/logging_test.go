@@ -2,12 +2,14 @@ package gateway_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -256,4 +258,39 @@ func TestLoggingWarningAliasDefaultDirAndNegativeBackups(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = fw.Close()
+}
+
+type dropSender struct{}
+
+func (dropSender) Send(context.Context, string, string, []byte) error { return nil }
+
+// TestRemotePublisherCloseConcurrentEnqueueNeverPanics is the regression test
+// for PKG-001: Enqueue after/concurrent with Close used to panic with
+// "send on closed channel" during shutdown/reload windows.
+func TestRemotePublisherCloseConcurrentEnqueueNeverPanics(t *testing.T) {
+	for round := 0; round < 200; round++ {
+		p := logging.NewRemotePublisher(dropSender{}, "im.log.service", 4)
+		var wg sync.WaitGroup
+		for w := 0; w < 4; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < 50; i++ {
+					p.Enqueue([]byte("record"))
+				}
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.Close()
+		}()
+		wg.Wait()
+		p.Close() // idempotent
+		before := p.Dropped()
+		p.Enqueue([]byte("after-close"))
+		if p.Dropped() != before+1 {
+			t.Fatalf("enqueue after close not counted as dropped: before=%d after=%d", before, p.Dropped())
+		}
+	}
 }
