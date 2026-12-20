@@ -24,7 +24,7 @@
 | auth | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/auth/...` | dir=test/unit/auth; files=14; tests=62; benchmarks=1 |
 | conversation | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/conversation/...` | dir=test/unit/conversation; files=14; tests=57; benchmarks=0 |
 | file | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/file/...` | dir=test/unit/file; files=1; tests=18; benchmarks=0 |
-| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=32; tests=168; benchmarks=1 |
+| gateway | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/gateway/...` | dir=test/unit/gateway; files=33; tests=170; benchmarks=1 |
 | group | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/group/...` | dir=test/unit/group; files=6; tests=20; benchmarks=0 |
 | log | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/log/...` | dir=test/unit/log; files=1; tests=8; benchmarks=0 |
 | oss | unit | go test | `-tags=unit -race -count=1 -shuffle=on ./test/unit/oss/...` | dir=test/unit/oss; files=1; tests=7; benchmarks=0 |

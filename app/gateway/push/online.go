@@ -13,12 +13,14 @@ func (p *PeerSet) OnlineCount(ctx context.Context) int64 {
 	if p == nil {
 		return 0
 	}
-	p.mu.RLock()
-	clients := make([]*rpcclient.Client, 0, len(p.clients))
-	for _, cl := range p.clients {
+	clientsMap := p.clients.Load()
+	if clientsMap == nil {
+		return 0
+	}
+	clients := make([]*rpcclient.Client, 0, len(*clientsMap))
+	for _, cl := range *clientsMap {
 		clients = append(clients, cl)
 	}
-	p.mu.RUnlock()
 	var total int64
 	for _, cl := range clients {
 		resp, err := cl.OnlineCount(ctx, &rpcapi.OnlineCountReq{})

@@ -4,9 +4,11 @@ package observability_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -135,4 +137,46 @@ func TestStartFromEnvRejectsNonLoopback(t *testing.T) {
 	t.Setenv(observability.MetricsAddrEnv, "")
 	stop = observability.StartFromEnv(nil)
 	stop()
+}
+
+func TestMetricsShardedConcurrentUpdates(t *testing.T) {
+	m := observability.NewMetrics()
+	const (
+		workers = 16
+		iters   = 200
+	)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			reqLabels := map[string]string{"route": "/r", "method": fmt.Sprintf("m%d", worker%4)}
+			byteLabels := map[string]string{"route": "/r"}
+			gaugeLabels := map[string]string{"worker": fmt.Sprintf("%d", worker%4)}
+			latencyLabels := map[string]string{"route": "/r"}
+			for i := 0; i < iters; i++ {
+				m.Inc("fim_http_requests_total", reqLabels)
+				m.Add("fim_bytes_total", byteLabels, 2)
+				m.Set("fim_worker_gauge", gaugeLabels, float64(i))
+				m.Observe("fim_latency_seconds", latencyLabels, 0.02)
+				if i%50 == 0 {
+					_ = m.Render()
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	out := m.Render()
+	wantLines := []string{
+		`fim_http_requests_total{method="m0",route="/r"} 800`,
+		`fim_bytes_total{route="/r"} 6400`,
+		`fim_worker_gauge{worker="3"} 199`,
+		`fim_latency_seconds_count{route="/r"} 3200`,
+		`fim_latency_seconds_bucket{route="/r",le="0.025"} 3200`,
+	}
+	for _, want := range wantLines {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
+	}
 }
