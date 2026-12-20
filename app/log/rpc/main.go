@@ -48,11 +48,20 @@ func start(ctx context.Context, logger *slog.Logger, cfg logcfg.Config) (*rpcboo
 }
 
 func buildService(cfg logcfg.Config, logger *slog.Logger) (*logic.Service, func(), error) {
+	closer := &rpcboot.Closer{}
+	ok := false
+	defer func() {
+		if !ok {
+			closer.Close()
+		}
+	}()
 	db, sqlDB, err := rpcboot.OpenMySQL(cfg.MySQL.DataSource)
 	if err != nil {
 		return nil, nil, err
 	}
+	closer.Add(func() { _ = sqlDB.Close() })
 	rdb := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password, DB: cfg.Redis.DB})
+	closer.Add(func() { _ = rdb.Close() })
 	svc, err := logic.New(logic.Options{
 		Store: model.NewGormStore(db), Dedup: logic.NewRedisDedup(rdb), AdminToken: cfg.Admin.Token,
 		BatchSize: cfg.LogSvc.BatchSize, DetailMaxBytes: cfg.LogSvc.DetailMaxBytes,
@@ -61,17 +70,11 @@ func buildService(cfg logcfg.Config, logger *slog.Logger) (*logic.Service, func(
 		MaxBufferBytes: cfg.LogSvc.MaxBufferBytes, Logger: logger,
 	})
 	if err != nil {
-		_ = rdb.Close()
-		_ = sqlDB.Close()
 		return nil, nil, err
 	}
-	cleanup := func() {
-		_ = rdb.Close()
-		_ = sqlDB.Close()
-	}
-	return svc, cleanup, nil
+	ok = true
+	return svc, closer.Func(), nil
 }
-
 func consumeLoop(ctx context.Context, cfg logcfg.Config, svc *logic.Service, logger *slog.Logger) {
 	consumer := kafka.NewConsumer(cfg.Kafka.Brokers, cfg.Kafka.Group, cfg.Kafka.Topics)
 	defer func() { _ = consumer.Close() }()
