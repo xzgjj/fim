@@ -74,17 +74,6 @@ func (p *fakePushProducer) last(t *testing.T) push.Envelope {
 	return env
 }
 
-type fakeFriendResolver struct {
-	ids map[int64][]int64
-	err error
-}
-
-func (f fakeFriendResolver) ListFriendIDs(_ context.Context, uid int64) ([]int64, error) {
-	if f.err != nil {
-		return nil, f.err
-	}
-	return f.ids[uid], nil
-}
 
 func mustEnvelope(t *testing.T, eventID, eventType string, payload any) push.Envelope {
 	t.Helper()
@@ -272,7 +261,7 @@ func TestTranslatorAuthEvents(t *testing.T) {
 
 func TestTranslatorPresenceFanout(t *testing.T) {
 	ctx := context.Background()
-	tr := &push.Translator{Friends: fakeFriendResolver{ids: map[int64][]int64{3: {10, 11, 0}}}}
+	tr := &push.Translator{}
 	presence := mustEnvelope(t, "e8", "presence.online", push.PresenceEventPayload{
 		UserID: 3, Online: true, Devices: []push.PresenceDevice{{DeviceID: "d1", GatewayID: "gw-a"}}, TS: 456,
 	})
@@ -307,7 +296,7 @@ func TestTranslatorMalformedPayloadsReturnError(t *testing.T) {
 	missingUser := mustEnvelope(t, "x", "user.banned", push.AuthPayload{})
 	_, err := tr.Translate(ctx, push.TopicAuth, &missingUser)
 	mustTrue(t, err != nil, "want error for auth event without userId")
-	friendErr := &push.Translator{Friends: fakeFriendResolver{err: errors.New("rpc down")}}
+	friendErr := &push.Translator{}
 	ev := mustEnvelope(t, "p", "presence.online", push.PresenceEventPayload{UserID: 3, Online: true})
 	acts, err := friendErr.Translate(ctx, push.TopicPresence, &ev)
 	mustTrue(t, err == nil && len(acts) == 0, "presence fanout must not depend on friend resolver: %v %v", acts, err)
@@ -472,21 +461,14 @@ func TestPresenceQuery(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now()
 	mustNoErr(t, redisx.SetPresence(ctx, rdb, 7, now, time.Minute), "set presence")
-	st, err := p.Query(ctx, 7, 7, fakeFriendResolver{})
+	st, err := p.Query(ctx, 7)
 	mustTrue(t, err == nil, "query err=%v", err)
 	mustTrue(t, !st.Online, "presence key without conn must be offline: %+v", st)
 	mustNoErr(t, rdb.HSet(ctx, redisx.ConnKey(7, "d1"), "gatewayId", "gw-a", "connId", "c1").Err(), "hset conn")
-	friends := fakeFriendResolver{ids: map[int64][]int64{8: {7}}}
-	st, err = p.Query(ctx, 8, 7, friends)
-	mustTrue(t, err == nil, "friend query err=%v", err)
-	mustTrue(t, st.Online, "friend should see online: %+v", st)
-	mustTrue(t, st.LastActiveAt == now.UnixMilli(), "lastActiveAt=%d want %d", st.LastActiveAt, now.UnixMilli())
-	st, err = p.Query(ctx, 9, 7, friends)
-	mustTrue(t, err == nil, "non-friend query err=%v", err)
-	mustTrue(t, !st.Online, "non-friend should be redacted: %+v", st)
-	st, err = p.Query(ctx, 7, 7, nil)
-	mustTrue(t, err == nil, "self query err=%v", err)
+	st, err = p.Query(ctx, 7)
+	mustTrue(t, err == nil, "online query err=%v", err)
 	mustTrue(t, st.Online, "self should see online: %+v", st)
+	mustTrue(t, st.LastActiveAt == now.UnixMilli(), "lastActiveAt=%d want %d", st.LastActiveAt, now.UnixMilli())
 }
 
 func waitPublish(t *testing.T, ch <-chan push.Message) {

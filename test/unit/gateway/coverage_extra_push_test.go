@@ -59,7 +59,7 @@ func TestPresenceValidationStopAndErrorPaths(t *testing.T) {
 	p2.OnActivity(9) // touch fails
 	p2.OnOpen(9, "d9")
 	time.Sleep(30 * time.Millisecond)
-	if _, err := p2.Query(ctx, 9, 9, nil); err == nil {
+	if _, err := p2.Query(ctx, 9); err == nil {
 		t.Fatal("query with redis down should fail")
 	}
 }
@@ -67,20 +67,15 @@ func TestPresenceValidationStopAndErrorPaths(t *testing.T) {
 func TestPresenceQueryFriendsAndOfflinePlaceholders(t *testing.T) {
 	p, _, rdb := newPresenceForTest(t, 20*time.Millisecond)
 	ctx := context.Background()
-	// Non-friend with nil resolver -> placeholder.
-	st, err := p.Query(ctx, 1, 2, nil)
-	mustNoErr(t, err, "query nil friends")
-	mustTrue(t, !st.Online && st.UserID == 2, "nil friend query=%+v", st)
-	// Friend resolver error propagates.
-	if _, err := p.Query(ctx, 1, 2, fakeFriendResolver{err: errors.New("friend rpc down")}); err == nil {
-		t.Fatal("friend resolver error should propagate")
-	}
-	// Friend but presence missing -> offline placeholder.
-	st, err = p.Query(ctx, 3, 2, fakeFriendResolver{ids: map[int64][]int64{3: {2}}})
+	// Presence missing -> offline placeholder (no friend resolver involved).
+	st, err := p.Query(ctx, 2)
 	mustNoErr(t, err, "query missing presence")
 	mustTrue(t, !st.Online && st.UserID == 2, "missing presence=%+v", st)
-	// Presence timestamp exists, but scan fails when redis breaks.
+	// Presence without connections -> offline placeholder.
 	mustNoErr(t, redisx.SetPresence(ctx, rdb, 2, time.Now(), time.Minute), "set presence")
+	st, err = p.Query(ctx, 2)
+	mustNoErr(t, err, "query presence without conn")
+	mustTrue(t, !st.Online && st.UserID == 2, "presence without conn=%+v", st)
 	mr := rdb.Options().Addr
 	_ = mr
 	// Scan error path: point client at a closed miniredis while keeping a fake
@@ -93,7 +88,7 @@ func TestPresenceQueryFriendsAndOfflinePlaceholders(t *testing.T) {
 	})
 	mustNoErr(t, err, "new presence bad redis")
 	defer pBad.Stop()
-	if _, err := pBad.Query(ctx, 2, 2, nil); err == nil {
+	if _, err := pBad.Query(ctx, 9); err == nil {
 		t.Fatal("query with unreachable redis should fail")
 	}
 }

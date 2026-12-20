@@ -120,9 +120,6 @@ func (p *intProducer) count() int {
 	return len(p.msgs)
 }
 
-type intFriends map[int64][]int64
-
-func (f intFriends) ListFriendIDs(_ context.Context, uid int64) ([]int64, error) { return f[uid], nil }
 
 type intGateway struct {
 	hub    *hub.Hub
@@ -379,7 +376,7 @@ func TestPresenceOpenPublishesAndNotifiesFriend(t *testing.T) {
 
 	evMsg := waitPresenceOnline(t, prod.ch, 42)
 	intMust(t, evMsg.Topic == push.TopicPresence, "presence topic=%s", evMsg.Topic)
-	loop := newIntLoop(t, rdb, gwB.hub, "gw-b", nil, &push.Translator{Friends: intFriends{42: {99}}}, prod)
+	loop := newIntLoop(t, rdb, gwB.hub, "gw-b", nil, &push.Translator{}, prod)
 	ctx := context.Background()
 	intNoErr(t, loop.Handle(ctx, evMsg), "handle presence")
 	// 在线状态隐藏：好友连接不再收到 presence.update，但内部 presence 仍正常跟踪（线上事件已产生）。
@@ -446,7 +443,7 @@ func TestPresenceMultiInstanceSharedRedis(t *testing.T) {
 	waitConnRegistered(t, rdb, 42, "d42b")
 
 	waitPresenceEvent(t, prod.ch, "presence.online", 42, 2)
-	st, err := presenceA.Query(context.Background(), 42, 42, nil)
+	st, err := presenceA.Query(context.Background(), 42)
 	intNoErr(t, err, "presence query both online")
 	intMust(t, st.Online, "expected online across two gateway instances: %+v", st)
 
@@ -455,14 +452,14 @@ func TestPresenceMultiInstanceSharedRedis(t *testing.T) {
 	_ = connA.Close()
 	waitConnRemoved(t, rdb, 42, "d42a")
 	time.Sleep(120 * time.Millisecond)
-	st, err = presenceB.Query(context.Background(), 42, 42, nil)
+	st, err = presenceB.Query(context.Background(), 42)
 	intNoErr(t, err, "presence query after one instance closes")
 	intMust(t, st.Online, "user went offline while another instance still connected: %+v", st)
 
 	_ = connB.Close()
 	waitConnRemoved(t, rdb, 42, "d42b")
 	waitPresenceEvent(t, prod.ch, "presence.offline", 42, 0)
-	st, err = presenceA.Query(context.Background(), 42, 42, nil)
+	st, err = presenceA.Query(context.Background(), 42)
 	intNoErr(t, err, "presence query offline")
 	intMust(t, !st.Online, "expected offline after last instance closes: %+v", st)
 }

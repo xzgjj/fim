@@ -215,18 +215,10 @@ type PresenceState struct {
 	LastActiveAt int64 `json:"lastActiveAt"`
 }
 
-// Query returns presence only when callerID and targetID are friends (or the
-// same user); non-friends always receive an offline placeholder.
-func (p *Presence) Query(ctx context.Context, callerID, targetID int64, friends FriendResolver) (PresenceState, error) {
-	if callerID != targetID {
-		allowed, err := isFriend(ctx, friends, callerID, targetID)
-		if err != nil {
-			return PresenceState{}, err
-		}
-		if !allowed {
-			return PresenceState{UserID: targetID}, nil
-		}
-	}
+// Query returns the target user's own presence (online + last active time).
+// Presence is only exposed to the user themselves; friend checks moved out
+// with the hidden-presence product policy, so no friend resolver is needed.
+func (p *Presence) Query(ctx context.Context, targetID int64) (PresenceState, error) {
 	at, ok, err := redisx.GetPresence(ctx, p.opts.Redis, targetID)
 	if err != nil {
 		return PresenceState{}, err
@@ -242,22 +234,6 @@ func (p *Presence) Query(ctx context.Context, callerID, targetID int64, friends 
 		return PresenceState{UserID: targetID}, nil
 	}
 	return PresenceState{UserID: targetID, Online: true, LastActiveAt: at}, nil
-}
-
-func isFriend(ctx context.Context, friends FriendResolver, callerID, targetID int64) (bool, error) {
-	if friends == nil {
-		return false, nil
-	}
-	ids, err := friends.ListFriendIDs(ctx, callerID)
-	if err != nil {
-		return false, err
-	}
-	for _, id := range ids {
-		if id == targetID {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 func mustJSON(v any) json.RawMessage {

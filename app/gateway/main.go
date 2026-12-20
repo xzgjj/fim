@@ -104,8 +104,6 @@ func main() {
 	_ = httpSrv.Shutdown(shutdownCtx)
 }
 
-type friendAdapter struct{ users *userclient.Client }
-
 // friendCheckerAdapter implements call.FriendChecker: friends and no block in
 // either direction.
 type friendCheckerAdapter struct{ users *userclient.Client }
@@ -123,14 +121,6 @@ func (a friendCheckerAdapter) CanCall(ctx context.Context, callerID, calleeID in
 		return false, err
 	}
 	return !blocked.Blocked, nil
-}
-
-func (a friendAdapter) ListFriendIDs(ctx context.Context, userID int64) ([]int64, error) {
-	resp, err := a.users.ListFriendIDs(ctx, &userpb.ListFriendIDsReq{UserID: userID})
-	if err != nil {
-		return nil, err
-	}
-	return resp.UserIDs, nil
 }
 
 // groupMembersAdapter pages conversation member ids for large-group events.
@@ -157,11 +147,13 @@ func (a groupMembersAdapter) list(ctx context.Context, _, conversationID int64) 
 
 type presenceAdapter struct {
 	presence *push.Presence
-	friends  push.FriendResolver
 }
 
 func (a presenceAdapter) QueryPresence(ctx context.Context, callerID, targetID int64) (server.PresenceState, error) {
-	st, err := a.presence.Query(ctx, callerID, targetID, a.friends)
+	if callerID != targetID {
+		return server.PresenceState{UserID: targetID, Hidden: true}, nil
+	}
+	st, err := a.presence.Query(ctx, targetID)
 	if err != nil {
 		return server.PresenceState{}, err
 	}
@@ -276,8 +268,7 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	kProducer := clients.producer
 
 	producer := pushProducerAdapter{p: kProducer}
-	friends := friendAdapter{users: userCli}
-	presence, err := push.NewPresence(push.PresenceOptions{
+		presence, err := push.NewPresence(push.PresenceOptions{
 		Redis: rdb, Producer: producer, SelfID: cfg.WS.InstanceID,
 		Debounce: cfg.Presence.Debounce, TTL: cfg.Presence.TTL,
 		ScanCount: cfg.Push.ScanCount, Timeout: cfg.Kafka.Consumer.Timeout,
@@ -317,7 +308,6 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	loop, err := push.NewConsumerLoop(push.ConsumerOptions{
 		Broker: pushConsumerAdapter{c: kConsumer}, Producer: producer,
 		Translator: &push.Translator{
-			Friends:      friends,
 			GroupMembers: groupMembersAdapter{conv: convCli}.list,
 		},
 		Router: router,
@@ -331,7 +321,7 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	opts := server.Options{
 		Config: cfg, Redis: rdb, Auth: authCli, Users: userCli,
 		Conv: convCli, Group: groupCli, File: fileCli, Call: callSvc,
-		Presence:  presenceAdapter{presence: presence, friends: friends},
+		Presence:  presenceAdapter{presence: presence},
 		PublicKey: pub, Logger: logger, Limiter: limiter, WSHandler: wsHub,
 		LogPub: pushProducerAdapter{p: kProducer},
 		Online: func(ctx context.Context) int64 { return int64(wsHub.ConnCount()) + peers.OnlineCount(ctx) },

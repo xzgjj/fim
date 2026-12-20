@@ -104,18 +104,12 @@ type Action struct {
 	KickReason string // non-empty means send kick then close
 }
 
-// FriendResolver lists friend ids for presence fan-out / presence query.
-type FriendResolver interface {
-	ListFriendIDs(ctx context.Context, userID int64) ([]int64, error)
-}
-
 // GroupMemberLister resolves member ids of a large group when the event
 // payload omits memberIds (spec3-2 R-06).
 type GroupMemberLister func(ctx context.Context, groupID, conversationID int64) ([]int64, error)
 
 // Translator turns Kafka envelopes into delivery actions.
 type Translator struct {
-	Friends      FriendResolver
 	GroupMembers GroupMemberLister
 }
 
