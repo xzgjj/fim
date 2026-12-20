@@ -34,8 +34,8 @@ build_binaries() {
   (cd "${REPO_ROOT}" && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-auth" ./app/auth/rpc \
     && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-user" ./app/user/rpc \
     && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-group" ./app/group/rpc \
-    && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-log" ./app/log/rpc
-    && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-system" ./app/system/rpc
+    && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-log" ./app/log/rpc \
+    && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-system" ./app/system/rpc \
     && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-gateway" ./app/gateway \
     && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-conversation" ./app/conversation/rpc \
     && GOOS=linux GOARCH=amd64 go build -o "${out}/fim-file" ./app/file/rpc \
