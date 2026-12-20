@@ -1,9 +1,10 @@
 // Package search 统一后台子串搜索的关键词归一化与索引路由规则。
 //
 // MySQL 的 ngram 全文索引按 NGramTokenSize（默认 2）切分词元，因此关键词
-// 含至少两个字母或数字时走 MATCH ... AGAINST 全文索引并按原关键词 LIKE
-// 过滤（消除误召回并保持“包含”语义）；更短或以符号为主的关键词无法产出
-// ngram 词元，退化为前缀 LIKE，由 B-tree 索引承接，避免全表扫描。
+// 含至少一段连续 2 个及以上字母/数字/下划线时走 MATCH ... AGAINST 全文索引
+// 并按原关键词 LIKE 过滤（消除误召回并保持“包含”语义）；否则无法产出可命中
+// 的 ngram 词元（如单汉字或 "a-b"/"a.1" 这类标点分隔的单字符），退化为前缀
+// LIKE，由 B-tree 索引承接，避免全表扫描。
 package search
 
 import (
@@ -28,7 +29,7 @@ func Parse(keyword string) Term {
 		Keyword:  keyword,
 		Pattern:  "%" + EscapeLike(keyword) + "%",
 		Prefix:   EscapeLike(keyword) + "%",
-		FullText: searchableRunes(keyword) >= NGramTokenSize,
+		FullText: hasSearchableRun(keyword),
 	}
 }
 
@@ -37,12 +38,22 @@ func EscapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(s)
 }
 
-func searchableRunes(s string) int {
-	n := 0
+// hasSearchableRun reports whether s contains a contiguous run of at least
+// NGramTokenSize token characters. MySQL's ngram tokenizer splits on
+// punctuation such as '-' or '.', so counting scattered single characters
+// would route keywords like "a-b" to MATCH and silently return zero hits.
+// Underscore is kept inside tokens by MySQL ngram and therefore bridges a run.
+func hasSearchableRun(s string) bool {
+	run := 0
 	for _, r := range s {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			n++
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+			run++
+			if run >= NGramTokenSize {
+				return true
+			}
+			continue
 		}
+		run = 0
 	}
-	return n
+	return false
 }
