@@ -47,37 +47,40 @@ func validateClientMeta(deviceName, ip, userAgent string) error {
 	return nil
 }
 
-// Login verifies credentials, creates a session + outbox event atomically and
-// returns an RS256 access token plus a session-bound refresh token.
-func (s *Service) Login(ctx context.Context, req *authpb.LoginReq) (*authpb.LoginResp, error) {
+func (s *Service) validateLoginReq(req *authpb.LoginReq) error {
 	if req == nil {
-		return nil, errno.New(errno.InvalidParam, "设备标识不合法")
+		return errno.New(errno.InvalidParam, "设备标识不合法")
 	}
 	deviceID, err := validateDeviceID(req.DeviceID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err := validateClientMeta(req.DeviceName, req.IP, req.UserAgent); err != nil {
-		return nil, err
+		return err
 	}
 	account := strings.TrimSpace(req.Account)
 	if err := s.opts.Validator.Account(account); err != nil {
-		return nil, err
+		return err
 	}
 	if len(req.Password) == 0 || len(req.Password) > maxPasswordLen {
-		return nil, errno.New(errno.InvalidParam, "密码长度不合法")
+		return errno.New(errno.InvalidParam, "密码长度不合法")
 	}
-	req.DeviceID = deviceID
-	req.Account = account
-	acc, err := s.opts.Store.AccountByAccount(ctx, req.Account)
+	req.DeviceID, req.Account = deviceID, account
+	return nil
+}
+
+// authenticate verifies the account/password pair and status; missing
+// accounts still run a dummy bcrypt compare to reduce timing leaks.
+func (s *Service) authenticate(ctx context.Context, account, password string) (*model.Account, error) {
+	acc, err := s.opts.Store.AccountByAccount(ctx, account)
 	if err != nil {
 		if errors.Is(err, model.ErrNotFound) {
-			_ = bcrypt.CompareHashAndPassword(s.dummyHash, []byte(req.Password))
+			_ = bcrypt.CompareHashAndPassword(s.dummyHash, []byte(password))
 			return nil, errno.New(errno.PasswordIncorrect, "")
 		}
 		return nil, err
 	}
-	if bcrypt.CompareHashAndPassword([]byte(acc.PasswordHash), []byte(req.Password)) != nil {
+	if bcrypt.CompareHashAndPassword([]byte(acc.PasswordHash), []byte(password)) != nil {
 		return nil, errno.New(errno.PasswordIncorrect, "")
 	}
 	if acc.Status == model.AccountStatusDisabled {
@@ -85,6 +88,19 @@ func (s *Service) Login(ctx context.Context, req *authpb.LoginReq) (*authpb.Logi
 	}
 	if acc.Status != model.AccountStatusActive {
 		return nil, errno.New(errno.PasswordIncorrect, "")
+	}
+	return acc, nil
+}
+
+// Login verifies credentials, creates a session + outbox event atomically and
+// returns an RS256 access token plus a session-bound refresh token.
+func (s *Service) Login(ctx context.Context, req *authpb.LoginReq) (*authpb.LoginResp, error) {
+	if err := s.validateLoginReq(req); err != nil {
+		return nil, err
+	}
+	acc, err := s.authenticate(ctx, req.Account, req.Password)
+	if err != nil {
+		return nil, err
 	}
 	now := s.now()
 	if err := s.supersedeDuplicateSessions(ctx, acc.UserID, req.DeviceID, req.DeviceName, now); err != nil {

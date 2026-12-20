@@ -73,7 +73,7 @@ type FileClient interface {
 	GetFile(ctx context.Context, req *filepb.GetFileReq) (*filepb.GetFileResp, error)
 	GetFileMeta(ctx context.Context, req *filepb.GetFileMetaReq) (*filepb.GetFileMetaResp, error)
 	DeleteFile(ctx context.Context, req *filepb.DeleteFileReq) (*filepb.DeleteFileResp, error)
-	}
+}
 
 // CallSignaler routes call.* WebSocket frames (spec4-2).
 type CallSignaler interface {

@@ -120,7 +120,6 @@ func (p *intProducer) count() int {
 	return len(p.msgs)
 }
 
-
 type intGateway struct {
 	hub    *hub.Hub
 	server *httptest.Server

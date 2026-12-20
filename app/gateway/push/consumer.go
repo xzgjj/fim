@@ -182,6 +182,81 @@ func GroupActionsByUser(actions []Action) ([]int64, map[int64][]Action) {
 	return order, byUser
 }
 
+func progressKey(eventID string, uid int64) string {
+	return "im:push:progress:" + eventID + ":" + strconv.FormatInt(uid, 10)
+}
+
+// progressDone reports whether uid already completed for eventID.
+func (c *ConsumerLoop) progressDone(ctx context.Context, eventID string, uid int64) bool {
+	if c.opts.Redis == nil || eventID == "" {
+		return false
+	}
+	done, err := redisx.IsConsumed(ctx, c.opts.Redis, progressKey(eventID, uid))
+	return err == nil && done
+}
+
+// markProgress records best-effort per-user completion.
+func (c *ConsumerLoop) markProgress(ctx context.Context, eventID string, uid int64) {
+	if c.opts.Redis == nil || eventID == "" {
+		return
+	}
+	_ = redisx.MarkConsumed(ctx, c.opts.Redis, progressKey(eventID, uid), c.opts.DedupTTL)
+}
+
+// deliverUser runs one user's actions sequentially in order.
+func (c *ConsumerLoop) deliverUser(ctx context.Context, uid int64, acts []Action) error {
+	return safe.Capture(c.opts.Logger, "push deliver user", func() error {
+		for _, act := range acts {
+			if act.KickReason != "" {
+				if err := c.opts.Router.Kick(ctx, uid, act.DeviceID, act.KickReason); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := c.opts.Router.Deliver(ctx, uid, act.DeviceID, act.Frame); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (c *ConsumerLoop) deliverWorkers(runCtx context.Context, eventID string, jobs <-chan int64,
+	byUser map[int64][]Action, workers int, recordErr func(error)) {
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for uid := range jobs {
+				if runCtx.Err() != nil {
+					return
+				}
+				if c.progressDone(runCtx, eventID, uid) {
+					continue
+				}
+				if err := c.deliverUser(runCtx, uid, byUser[uid]); err != nil {
+					recordErr(err)
+					return
+				}
+				c.markProgress(runCtx, eventID, uid)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func (c *ConsumerLoop) workerCount(jobs int) int {
+	limit := c.opts.DeliverConcurrency
+	if limit <= 0 {
+		limit = defaultDeliverConcurrency
+	}
+	if limit > jobs {
+		limit = jobs
+	}
+	return limit
+}
+
 // deliverGrouped merges actions per recipient user, delivers users with
 // bounded concurrency (order within one user is preserved), and records
 // per-user progress in Redis so a retried event only redelivers users that
@@ -192,74 +267,27 @@ func (c *ConsumerLoop) deliverGrouped(ctx context.Context, eventID string, actio
 		return nil
 	}
 	order, byUser := GroupActionsByUser(actions)
-	if len(order) == 0 {
-		return nil
-	}
-	progressKey := func(uid int64) string {
-		return "im:push:progress:" + eventID + ":" + strconv.FormatInt(uid, 10)
-	}
-	doneUser := func(uid int64) bool {
-		if c.opts.Redis == nil || eventID == "" {
-			return false
-		}
-		done, err := redisx.IsConsumed(ctx, c.opts.Redis, progressKey(uid))
-		return err == nil && done
-	}
-	limit := c.opts.DeliverConcurrency
-	if limit <= 0 {
-		limit = defaultDeliverConcurrency
-	}
-	workers := limit
-	if workers > len(order) {
-		workers = len(order)
-	}
-	jobs := make(chan int64)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var (
-		wg       sync.WaitGroup
 		mu       sync.Mutex
 		firstErr error
 	)
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for uid := range jobs {
-				if runCtx.Err() != nil {
-					return
-				}
-				if doneUser(uid) {
-					continue
-				}
-				if err := safe.Capture(c.opts.Logger, "push deliver user", func() error {
-					for _, act := range byUser[uid] {
-						if act.KickReason != "" {
-							if err := c.opts.Router.Kick(runCtx, act.UserID, act.DeviceID, act.KickReason); err != nil {
-								return err
-							}
-							continue
-						}
-						if err := c.opts.Router.Deliver(runCtx, act.UserID, act.DeviceID, act.Frame); err != nil {
-							return err
-						}
-					}
-					return nil
-				}); err != nil {
-					mu.Lock()
-					if firstErr == nil {
-						firstErr = err
-					}
-					mu.Unlock()
-					cancel()
-					return
-				}
-				if c.opts.Redis != nil && eventID != "" {
-					_ = redisx.MarkConsumed(runCtx, c.opts.Redis, progressKey(uid), c.opts.DedupTTL)
-				}
-			}
-		}()
+	recordErr := func(err error) {
+		mu.Lock()
+		if firstErr == nil {
+			firstErr = err
+		}
+		mu.Unlock()
+		cancel()
 	}
+	jobs := make(chan int64)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		c.deliverWorkers(runCtx, eventID, jobs, byUser, c.workerCount(len(order)), recordErr)
+	}()
 	for _, uid := range order {
 		if runCtx.Err() != nil {
 			break

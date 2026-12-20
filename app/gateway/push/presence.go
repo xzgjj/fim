@@ -31,11 +31,11 @@ type PresenceOptions struct {
 // Presence tracks online/offline transitions with a debounce window and
 // publishes im.event.presence events via the producer.
 type Presence struct {
-	opts     PresenceOptions
-	mu       sync.Mutex
-	flushMu  sync.Mutex
-	timers map[int64]*time.Timer
-	cached map[int64]presenceCacheEntry
+	opts    PresenceOptions
+	mu      sync.Mutex
+	flushMu sync.Mutex
+	timers  map[int64]*time.Timer
+	cached  map[int64]presenceCacheEntry
 	stopped bool
 }
 

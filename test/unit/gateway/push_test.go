@@ -74,7 +74,6 @@ func (p *fakePushProducer) last(t *testing.T) push.Envelope {
 	return env
 }
 
-
 func mustEnvelope(t *testing.T, eventID, eventType string, payload any) push.Envelope {
 	t.Helper()
 	raw, err := json.Marshal(payload)

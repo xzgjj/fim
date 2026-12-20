@@ -139,7 +139,7 @@ func (s *S3) EnsureBucket(ctx context.Context, bucket string) error {
 
 // PutObject uploads r using S3 multipart upload so memory stays bounded by
 // PartSize while the payload hash of every part is known before sending.
-func (s *S3) PutObject(ctx context.Context, bucket, key string, r io.Reader, size int64, contentType string) error {
+func (s *S3) validatePut(bucket, key string, size int64) error {
 	if err := validBucket(bucket); err != nil {
 		return err
 	}
@@ -152,17 +152,32 @@ func (s *S3) PutObject(ctx context.Context, bucket, key string, r io.Reader, siz
 	if size > s.maxPutBytes {
 		return fmt.Errorf("oss: object size %d exceeds limit %d", size, s.maxPutBytes)
 	}
-	if size == 0 {
-		headers := map[string]string{"Content-Type": contentType}
-		status, body, _, err := s.do(ctx, http.MethodPut, bucket, key, []byte{}, headers, nil)
-		if err != nil {
-			return err
-		}
-		if status < 200 || status >= 300 {
-			return fmt.Errorf("oss: put object status %d: %s", status, summarize(body))
-		}
-		return nil
+	return nil
+}
+
+func (s *S3) putZeroObject(ctx context.Context, bucket, key, contentType string) error {
+	headers := map[string]string{"Content-Type": contentType}
+	status, body, _, err := s.do(ctx, http.MethodPut, bucket, key, []byte{}, headers, nil)
+	if err != nil {
+		return err
 	}
+	if status < 200 || status >= 300 {
+		return fmt.Errorf("oss: put object status %d: %s", status, summarize(body))
+	}
+	return nil
+}
+
+func (s *S3) PutObject(ctx context.Context, bucket, key string, r io.Reader, size int64, contentType string) error {
+	if err := s.validatePut(bucket, key, size); err != nil {
+		return err
+	}
+	if size == 0 {
+		return s.putZeroObject(ctx, bucket, key, contentType)
+	}
+	return s.putMultipartObject(ctx, bucket, key, r, size, contentType)
+}
+
+func (s *S3) putMultipartObject(ctx context.Context, bucket, key string, r io.Reader, size int64, contentType string) error {
 	limit := s.maxPutBytes
 	if size > 0 {
 		limit = size

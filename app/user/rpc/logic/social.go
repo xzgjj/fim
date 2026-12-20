@@ -441,34 +441,62 @@ func (s *Service) UnblockUser(ctx context.Context, req *userpb.UnblockUserReq) (
 // IsFriend is a point lookup of the accepted friend relation (used by the
 // gateway call policy instead of loading the whole friend list).
 func (s *Service) IsFriend(ctx context.Context, req *userpb.IsFriendReq) (*userpb.IsFriendResp, error) {
-	if req == nil || !validID(req.UserID) || !validID(req.FriendID) {
+	if req == nil {
+		return nil, errno.New(errno.InvalidParam, "")
+	}
+	return relationRPC(s, ctx, "IsFriend", req.UserID, req.FriendID,
+		model.SocialStore.IsFriend,
+		func(ok bool) *userpb.IsFriendResp { return &userpb.IsFriendResp{IsFriend: ok} })
+}
+
+// relationRPC validates ids and wraps a boolean social lookup into a typed
+// response; it is the shared error-mapping path for 0/1 relation RPCs.
+func relationRPC[Resp any](s *Service, ctx context.Context, op string, a, b int64,
+	lookup func(model.SocialStore, context.Context, uint64, uint64) (bool, error),
+	wrap func(bool) *Resp) (*Resp, error) {
+	if !validID(a) || !validID(b) {
 		return nil, errno.New(errno.InvalidParam, "")
 	}
 	social, err := s.socialStore()
 	if err != nil {
 		return nil, err
 	}
-	ok, err := social.IsFriend(ctx, uint64(req.UserID), uint64(req.FriendID))
+	ok, err := lookup(social, ctx, uint64(a), uint64(b))
 	if err != nil {
-		return nil, s.logMap("IsFriend", err)
+		return nil, s.logMap(op, err)
 	}
-	return &userpb.IsFriendResp{IsFriend: ok}, nil
+	return wrap(ok), nil
 }
 
 // IsBlocked reports whether either direction has a block relation.
 func (s *Service) IsBlocked(ctx context.Context, req *userpb.IsBlockedReq) (*userpb.IsBlockedResp, error) {
-	if req == nil || !validID(req.UserID) || !validID(req.OtherID) {
+	if req == nil {
 		return nil, errno.New(errno.InvalidParam, "")
 	}
-	social, err := s.socialStore()
+	blocked, err := s.socialBoolQuery(ctx, "IsBlocked", req.UserID, req.OtherID,
+		func(social model.SocialStore, a, b uint64) (bool, error) { return social.HasBlockEither(ctx, a, b) })
 	if err != nil {
 		return nil, err
 	}
-	blocked, err := social.HasBlockEither(ctx, uint64(req.UserID), uint64(req.OtherID))
-	if err != nil {
-		return nil, s.logMap("IsBlocked", err)
-	}
 	return &userpb.IsBlockedResp{Blocked: blocked}, nil
+}
+
+// socialBoolQuery validates ids, resolves the social store and maps errors
+// for the point-lookup relation RPCs (IsFriend / IsBlocked).
+func (s *Service) socialBoolQuery(ctx context.Context, logOp string, a, b int64,
+	check func(model.SocialStore, uint64, uint64) (bool, error)) (bool, error) {
+	if !validID(a) || !validID(b) {
+		return false, errno.New(errno.InvalidParam, "")
+	}
+	social, err := s.socialStore()
+	if err != nil {
+		return false, err
+	}
+	ok, err := check(social, uint64(a), uint64(b))
+	if err != nil {
+		return false, s.logMap(logOp, err)
+	}
+	return ok, nil
 }
 
 // AdminSetUserStatus bans (1) or restores (0) a profile.

@@ -42,7 +42,7 @@ type Config struct {
 	Call            CallConfig
 	// MetricsListenOn enables the dedicated loopback Prometheus /metrics
 	// listener (empty disables it; the main public port never exposes it).
-	MetricsListenOn string `json:",optional"`
+	MetricsListenOn string `json:",optional"` //nolint:staticcheck // go-zero conf optional tag
 }
 
 // AdminConfig holds the shared internal admin token (spec5-2).

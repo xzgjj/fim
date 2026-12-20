@@ -205,7 +205,7 @@ func (s *GormStore) ActiveMemberIDs(ctx context.Context, convID uint64) ([]uint6
 	var ids []uint64
 	err := s.db.WithContext(ctx).Model(&ConversationMember{}).
 		Where("conversation_id = ? AND status = ?", convID, MemberActive).
-		Order("user_id ASC").Limit(memberFanoutQueryLimit + 1).Pluck("user_id", &ids).Error
+		Order("user_id ASC").Limit(memberFanoutQueryLimit+1).Pluck("user_id", &ids).Error
 	return ids, translate(err)
 }
 

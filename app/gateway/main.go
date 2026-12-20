@@ -268,7 +268,7 @@ func buildApp(cfg config.Config, logger *slog.Logger) (*server.App, *hub.Hub, fu
 	kProducer := clients.producer
 
 	producer := pushProducerAdapter{p: kProducer}
-		presence, err := push.NewPresence(push.PresenceOptions{
+	presence, err := push.NewPresence(push.PresenceOptions{
 		Redis: rdb, Producer: producer, SelfID: cfg.WS.InstanceID,
 		Debounce: cfg.Presence.Debounce, TTL: cfg.Presence.TTL,
 		ScanCount: cfg.Push.ScanCount, Timeout: cfg.Kafka.Consumer.Timeout,
